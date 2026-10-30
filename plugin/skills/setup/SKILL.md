@@ -31,11 +31,13 @@ allowed-tools:
 
 1. **Guard.** The script makes the toolkit's-own-repository check itself, as its first act (rule 3): exit 1 with a message beginning `setup-project: this is the toolkit's own repository` means relay it and stop (M16); you never open the JSON yourself.
 
-2. **Run the script** from the project root, once:
+2. **Ask about other agents, then run the script** from the project root, once. Unless the user already said, ask one question first: "Also generate the toolkit for other agents? (codex, antigravity, gemini, none)". None is the default.
 
    ```bash
    node ${CLAUDE_PLUGIN_ROOT}/scripts/setup-project.js
    ```
+
+   When the answer names tools, add `--agents` with them comma-separated and `--git-hook` (`--agents codex,gemini --git-hook`): the first copies the toolkit into the project for those agents, the second writes a git pre-push hook when the repository has none, so every push from this clone, from those agents or typed by hand, runs the toolkit's push check. When the answer is none, add `--agents none`. With no clear answer add neither, and the script keeps the choice `.claude/.toolkit-state.json` records (none for a project that never chose).
 
    It detects one of four situations and says which in its first lines: a fresh project; a copy-install with its manifest (every managed file is classified against the manifest hash); a copy-install without a manifest (an install from before v5.5.0, provenance unknown, recognized by `VERSION` beside `.claude/commands/review.md` or, for an install from before `VERSION` was copied into projects, by the toolkit stamp in `.claude/rules/toolkit.md`); or a project already on the plugin (seed check only). On a migration it refuses to start on a dirty git tree, because the undo relies on git holding the tree as it was before the run.
 
@@ -45,7 +47,9 @@ allowed-tools:
      - the `Offered-rows record:` line, which says the record is new, unreadable, or could not be written;
      - the `Backup:` line, the folder holding every settings file as it was before this run (and every removed file, after a migration);
      - `Kept as your own:`, root `scripts/` files that carry a helper script's name but are the project's own, and stay;
-     - a `skipped (--force)` line for a settings file setup could not merge and left exactly as it was.
+     - a `skipped (--force)` line for a settings file setup could not merge and left exactly as it was;
+     - the `Toolkit copy for` lines: every file written for the other agents, and each one kept as it is because it was edited here, which setup never overwrites;
+     - the `Git pre-push hook:` line, which says the hook was written, or names the hook already there and the line to add to it.
 
      When the run changed anything, the report ends with a one-line undo that restores the project when followed left to right (tracked files to check out, then files to delete, then files to copy back from the backup folder or restore by hand), and with a `Next:` line that steps 4 and 5 follow.
    - **3, paged.** Relay what it found: locally modified toolkit files with their diff summaries, files of unknown provenance (including a `VERSION` file it names for removal, so the user can say if it is the project's own), a dirty tree, a migration outside a git repository, or a settings file it cannot merge (`.claude/settings.json` or `.claude/settings.local.json` is not valid JSON or has the wrong shape; setup never replaces a file it cannot merge). State the recommended default (commit or stash first; outside a git repository, put the project under git and commit first, because a `--force` migration there has no `git checkout` undo and only the backup folder to restore from; on locally modified files, proceed, since each one is backed up and becomes an `/tk:upgrade` finding with the diff as its receipt; on a settings file, fix it by hand and rerun, since `--force` leaves that file exactly as it is and adds no permission row to it). Ask one question. On a clear yes, rerun with `--force`; on anything else, stop.
@@ -64,5 +68,7 @@ allowed-tools:
 Write-when-absent, never overwritten: `CLAUDE.md`, `LESSONS.md`, `LESSONS-detail.md`, `DESIGN-PROFILE.md`, `.env.local.example`, `.gitattributes`, `artifacts/README.md`, `.claude/toolkit/README.md`, `plans/`, `artifacts/`, and the short rules file `.claude/rules/toolkit.md` stamped with the plugin version. Line-merged: `.gitignore`. Key-merged: `.claude/settings.json` (the marketplace pointer and the enabled plugin, which is what tells a collaborator's Claude Code to offer the install) and `.claude/settings.local.json` (`additionalDirectories`, the allowlist and the force-push ask rows, listed row by row in the toolkit reference's Permissions table; it sets no `defaultMode`, writes no row for a script in the project's own `.claude/scripts/`, which is dead under the plugin, and does write rows for the plugin's own scripts, at this machine's plugin cache folder and at the stable path, because a command's `allowed-tools` grant ends at the user's next message). Every path is listed in the report.
 
 A copy-install's managed files (the toolkit's commands, agents, skills, scripts, including the helper scripts early installs put in the root `scripts/` folder, rules, and the manifest, plus `VERSION` only when the install wrote it: the manifest lists it, `.claude/commands/review.md` sits beside it, or it holds the rules-file stamp's version; a project's own `VERSION` stays) are backed up to `.toolkit-backup-<stamp>-plugin/` and removed; a file the manifest does not list is a custom file and is never touched. `.claude/.toolkit-state.json` records the install path and the version the project came from; `.claude/.toolkit-migration.json` records the migration, including every locally modified file with its backup path.
+
+With `--agents`, setup also copies the toolkit for those agents from the plugin's `agents-layout/` folder: the skills to `.agents/skills/`, the scripts and shared files to `.agents/tk/`, the helpers to `.codex/agents/`, `.agents/agents/` (Antigravity) or `.gemini/agents/`, and the toolkit block between `<!-- tk:begin -->` and `<!-- tk:end -->` in `AGENTS.md` (and `GEMINI.md` for Gemini CLI), added to a file of the project's own and replaced in place on a rerun. `.agents/tk/manifest.json` records what it wrote, so a rerun, or `/tk:upgrade` after a plugin update, replaces only the files nobody edited; an edited file is kept and named. The state file records the choice as `agents`. `--git-hook` writes git's pre-push hook only when the repository has none.
 
 </reference>
