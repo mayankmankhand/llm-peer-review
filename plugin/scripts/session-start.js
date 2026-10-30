@@ -11,6 +11,11 @@
 //      its manifest, or (with no state file yet) VERSION beside
 //      .claude/commands/review.md or the old installer's rules-file stamp, the
 //      same markers setup-project.js migrates by (see copyInstallMarkers).
+//      And when the project carries the toolkit's copy for Codex, Antigravity
+//      and Gemini CLI (issue #287), compare that copy's version
+//      (.agents/tk/version.json) with the running plugin: an older copy is
+//      rewritten by /tk:setup; a newer one means this plugin is behind, and
+//      setup would put an older copy back for every agent.
 //
 //   node "${CLAUDE_PLUGIN_ROOT}/scripts/session-start.js"
 //
@@ -47,6 +52,10 @@ const os = require('os');
 const path = require('path');
 
 const STATE_REL = path.join('.claude', '.toolkit-state.json');
+// The version stamp of the toolkit's copy for other agents (issue #287), at the
+// git top level beside the state file. Committed like the state, so its version
+// is validated the same way before it can be printed.
+const LAYOUT_VERSION_REL = path.join('.agents', 'tk', 'version.json');
 const STDIN_TIMEOUT_MS = 1000;
 
 function note(msg) {
@@ -329,6 +338,20 @@ function notices(projectDir, runningRaw) {
       + 'this project was set up or audited with toolkit ' + reference + ', and this session runs the tk plugin '
       + running + ', which is newer. Run /tk:upgrade in this project: its every-upgrade checks cover the rules file, '
       + 'the settings and the seeded files, and its closing stamp clears this notice.');
+  }
+  const layoutFile = findUp(projectDir, LAYOUT_VERSION_REL);
+  const layout = layoutFile === null ? null : validVersion((readJson(layoutFile) || {}).version);
+  const layoutCmp = layout === null || running === null ? null : compareVersions(layout, running);
+  if (layoutCmp === -1) {
+    out.push('Toolkit version notice - tell the user this in plain words at the start of your reply: '
+      + 'this project\'s copy of the toolkit for Codex, Antigravity and Gemini CLI (.agents/tk/) is at toolkit ' + layout
+      + ', and this session runs the tk plugin ' + running + '. Run /tk:setup in this project to rewrite that copy at '
+      + running + ', so every agent working here runs the same version.');
+  } else if (layoutCmp === 1) {
+    out.push('Toolkit version notice - tell the user this in plain words at the start of your reply: '
+      + 'this project\'s copy of the toolkit for Codex, Antigravity and Gemini CLI (.agents/tk/) is at toolkit ' + layout
+      + ', but this session runs the tk plugin ' + running + ', which is older. Update the plugin before working here: '
+      + PLUGIN_UPDATE_STEPS + '. Running /tk:setup with the older plugin would put an older copy back for every agent.');
   }
   if (copyInstallBeside(projectDir, state)) {
     out.push('Toolkit install notice - tell the user this in plain words at the start of your reply: '
