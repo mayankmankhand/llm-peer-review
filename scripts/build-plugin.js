@@ -3,7 +3,7 @@
 // build-plugin.js - emit the Claude Code plugin layout from the toolkit source.
 //
 //   node scripts/build-plugin.js [--source <dir>] [--out <dir>] [--version <v>]
-//                                [--check] [--quiet]
+//                                [--check] [--quiet] [--no-layout]
 //
 // The toolkit's one source is .claude/ (commands, agents, skills, scripts).
 // A Claude Code plugin is the same content in a different shape, fetched from
@@ -85,12 +85,22 @@
 //   * Release notes (#257). CHANGELOG.md at the plugin root holds every released
 //     block of the repository's CHANGELOG.md from v6.0.0 up to the build's
 //     version, for /tk:upgrade to read; an Unreleased block never ships.
+//   * The layout for other agents (#287). agents-layout/ holds the toolkit's
+//     in-project copy for Codex, Antigravity and Gemini CLI, emitted by
+//     scripts/build-agents-layout.js from the same inventory, for the setup
+//     command to copy into a project that asks for it. It reads the same four
+//     source dirs (EMIT_DIRS) plus seed/agents-block.md, and --check covers it
+//     because it compares every file build() returns. build(src, version,
+//     { layout: false }) and --no-layout leave it out, and the plugin's other
+//     files are the same either way. Only a test fixture that plants plugin
+//     rewrite cases alone builds without it; a release build always carries it.
 //
 // Dependency-free by design, like every script under scripts/ and .claude/scripts/.
 
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const agentsLayout = require('./build-agents-layout.js');
 
 const PLUGIN_NAME = 'tk';
 const EMIT_DIRS = ['commands', 'agents', 'skills', 'scripts'];
@@ -264,7 +274,7 @@ const SITE_OVERRIDES = {
 };
 
 function parseArgs(argv) {
-  const o = { source: '', out: '', version: '', check: false, quiet: false };
+  const o = { source: '', out: '', version: '', check: false, quiet: false, layout: true };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--source') o.source = argv[++i];
@@ -272,6 +282,7 @@ function parseArgs(argv) {
     else if (a === '--version') o.version = argv[++i];
     else if (a === '--check') o.check = true;
     else if (a === '--quiet') o.quiet = true;
+    else if (a === '--no-layout') o.layout = false;
     else { console.error('build-plugin: unknown argument ' + a); process.exit(2); }
   }
   // A --version given with no value, or with a value of another shape, stops the
@@ -670,7 +681,8 @@ function releaseNotes(file, version) {
   return blocks.length ? head + '\n' + blocks.join('\n\n') + '\n' : head;
 }
 
-function build(src, version) {
+function build(src, version, opts) {
+  const withLayout = !(opts && opts.layout === false);
   const inv = inventory(src);
   const files = new Map(); // rel -> string | Buffer
   const unresolved = [];
@@ -842,6 +854,13 @@ function build(src, version) {
     const stamped = text.replace(TOOLKIT_STAMP, () => '<!-- Toolkit version: ' + version + ' |');
     put(rel, Buffer.isBuffer(content) ? Buffer.from(stamped, 'utf8') : stamped);
   }
+  // The layout for other agents (#287), every file under agents-layout/, with
+  // what it could not translate reported beside the plugin's own unresolved.
+  if (withLayout) {
+    const layout = agentsLayout.buildLayout({ src, version, inv, siteOverrides: SITE_OVERRIDES, seedInstallModes: SEED_INSTALL_MODES });
+    for (const [rel, content] of layout.files) put('agents-layout/' + rel, content);
+    for (const u of layout.unresolved) unresolved.push('agents-layout/' + u);
+  }
   // An override keyed to a file the build never emits could never report a
   // missing phrase, so the key itself is checked.
   for (const key of Object.keys(SITE_OVERRIDES)) {
@@ -917,7 +936,7 @@ function main() {
   const out = path.resolve(opts.out || path.join(repo, 'plugin'));
   const versionFile = path.join(path.dirname(src), 'VERSION');
   const version = opts.version || (fs.existsSync(versionFile) ? fs.readFileSync(versionFile, 'utf8').trim() : '0.0.0');
-  const { files, unresolved } = build(src, version);
+  const { files, unresolved } = build(src, version, { layout: opts.layout });
   const log = (m) => { if (!opts.quiet) console.error(m); };
 
   if (opts.check) {
@@ -938,4 +957,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { build, rewriteText, injectAllowedTools, scriptRules, mapPath, inventory, seedProblems, gitignoreLineMatches, quoteInlineCats, unquotedInlineRoots, SITE_OVERRIDES, PLUGIN_NAME, HOST_ROWS, PLUGIN_ROOT_INSTALLS, STAMPED_FILES, HELPER_HASHES_FILE };
+module.exports = { build, rewriteText, injectAllowedTools, scriptRules, mapPath, inventory, seedProblems, gitignoreLineMatches, quoteInlineCats, unquotedInlineRoots, SITE_OVERRIDES, SEED_INSTALL_MODES, PLUGIN_NAME, HOST_ROWS, PLUGIN_ROOT_INSTALLS, STAMPED_FILES, HELPER_HASHES_FILE };

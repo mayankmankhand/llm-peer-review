@@ -1,0 +1,12 @@
+{
+  "name": "llm-peer-review-scripts",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Quarantined runtime dependencies for the LLM Peer Review toolkit's scripts. Kept in a package of their own, apart from any project's root package.json, so a project that uses the toolkit never inherits these deps from npm install at its own root.",
+  "dependencies": {
+    "@axe-core/playwright": "^4.10.1",
+    "@google/genai": "^2.23.0",
+    "openai": "^7.17.0",
+    "playwright-core": "^1.58.2"
+  }
+}

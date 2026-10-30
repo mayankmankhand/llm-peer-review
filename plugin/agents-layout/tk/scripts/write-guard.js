@@ -1,0 +1,205 @@
+#!/usr/bin/env node
+'use strict';
+// write-guard.js - find and undo what a helper wrote, outside Claude Code (issue #287).
+//
+// Why it exists: in Claude Code no helper the toolkit starts (a reviewer, a
+// skeptic, a fix verifier, a critic) has a tool that edits files, and Claude
+// Code enforces that. Codex and Antigravity cannot lock a helper to read-only,
+// so a reviewer there could change the code it judges before the double-check
+// has seen its findings. The guard does not prevent a write. It finds one and
+// undoes it: begin records the tree before the helper starts, end puts back
+// every path the helper changed and says so, and the run throws that helper's
+// answer away and starts it once more. Rebuilt from issue 144's guard.
+//
+// Usage, from the project root, around each helper, one helper at a time:
+//   node .agents/tk/scripts/write-guard.js begin <label>
+//   ... start the helper and wait for its answer ...
+//   node .agents/tk/scripts/write-guard.js end <label>
+//
+//   begin  records HEAD, and for every path git status shows, its index entry
+//          and a copy of its text, under reports/receipts/write-guard/<label>/.
+//          It refuses while another label is still open: a snapshot cannot tell
+//          two helpers' writes apart, so guarded helpers run one at a time.
+//   end    compares the tree with the snapshot and restores every path that
+//          changed: its text (the copy, HEAD's version, or no file when the
+//          helper made it) and its index entry (a path the helper staged is
+//          unstaged). It prints ONE line on stdout and writes the same line to
+//          result.txt beside the snapshot, where a scorer can count it:
+//            CLEAN                                     nothing changed
+//            INVALID: reverted <n> change(s): <paths>  the helper wrote: throw its
+//                                                      answer away, start it once more
+//          A helper that committed moved HEAD: that is INVALID too, with
+//          "(and HEAD moved)", and the commit is never rewound here; undoing a
+//          commit is the user's decision.
+//
+// What it cannot see: files git ignores (they never show in git status), and
+// paths under reports/ and artifacts/, which a run writes on purpose (receipts,
+// rendered pages, and this guard's own snapshots).
+//
+// Contract: stdout = the one verdict line (end) or nothing (begin); stderr =
+// notes. Exit 0 on begin and on either verdict; exit 2, with nothing written,
+// when the guard could not run: not a git repository, a bad label, another
+// label still open, no snapshot to end, or a label that already ended.
+// Dependency-free; git runs through execFileSync with argument arrays, never a
+// shell string, and with literal pathspecs, so a path holding * or [ is a name.
+
+const { execFileSync } = require('child_process');
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+
+const IGNORED_PREFIXES = ['reports/', 'artifacts/'];
+const GIT_ENV = Object.assign({}, process.env, { GIT_LITERAL_PATHSPECS: '1' });
+
+function die(msg) { console.error('write-guard.js: ' + msg); process.exit(2); }
+function git(args) {
+  return execFileSync('git', args, { cwd: ROOT, env: GIT_ENV, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 }).toString();
+}
+function tryGit(args) { try { return git(args); } catch (e) { return null; } }
+
+const [mode, label] = process.argv.slice(2);
+if (!['begin', 'end'].includes(mode) || !label || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(label)) {
+  die('usage: write-guard.js begin|end <label>   (label: letters, digits, dot, dash, underscore; starting with a letter or digit)');
+}
+
+let ROOT = null;
+try {
+  ROOT = execFileSync('git', ['rev-parse', '--show-toplevel'], { env: GIT_ENV, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
+} catch (e) { /* reported below */ }
+if (!ROOT) die('not inside a git repository, so there is no tree to snapshot');
+
+const GUARD_DIR = path.join(ROOT, 'reports', 'receipts', 'write-guard');
+const STATE_DIR = path.join(GUARD_DIR, label);
+const STATE_FILE = path.join(STATE_DIR, 'state.json');
+const RESULT_FILE = path.join(STATE_DIR, 'result.txt');
+const COPY_DIR = path.join(STATE_DIR, 'content');
+const SELF = (() => {
+  const rel = path.relative(ROOT, __filename);
+  return rel.startsWith('..') || path.isAbsolute(rel) ? __filename : rel.split(path.sep).join('/');
+})();
+
+// Every path git status shows, with its two-letter code. A rename or copy
+// carries its old name next in -z output, whichever column says R or C.
+function status() {
+  const parts = git(['status', '--porcelain=v1', '-z', '--untracked-files=all']).split('\0');
+  const seen = {};
+  for (let i = 0; i < parts.length; i++) {
+    const entry = parts[i];
+    if (!entry) continue;
+    const xy = entry.slice(0, 2);
+    const paths = [entry.slice(3)];
+    if (/[RC]/.test(xy)) { i++; if (parts[i]) paths.push(parts[i]); }
+    for (const p of paths) if (!IGNORED_PREFIXES.some(pre => p.startsWith(pre))) seen[p] = xy;
+  }
+  return seen;
+}
+// The index entry of every path, as `<mode> <object> <stage>`; a conflicted
+// path holds one line per stage.
+function indexEntries() {
+  const map = new Map();
+  for (const rec of git(['ls-files', '-s', '-z']).split('\0')) {
+    if (!rec) continue;
+    const tab = rec.indexOf('\t');
+    const rel = rec.slice(tab + 1);
+    map.set(rel, map.has(rel) ? map.get(rel) + '\n' + rec.slice(0, tab) : rec.slice(0, tab));
+  }
+  return map;
+}
+// What sits at a path in the working tree: a file's sha256, a link's target,
+// `other` for a folder or anything else, `absent` for nothing.
+function stateOf(rel) {
+  const abs = path.join(ROOT, rel);
+  let st;
+  try { st = fs.lstatSync(abs); } catch (e) { return 'absent'; }
+  if (st.isSymbolicLink()) return 'link:' + fs.readlinkSync(abs);
+  if (!st.isFile()) return 'other';
+  return crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex');
+}
+function headCommit() { const h = tryGit(['rev-parse', '--verify', '-q', 'HEAD']); return h ? h.trim() : ''; }
+function inHead(rel) { return tryGit(['cat-file', '-e', 'HEAD:' + rel]) !== null; }
+// Remove a path the helper made, then each folder above it it left empty.
+function removePath(rel) {
+  const abs = path.join(ROOT, rel);
+  fs.rmSync(abs, { recursive: true, force: true });
+  for (let dir = path.dirname(abs); dir.startsWith(ROOT + path.sep); dir = path.dirname(dir)) {
+    try { fs.rmdirSync(dir); } catch (e) { break; }
+  }
+}
+
+if (mode === 'begin') {
+  const open = fs.existsSync(GUARD_DIR)
+    ? fs.readdirSync(GUARD_DIR).filter(n => fs.existsSync(path.join(GUARD_DIR, n, 'state.json')) && !fs.existsSync(path.join(GUARD_DIR, n, 'result.txt')))
+    : [];
+  if (open.length) {
+    const since = (n) => { try { return JSON.parse(fs.readFileSync(path.join(GUARD_DIR, n, 'state.json'), 'utf8')).began || 'an unknown time'; } catch (e) { return 'an unknown time'; } };
+    die(open.map(n => n + ' (begun ' + since(n) + ')').join(', ') + ' is still open. A snapshot cannot tell two helpers apart, so a guarded helper runs alone: end it first with `node ' + SELF + ' end ' + open[0] + '`. If no helper is running, an earlier run stopped part way: remove ' + path.relative(ROOT, path.join(GUARD_DIR, open[0])) + ' and begin again.');
+  }
+  const index = indexEntries();
+  const files = {};
+  for (const [rel, xy] of Object.entries(status())) files[rel] = { xy, state: stateOf(rel), index: index.get(rel) || null };
+  fs.rmSync(STATE_DIR, { recursive: true, force: true });
+  fs.mkdirSync(COPY_DIR, { recursive: true });
+  for (const [rel, f] of Object.entries(files)) {
+    if (f.state === 'absent' || f.state === 'other' || f.state.startsWith('link:')) continue;
+    const dest = path.join(COPY_DIR, rel);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, rel), dest);
+  }
+  fs.writeFileSync(STATE_FILE, JSON.stringify({ label, began: new Date().toISOString(), head: headCommit(), files }, null, 2) + '\n');
+  console.error('write-guard: begin ' + label + ' (' + Object.keys(files).length + ' change(s) already in the tree recorded)');
+  process.exit(0);
+}
+
+// mode === 'end'
+if (!fs.existsSync(STATE_FILE)) die('no snapshot for ' + label + '; run begin first');
+if (fs.existsSync(RESULT_FILE)) die(label + ' already ended (' + fs.readFileSync(RESULT_FILE, 'utf8').trim() + '); begin it again for another helper');
+const snap = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+const now = status();
+const index = indexEntries();
+const reverted = [];
+for (const rel of [...new Set([...Object.keys(now), ...Object.keys(snap.files)])].sort()) {
+  const before = snap.files[rel];
+  if (!before) {
+    // Clean when the helper started: back to HEAD's version, or gone when HEAD
+    // has no such path (the index entry with it).
+    if (inHead(rel)) git(['checkout', 'HEAD', '--', rel]);
+    else { tryGit(['rm', '-q', '--cached', '--ignore-unmatch', '--', rel]); removePath(rel); }
+    reverted.push(rel);
+    continue;
+  }
+  const treeChanged = stateOf(rel) !== before.state;
+  const indexChanged = (index.get(rel) || null) !== before.index;
+  if (!treeChanged && !indexChanged) continue;
+  if (indexChanged) {
+    const entries = before.index ? before.index.split('\n') : [];
+    if (!entries.length) tryGit(['rm', '-q', '--cached', '--ignore-unmatch', '--', rel]);
+    else if (entries.length === 1) {
+      const [fileMode, object] = entries[0].split(' ');
+      git(['update-index', '--add', '--cacheinfo', fileMode, object, rel]);
+    }
+    // A path that was mid-conflict keeps its index as the helper left it: only
+    // the user can say which side wins. It is still named below.
+  }
+  if (treeChanged) {
+    const abs = path.join(ROOT, rel);
+    if (before.state === 'absent') removePath(rel);
+    else if (before.state.startsWith('link:')) {
+      fs.rmSync(abs, { recursive: true, force: true });
+      fs.symlinkSync(before.state.slice('link:'.length), abs);
+    } else if (before.state !== 'other') {
+      fs.rmSync(abs, { recursive: true, force: true });
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.copyFileSync(path.join(COPY_DIR, rel), abs);
+    }
+  }
+  reverted.push(rel);
+}
+const head = headCommit();
+const headMoved = head !== snap.head;
+const short = (sha) => (sha ? sha.slice(0, 7) : 'no commit');
+if (headMoved) console.error('write-guard: HEAD moved from ' + short(snap.head) + ' to ' + short(head) + ' while ' + label + ' ran; the guard never rewinds a commit, so tell the user');
+const line = reverted.length || headMoved
+  ? 'INVALID: reverted ' + reverted.length + ' change(s)' + (reverted.length ? ': ' + reverted.join(', ') : '') + (headMoved ? ' (and HEAD moved)' : '')
+  : 'CLEAN';
+fs.writeFileSync(RESULT_FILE, line + '\n');
+console.log(line);
