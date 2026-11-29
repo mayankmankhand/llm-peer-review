@@ -63,3 +63,10 @@ correction-backfill-rows.json
 
 # scripts/render-diagrams.js keeps its pinned Mermaid download here
 scripts/.cache/
+
+# This repository's own toolkit copy for Codex (issue #287), written by
+# `node scripts/build-plugin.js --self`. Generated from .claude/ and seed/,
+# so never saved in git: plugin/agents-layout/ is the committed form.
+/.agents/
+/.codex/
+/AGENTS.md

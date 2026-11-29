@@ -1164,6 +1164,71 @@ function writeTmp(content) {
   return f;
 }
 
+// --- --self: the toolkit's own repository gets its Codex copy (#287) ----------
+// This repository runs its own .claude/ prompts in Claude Code. --self writes
+// the same copy a project gets for Codex at the repository root, kept out of
+// git, with a header above the toolkit block that says the files are generated.
+// Each case runs on a throwaway copy of the source with a repository of its own.
+console.log('\n--self: the Codex copy at the repository root (#287)');
+{
+  const SELF_HEADER = '# This is the toolkit\'s own repository';
+  const selfEnv = Object.assign({}, process.env);
+  for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY', 'GIT_PREFIX']) delete selfEnv[k];
+  const gitIn = (cwd, args) => spawnSync('git', args, { cwd, env: selfEnv, encoding: 'utf8' });
+  const selfCopy = (marketplace) => {
+    const c = copyLiveSource();
+    if (marketplace !== null) write(c.root, '.claude-plugin/marketplace.json', marketplace);
+    write(c.root, '.gitignore', read(REPO, '.gitignore'));
+    gitIn(c.root, ['init', '-q']);
+    return c;
+  };
+  const selfBuild = (c) => runBuild(['--source', c.src, '--out', path.join(c.root, 'plugin'), '--self'], c.root);
+  const count = (hay, needle) => hay.split(needle).length - 1;
+
+  const own = selfCopy(read(REPO, '.claude-plugin/marketplace.json'));
+  const first = selfBuild(own);
+  const said = first.stdout + first.stderr;
+  const wrote = ['.agents/skills/explore/SKILL.md', '.agents/tk/manifest.json', '.codex/agents/audit-skeptic.toml', '.codex/config.toml', 'AGENTS.md'].filter(r => !exists(own.root, r));
+  check('287: --self writes the Codex copy at the repository root',
+    first.status === 0 && wrote.length === 0 && exists(own.root, 'plugin/agents-layout/tk/manifest.json')
+      && !exists(own.root, '.gemini') && !exists(own.root, '.agents/agents') && said.includes('Toolkit copy for codex'),
+    'exit ' + first.status + '; missing: ' + wrote.join(', ') + '; ' + said.slice(-300));
+
+  // Every path it wrote is ignored, and the ignore file itself was not touched.
+  const loose = gitIn(own.root, ['status', '--porcelain', '--untracked-files=all', '--', '.agents', '.codex', 'AGENTS.md']);
+  check('287: every path --self writes is ignored by git',
+    first.status === 0 && loose.status === 0 && loose.stdout.trim() === '' && exists(own.root, 'AGENTS.md') && read(own.root, '.gitignore') === read(REPO, '.gitignore'),
+    'exit ' + first.status + '; not ignored: ' + loose.stdout.trim().split('\n').slice(0, 4).join(' | ') + '; .gitignore ' + (read(own.root, '.gitignore') === read(REPO, '.gitignore') ? 'unchanged' : 'changed'));
+
+  // A file edited by hand is kept and named; the header is there once, above
+  // the block, after the first run and after the rerun.
+  const agentsFirst = exists(own.root, 'AGENTS.md') ? read(own.root, 'AGENTS.md') : '';
+  const edited = '.agents/skills/explore/SKILL.md';
+  if (exists(own.root, edited)) fs.appendFileSync(path.join(own.root, edited), '\nA line added by hand.\n');
+  const again = selfBuild(own);
+  const saidAgain = again.stdout + again.stderr;
+  check('287: --self keeps a file edited by hand and names it',
+    again.status === 0 && exists(own.root, edited) && read(own.root, edited).endsWith('\nA line added by hand.\n')
+      && /kept as they are[^\n]*\.agents\/skills\/explore\/SKILL\.md/.test(saidAgain),
+    'exit ' + again.status + '; ' + saidAgain.slice(-300));
+  const agentsAgain = exists(own.root, 'AGENTS.md') ? read(own.root, 'AGENTS.md') : '';
+  check('287: --self writes the header above the toolkit block once, and a rerun leaves one',
+    agentsFirst.startsWith(SELF_HEADER + '\n\n') && count(agentsFirst, SELF_HEADER) === 1 && agentsFirst.indexOf(SELF_HEADER) < agentsFirst.indexOf('<!-- tk:begin -->')
+      && agentsFirst.includes('ask the user to run `node scripts/build-plugin.js --self` in their own terminal')
+      && agentsAgain === agentsFirst,
+    'first ' + JSON.stringify(agentsFirst.slice(0, 120)) + '; headers after the rerun: ' + count(agentsAgain, SELF_HEADER));
+
+  // Not the toolkit's own repository: no marketplace file, or one that names
+  // another plugin. Nothing is written, plugin/ included.
+  const refusals = [['no marketplace file', null], ['another plugin', JSON.stringify({ name: 'other', plugins: [{ name: 'other', source: './plugin' }] })]].map(([label, m]) => {
+    const c = selfCopy(m);
+    const r = selfBuild(c);
+    const left = ['.agents', '.codex', 'AGENTS.md', 'plugin'].filter(p => exists(c.root, p));
+    return r.status === 1 && left.length === 0 && /not the toolkit's own repository/.test(r.stderr) ? null : label + ': exit ' + r.status + ', wrote ' + (left.join(', ') || 'nothing') + ', ' + r.stderr.slice(-160);
+  }).filter(Boolean);
+  check('287: --self refuses in a project that is not the toolkit\'s own repository', refusals.length === 0, refusals.join(' | '));
+}
+
 // Temp paths are removed by the exit handler registered at the top.
 console.log('');
 if (failures.length === 0) { console.log(passed + ' checks passed.\n'); process.exit(0); }
