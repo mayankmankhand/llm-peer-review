@@ -410,6 +410,9 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
     cap: /^\[agents\]\nmax_concurrent_threads_per_session = 32$/m.test(cfg),
     close: block.includes('When a helper\'s answer is saved, close that helper before you start the next one. Codex keeps a finished helper open and refuses to start another once too many are open.'),
     handsOff: block.includes('Between a guard\'s begin and its end, change nothing yourself: no edit, no staged file, no commit. Run `end` first, then do your own work. A commit of your own made while a guard is open reads as the helper\'s, and the guard will say HEAD moved.'),
+    // A second practice run stopped at its last check: the test started a local
+    // web server, which Codex's sandbox refuses (measured 2026-11-29).
+    listener: block.includes('- **Local servers.** Codex\'s sandbox refuses a local network listener. In a test, call the code directly where you can. Where a check truly needs a server, say so and ask the user to run that one command outside the sandbox.'),
   };
   check('287: the Codex settings raise the helper cap, and the rules say to close a helper and to keep hands off under a guard', Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
 }
