@@ -2044,6 +2044,49 @@ fs.rmSync(layoutRepo, { recursive: true, force: true });
     'status ' + h.status + ' executable ' + executable + ' push ' + push.status + ' ' + String(push.stderr || '').slice(0, 160) + ' | own kept ' + ownKept + ' | ' + h.out.slice(-300));
   for (const d of [hookRepo, bare, ownRepo]) fs.rmSync(d, { recursive: true, force: true });
 }
+
+{
+  // A file the manifest marks local (the Codex permission file) is for this
+  // copy only: written here, kept out of git by a line in .gitignore, and never
+  // written into a side copy, where .git is a file and the profile's locked
+  // paths stop Codex's sandbox (measured 2026-11-28).
+  const localPlugin = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-layout-local-plugin-'));
+  fs.cpSync(layoutPlugin, localPlugin, { recursive: true });
+  const CONFIG = 'default_permissions = "tk"\n';
+  write(localPlugin, 'agents-layout/codex/config.toml', CONFIG);
+  const mf = JSON.parse(read(localPlugin, 'agents-layout/tk/manifest.json'));
+  mf.files['codex/config.toml'] = { path: '.codex/config.toml', tool: 'codex', local: true, sha256: crypto.createHash('sha256').update(CONFIG).digest('hex') };
+  write(localPlugin, 'agents-layout/tk/manifest.json', JSON.stringify(mf, null, 2) + '\n');
+  const mainRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-layout-local-'));
+  initRepo(mainRepo);
+  write(mainRepo, 'README.md', '# app\n');
+  commitAll(mainRepo, 'init');
+  const first = run(mainRepo, localPlugin, ['--agents', 'codex']);
+  const ignoredByGit = spawnSync('git', ['check-ignore', '-q', '.codex/config.toml'], { cwd: mainRepo }).status === 0;
+  const helperTracked = spawnSync('git', ['check-ignore', '-q', '.codex/agents/review-code-finder.toml'], { cwd: mainRepo }).status === 1;
+  const again = run(mainRepo, localPlugin);
+  const ignoreLines = (readOr(mainRepo, '.gitignore') || '').split(/\r?\n/).filter(l => l === '/.codex/config.toml').length;
+  check('287: the Codex permission file is written for this copy only, and its ignore line is added once',
+    first.status === 0 && again.status === 0 && readOr(mainRepo, '.codex/config.toml') === CONFIG && ignoredByGit && helperTracked && ignoreLines === 1
+      // Named on its own line, never among the written files that join a commit.
+      && /^ {4}kept out of git[^\n]*\.codex\/config\.toml/m.test(first.out) && !/^ {6}[^\n]*\.codex\/config\.toml/m.test(first.out),
+    'status ' + first.status + '/' + again.status + ' ignored ' + ignoredByGit + ' helper tracked ' + helperTracked + ' ignore lines ' + ignoreLines + ' | ' + first.out.slice(-500));
+  // Setup itself refuses to run in a side copy, so the side copy is planned
+  // through the script's own functions, as the build's --self option does.
+  commitAll(mainRepo, 'set up');
+  const side = path.join(os.tmpdir(), 'setup-layout-side-' + process.pid);
+  fs.rmSync(side, { recursive: true, force: true });
+  git(mainRepo, ['worktree', 'add', '-q', side, '-b', 'side']);
+  const lib = require(SCRIPT);
+  const plan = lib.planAgentsLayout(side, localPlugin, ['codex']);
+  lib.applyAgentsLayout(side, plan);
+  const report = lib.agentsLayoutReport(plan, ['codex'], false, true).join('\n');
+  check('287: a side copy gets no Codex permission file, and the report says why',
+    !exists(side, '.codex/config.toml') && exists(side, '.codex/agents/review-code-finder.toml') && /side copy[^\n]*\.codex\/config\.toml/.test(report),
+    'file there ' + exists(side, '.codex/config.toml') + ' | ' + report.slice(-400));
+  git(mainRepo, ['worktree', 'remove', '--force', side]);
+  for (const d of [localPlugin, mainRepo]) fs.rmSync(d, { recursive: true, force: true });
+}
 fs.rmSync(layoutPlugin, { recursive: true, force: true });
 
 console.log('\n5. a project that is not a git repository');

@@ -332,6 +332,11 @@ function fillPluginCache(rows, pluginRoot) {
 // update for the tools the state file records, so both write it the same way.
 // The block reads files through isJsonObject, readIfFile, readJson and
 // validVersion, which each script defines alike.
+// A file the manifest marks `local` (the Codex permission file) is for this
+// copy only: it is written here, kept out of git by a line this block adds to
+// .gitignore, and never written into a side copy. There `.git` is a file, and
+// that profile's locked paths under it stop Codex's sandbox from starting
+// (measured 2026-11-28, Codex 0.166.0).
 const AGENT_TOOLS = ['codex', 'antigravity', 'gemini'];
 const LAYOUT_DIR = 'agents-layout';
 const LAYOUT_MANIFEST = 'tk/manifest.json';
@@ -373,7 +378,7 @@ function toolkitBlockSpan(text) {
 // last copy wrote that this layout no longer carries; `unchosen`, files for a
 // tool no longer chosen that the last copy wrote. Both are left in place.
 function planAgentsLayout(project, pluginRoot, agents) {
-  const plan = { layout: false, version: null, manifest: null, files: [], stale: [], unchosen: [], problems: [] };
+  const plan = { layout: false, version: null, manifest: null, files: [], stale: [], unchosen: [], problems: [], sideCopy: [], ignoreAdd: [] };
   if (!agents || !agents.length) return plan;
   const root = path.join(pluginRoot, LAYOUT_DIR);
   const manifestBytes = readIfFile(path.join(root, LAYOUT_MANIFEST));
@@ -386,6 +391,10 @@ function planAgentsLayout(project, pluginRoot, agents) {
   const oldManifest = readJson(path.join(project, PROJECT_LAYOUT_MANIFEST), null);
   const oldFiles = isJsonObject(oldManifest) && isJsonObject(oldManifest.files) ? oldManifest.files : {};
   const oldEntry = (rel) => (isJsonObject(oldFiles[rel]) && typeof oldFiles[rel].sha256 === 'string' ? oldFiles[rel] : null);
+  // What `.git` is here: a folder in a main copy, a file in a side copy, and
+  // nothing outside a repository.
+  let dotGit = null;
+  try { dotGit = fs.statSync(path.join(project, '.git')); } catch (e) { dotGit = null; }
   for (const rel of Object.keys(manifest.files).sort()) {
     const entry = manifest.files[rel];
     if (!isJsonObject(entry)) continue;
@@ -397,6 +406,7 @@ function planAgentsLayout(project, pluginRoot, agents) {
       if (!entry.block && current !== null && last !== null && sha256Lf(current) === last.sha256) plan.unchosen.push(dest);
       continue;
     }
+    if (entry.local === true && dotGit !== null && dotGit.isFile()) { plan.sideCopy.push(dest); continue; }
     const source = readIfFile(path.join(root, rel));
     if (source === null) { plan.problems.push(rel + ' (missing from the plugin\'s layout)'); continue; }
     let next = source;
@@ -417,12 +427,20 @@ function planAgentsLayout(project, pluginRoot, agents) {
     else if (current === null) status = 'new';
     else if (last !== null && sha256Lf(current) === last.sha256) status = 'update';
     else status = 'kept';
-    plan.files.push({ rel, dest, next, status, block: entry.block === true });
+    plan.files.push({ rel, dest, next, status, block: entry.block === true, local: entry.local === true });
   }
   for (const rel of Object.keys(oldFiles).sort()) {
     const last = oldEntry(rel);
     if (manifest.files[rel] !== undefined || last === null || last.block || !safeLayoutPath(last.path)) continue;
     if (fs.existsSync(path.join(project, last.path))) plan.stale.push(last.path);
+  }
+  // A local file this copy holds is kept out of git: in a repository, each
+  // one's line is added to .gitignore unless it is already there.
+  const localHere = plan.files.filter(f => f.local && f.status !== 'kept').map(f => f.dest);
+  if (localHere.length && dotGit !== null) {
+    const ignore = readIfFile(path.join(project, '.gitignore'));
+    const lines = ignore === null ? [] : ignore.toString('utf8').split(/\r?\n/).map(l => l.trim());
+    plan.ignoreAdd = localHere.filter(d => !lines.includes('/' + d) && !lines.includes(d)).map(d => '/' + d);
   }
   return plan;
 }
@@ -445,6 +463,14 @@ function applyAgentsLayout(project, plan) {
       written.push(PROJECT_LAYOUT_MANIFEST);
     }
   }
+  if (plan.ignoreAdd.length) {
+    const abs = path.join(project, '.gitignore');
+    const current = readIfFile(abs);
+    const text = current === null ? '' : current.toString('utf8');
+    fs.writeFileSync(abs, text + (text === '' || text.endsWith('\n') ? '' : '\n') + (text === '' ? '' : '\n')
+      + '# Added by the LLM Peer Review toolkit: written into this copy only, never saved in git\n' + plan.ignoreAdd.join('\n') + '\n');
+    written.push('.gitignore');
+  }
   return written;
 }
 // The report's lines for the copy. `agents` is null when the project never
@@ -458,7 +484,7 @@ function agentsLayoutReport(plan, agents, recorded, done) {
   if (!plan.layout) return ['  Toolkit copy for ' + who + ': this plugin carries no such copy (no ' + LAYOUT_DIR + '/ folder), so nothing is written; update the plugin to one that does.'];
   const lines = ['  Toolkit copy for ' + who + ' (toolkit ' + (plan.version || 'of an unknown version') + ')' + (recorded ? ', as the state file records' : '') + ':'];
   const by = (s) => plan.files.filter(f => f.status === s);
-  const writes = by('new').concat(by('update'));
+  const writes = by('new').concat(by('update')).filter(f => !f.local);
   lines.push('    ' + (done ? 'written' : 'to write') + ' (' + writes.length + (writes.length ? ', with ' + PROJECT_LAYOUT_MANIFEST + ' recording them' : '') + ')' + (writes.length ? ':' : ': nothing, every file is current'));
   const folders = new Map();
   for (const f of writes) {
@@ -467,6 +493,10 @@ function agentsLayoutReport(plan, agents, recorded, done) {
     folders.get(key).push(f.dest + (f.block ? ' (the toolkit block between its markers)' : ''));
   }
   for (const list of folders.values()) lines.push('      ' + list.join(', '));
+  const localHere = plan.files.filter(f => f.local && f.status !== 'kept');
+  if (localHere.length) lines.push('    kept out of git, for this copy only (Codex reads it only in a project you have trusted in Codex)'
+    + (plan.ignoreAdd.length ? '; .gitignore gains its line, and that file joins the commit' : '') + ': ' + localHere.map(f => f.dest).join(', '));
+  if (plan.sideCopy.length) lines.push('    not written in a side copy, where it would stop Codex\'s sandbox: ' + plan.sideCopy.join(', '));
   if (by('same').length) lines.push('    already current: ' + by('same').length);
   if (by('kept').length) lines.push('    kept as they are, edited here or not the toolkit\'s (its copy is not written): ' + by('kept').map(f => f.dest).join(', '));
   if (plan.stale.length) lines.push('    no longer in the toolkit, left in place (remove them by hand when unwanted): ' + plan.stale.join(', '));

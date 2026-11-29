@@ -3,6 +3,7 @@
 This project carries the LLM Peer Review toolkit for Codex, Antigravity and Gemini CLI. Claude Code runs the same toolkit from its plugin. The plugin's setup command wrote this copy into the project, and its upgrade command refreshes it, both run in Claude Code. Never edit the files under `.agents/skills/`, `.agents/tk/`, `.agents/agents/`, `.codex/agents/` or `.gemini/agents/` by hand.
 
 - **Where to run from.** Run every command from the project root: every path the toolkit names is relative to it.
+- **This project's own instructions.** When `CLAUDE.md` exists at the project root, read it before you start: it holds this project's own instructions, and they apply to every agent.
 - **Typing a command.** Each toolkit command is a skill, `.agents/skills/<name>/SKILL.md`. Type `$<name>` in Codex (or pick it from `/skills`), and `/<name>` in Antigravity and Gemini CLI. Where a skill names a command as `/<name>`, it is the same command.
 - **Reading a skill.** Where a skill says to read a file in full now, read it before going on: that file is part of the skill. Where it names a file under `.claude/toolkit/`, read it when it exists; that folder holds this project's own additions, the same for every agent.
 - **One stage at a time.** Nothing starts the next stage by itself here. Where a stage says it chains into the next one, or invokes the next one, it stops at its `Next:` line instead and tells the user which command to type.

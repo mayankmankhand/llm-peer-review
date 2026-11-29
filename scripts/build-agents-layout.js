@@ -20,6 +20,9 @@
 //   tk/seed/LESSONS-detail.md   .agents/tk/seed/            the file /document copies
 //   tk/version.json, tk/manifest.json, tk/README.md
 //   AGENTS.md                   AGENTS.md                   the rules, between markers
+//   codex/config.toml           .codex/config.toml          Codex's permissions: local,
+//                                                           so kept out of git and
+//                                                           never in a side copy
 //   codex/agents/<n>.toml       .codex/agents/              one helper file per agent
 //   antigravity/agents/<n>.md   .agents/agents/             and per tool
 //   gemini/agents/<n>.md        .gemini/agents/
@@ -141,7 +144,7 @@ const LAYOUT_INSTALL_PARAGRAPH ='This project runs the LLM Peer Review toolkit. 
 const SECTION_CUTS = {
   'skills/shared/toolkit-reference.md': [
     { heading: '## Versions and Updates', replace: '## Versions and Updates\n\nClaude Code only. This copy\'s version is in `.agents/tk/version.json`; the plugin\'s setup and upgrade commands, run in Claude Code, write and refresh it.\n' },
-    { heading: '## Permissions', replace: '## Permissions\n\nClaude Code only. The agents that read this copy run under their own permission modes, and the toolkit ships no permission list for them.\n' },
+    { heading: '## Permissions', replace: '## Permissions\n\nClaude Code only. The agents that read this copy run under their own permission modes. The toolkit ships one permission file for them, Codex\'s `.codex/config.toml`: it lets Codex save a checkpoint inside its own sandbox and keeps git\'s hooks and settings locked.\n' },
   ],
   'skills/shared/html-viewing.md': [
     { heading: '## Publishing the Artifact (the primary viewport)', replace: '## Publishing the Artifact\n\nNot in this copy: this session cannot publish, so no page is published and none is recorded in the index. Every page opens locally, as "Opening it locally" above says.\n' },
@@ -160,6 +163,39 @@ const RELOAD_REWRITES = [
   [' Run `/reload-plugins` once and retry.', ''],
   [' Only when the command or the agent type itself is missing has the session not loaded the current plugin, and `/reload-plugins` is the fix for that.', ''],
 ];
+// Codex's permission file, the project's .codex/config.toml (the second plan
+// for issue #287). Measured on Codex 0.166.0's own sandbox, 2026-11-28: the
+// built-in workspace profile refuses every write inside .git, so no checkpoint
+// can be saved; this profile lets git's storage be written and keeps its hooks
+// and settings locked, and every command still runs inside the sandbox. No
+// rules file ships beside it: a rule lets a matching command run outside the
+// sandbox and matches the command's words only, never its folder, so allowing
+// `git commit` would let a throwaway repository's own hook run unsandboxed.
+// The manifest marks the file local (see projectEntry): setup writes it into
+// the main copy only and keeps it out of git.
+const CODEX_CONFIG = [
+  '# The LLM Peer Review toolkit\'s permissions for Codex. The plugin\'s setup command',
+  '# in Claude Code wrote this file into this copy of the project and keeps it out',
+  '# of git. Codex reads it only in a project you have trusted in Codex.',
+  '#',
+  '# Codex\'s built-in workspace sandbox refuses every write inside .git, so no',
+  '# checkpoint can be saved. This profile keeps every command inside the sandbox',
+  '# and lets git\'s own storage be written, while its hooks and settings stay',
+  '# locked, so nothing written there can run later outside the sandbox.',
+  '#',
+  '# It is not saved in git because in a side copy (a git worktree) .git is a file,',
+  '# and the two locked paths below then stop Codex\'s sandbox from starting.',
+  'default_permissions = "tk"',
+  '',
+  '[permissions.tk]',
+  'extends = ":workspace"',
+  '',
+  '[permissions.tk.filesystem.":workspace_roots"]',
+  '".git" = "write"',
+  '".git/hooks" = "read"',
+  '".git/config" = "read"',
+  '',
+].join('\n');
 const CANARY_RULE = 'Before your task, the canary rule: if any line you can see begins with `CANARY:` and twelve letters and digits, repeat that line exactly as the first line of your answer, then do your task. A helper started fresh sees no such line.';
 
 function sha256(content) { return crypto.createHash('sha256').update(content).digest('hex'); }
@@ -372,6 +408,8 @@ function projectEntry(rel) {
   if (rel === 'AGENTS.md') return { path: 'AGENTS.md', tool: 'all', block: true };
   if (rel === 'gemini/GEMINI.md') return { path: 'GEMINI.md', tool: 'gemini', block: true };
   if (rel.startsWith('skills/') || rel.startsWith('tk/')) return { path: '.agents/' + rel, tool: 'all' };
+  // Local: for the copy setup runs in only, kept out of git, never a side copy.
+  if (rel === 'codex/config.toml') return { path: '.codex/config.toml', tool: 'codex', local: true };
   if (rel.startsWith('codex/agents/')) return { path: '.codex/' + rel.slice('codex/'.length), tool: 'codex' };
   if (rel.startsWith('antigravity/agents/')) return { path: '.agents/' + rel.slice('antigravity/'.length), tool: 'antigravity' };
   if (rel.startsWith('gemini/agents/')) return { path: '.gemini/' + rel.slice('gemini/'.length), tool: 'gemini' };
@@ -426,6 +464,7 @@ function buildLayout(opts) {
     put('antigravity/agents/' + agent.name + '.md', h.antigravity);
     put('gemini/agents/' + agent.name + '.md', h.gemini);
   }
+  put('codex/config.toml', CODEX_CONFIG);
 
   // AGENTS.md: the block for these tools first, then the toolkit's rules, its
   // headings one level down under the block's title.

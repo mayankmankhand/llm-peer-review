@@ -5,7 +5,7 @@
       "path": "AGENTS.md",
       "tool": "all",
       "block": true,
-      "sha256": "9cef6fb5dc55f08bcfb3f51c11bc0260e6631498ee33618e7f4cc15a25468d60"
+      "sha256": "c1e14affeaf18882d327e9998b9b024a076e98d59828e5f594b881909396e4d8"
     },
     "antigravity/agents/audit-skeptic.md": {
       "path": ".agents/agents/audit-skeptic.md",
@@ -166,6 +166,12 @@
       "path": ".codex/agents/review-ux-finder.toml",
       "tool": "codex",
       "sha256": "45fcb61dcd19fbac5fc39ccf3ab9384ef712b1fd34f5b9a9dc669a343db1838e"
+    },
+    "codex/config.toml": {
+      "path": ".codex/config.toml",
+      "tool": "codex",
+      "local": true,
+      "sha256": "7f6fbbd3699f69a62f85c2387c4ccb36cb2aca79db60b1e26a790545ae0237db"
     },
     "gemini/GEMINI.md": {
       "path": "GEMINI.md",
@@ -796,7 +802,7 @@
     "tk/skills/shared/toolkit-reference.md": {
       "path": ".agents/tk/skills/shared/toolkit-reference.md",
       "tool": "all",
-      "sha256": "bd6ae55fe5e132478ebc56a442b597668cb445fe128906ec5c53ff49aa035d60"
+      "sha256": "75bd8b8a2ed8a96cf30fa124ea1395358485f65946079bf78554ebd6a113b282"
     },
     "tk/version.json": {
       "path": ".agents/tk/version.json",

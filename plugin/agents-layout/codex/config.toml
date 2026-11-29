@@ -1,0 +1,20 @@
+# The LLM Peer Review toolkit's permissions for Codex. The plugin's setup command
+# in Claude Code wrote this file into this copy of the project and keeps it out
+# of git. Codex reads it only in a project you have trusted in Codex.
+#
+# Codex's built-in workspace sandbox refuses every write inside .git, so no
+# checkpoint can be saved. This profile keeps every command inside the sandbox
+# and lets git's own storage be written, while its hooks and settings stay
+# locked, so nothing written there can run later outside the sandbox.
+#
+# It is not saved in git because in a side copy (a git worktree) .git is a file,
+# and the two locked paths below then stop Codex's sandbox from starting.
+default_permissions = "tk"
+
+[permissions.tk]
+extends = ":workspace"
+
+[permissions.tk.filesystem.":workspace_roots"]
+".git" = "write"
+".git/hooks" = "read"
+".git/config" = "read"

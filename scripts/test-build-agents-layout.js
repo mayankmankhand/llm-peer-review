@@ -319,6 +319,40 @@ const agentNames = fs.readdirSync(path.join(SRC, 'agents')).filter(n => n.endsWi
   check('287: building with and without the layout leaves every other plugin file byte-identical', differ.length === 0, why(differ.slice(0, 5).join(', ')));
 }
 
+// 14. Codex's sandbox: the one permission file the layout ships for Codex. The
+// values are literals measured on Codex's own sandbox on 2026-11-28 (its
+// built-in profile refuses a write inside .git, so no checkpoint lands; this
+// profile lets one land and keeps git's hooks and settings locked), never read
+// from the script under test. No rules file ships: a rule lets a command run
+// outside the sandbox and matches its words only, not its folder. The file is
+// marked local, the only one: saved in git it would reach every side copy,
+// where .git is a file and the two locked paths stop Codex's sandbox.
+{
+  const cfg = L('codex/config.toml');
+  let m = null;
+  try { m = JSON.parse(L('tk/manifest.json')); } catch (e) { /* reported below */ }
+  const entry = m && m.files ? m.files['codex/config.toml'] : null;
+  const parts = {
+    file: has('codex/config.toml'),
+    selected: /^default_permissions = "tk"$/m.test(cfg),
+    extendsWorkspace: /^\[permissions\.tk\]\nextends = ":workspace"$/m.test(cfg),
+    gitWritable: /^"\.git" = "write"$/m.test(cfg),
+    hooksLocked: /^"\.git\/hooks" = "read"$/m.test(cfg),
+    settingsLocked: /^"\.git\/config" = "read"$/m.test(cfg),
+    noNetwork: !/network/.test(cfg.replace(/^#.*$/gm, '')),
+    place: !!entry && entry.path === '.codex/config.toml' && entry.tool === 'codex' && entry.local === true,
+    noRules: relsUnder('codex/rules/').length === 0,
+    onlyLocal: !!m && !!m.files && Object.keys(m.files).filter(r => m.files[r].local).join(',') === 'codex/config.toml',
+  };
+  check('287: the Codex files carry the access route', Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
+}
+
+// 15. A project's own instructions reach the other agents, which read AGENTS.md
+// and no other file name.
+check('287: the AGENTS block says to read the project\'s CLAUDE.md',
+  /^- \*\*This project's own instructions\.\*\* When `CLAUDE\.md` exists at the project root, read it before you start: it holds this project's own instructions, and they apply to every agent\.$/m.test(L('AGENTS.md')),
+  why('the line is not in AGENTS.md'));
+
 // Every rewrite the layout could not settle is listed by the build, never shipped silently.
 check('287: the live layout builds with nothing unresolved', !loadError && live.unresolved.length === 0, why(live.unresolved.slice(0, 4).join(' | ')));
 

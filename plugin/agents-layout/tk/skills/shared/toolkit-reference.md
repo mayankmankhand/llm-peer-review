@@ -329,7 +329,7 @@ Claude Code only. This copy's version is in `.agents/tk/version.json`; the plugi
 
 ## Permissions
 
-Claude Code only. The agents that read this copy run under their own permission modes, and the toolkit ships no permission list for them.
+Claude Code only. The agents that read this copy run under their own permission modes. The toolkit ships one permission file for them, Codex's `.codex/config.toml`: it lets Codex save a checkpoint inside its own sandbox and keeps git's hooks and settings locked.
 
 ## Remember
 
