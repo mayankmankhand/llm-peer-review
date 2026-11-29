@@ -388,7 +388,10 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
       // A Node child's output: in the same sandbox, what a Node child prints
       // to a pipe never arrives, though it exits 0 (git and bash children are
       // fine; measured the same day). Captured in files it arrives.
-      if (/^\w+\s*\(\s*process\.execPath\b/.test(call) && /['"]pipe['"]/.test(call)) nodePipes.push(name + ':' + line);
+      // The one exception is the runner's own question, a Node child whose two
+      // letters tell it whether this very thing works here.
+      const probe = name === 'run-checks.js' && call.includes('process.stdout.write("ok")');
+      if (!probe && /^\w+\s*\(\s*process\.execPath\b/.test(call) && /['"]pipe['"]/.test(call)) nodePipes.push(name + ':' + line);
     }
   }
   check('287: no portable script starts a child program with a piped stdin', offenders.length === 0, why(offenders.join(', ')));
