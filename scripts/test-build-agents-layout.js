@@ -439,6 +439,30 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   check('287: the copy names no script it does not carry, and the corrections steps are marked Claude Code only', Object.values(parts).every(Boolean), why(JSON.stringify(parts) + ' ' + [...new Set(dangling)].slice(0, 4).join(', ')));
 }
 
+// 19. Reading in Codex (a practice run, 2026-11-29). Codex gives a helper no
+// Read, Grep or Glob tool: a file is read through the shell. The two judges'
+// files say those tools are granted and that the helper has no command access,
+// so six of nine double-check helpers refused to open the file they were
+// given. Every Codex helper file whose Claude Code tool list has no command
+// tool opens with how to read; the two that have one, and the other tools'
+// helper files (which have real read tools), do not carry it.
+{
+  const NOTE = 'Reading files in Codex: Codex has no separate Read, Grep or Glob tool, so read through the shell.';
+  const wrong = [];
+  let judged = 0;
+  for (const rel of relsUnder('codex/agents/')) {
+    const name = path.basename(rel, '.toml');
+    const source = fs.readFileSync(path.join(SRC, 'agents', name + '.md'), 'utf8');
+    const tools = ((/^tools:\s*(.*)$/m.exec(source) || [])[1] || '').split(',').map(s => s.trim());
+    const opens = L(rel).includes("developer_instructions = '''\n" + NOTE);
+    judged++;
+    if (opens === tools.includes('Bash')) wrong.push(name + (opens ? ' carries it' : ' lacks it'));
+  }
+  const elsewhere = [...relsUnder('antigravity/agents/'), ...relsUnder('gemini/agents/')].filter(r => L(r).includes('Reading files in Codex'));
+  check('287: a Codex helper with no command tool is told how to read a file', judged >= 16 && wrong.length === 0 && elsewhere.length === 0,
+    why(wrong.concat(elsewhere).slice(0, 6).join(', ') + ' of ' + judged));
+}
+
 // Every rewrite the layout could not settle is listed by the build, never shipped silently.
 check('287: the live layout builds with nothing unresolved', !loadError && live.unresolved.length === 0, why(live.unresolved.slice(0, 4).join(' | ')));
 

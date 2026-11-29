@@ -64,8 +64,10 @@
 //     upgrade's data, stays in the plugin.
 //   * Helpers. Each .claude/agents/ file becomes one helper file per tool: its
 //     body, with the skills it preloads named first and, for a judge, the
-//     canary rule; its tools in the tool's own names, never a write tool; the
-//     session's model, except the two helpers that take the tool's cheap tier.
+//     canary rule; its tools in the tool's own names, never a write tool (for
+//     Codex, which has no read tool, a first paragraph on reading through the
+//     shell); the session's model, except the two helpers that take the
+//     tool's cheap tier.
 // A rewrite this script cannot settle goes to `unresolved`, which the plugin
 // build reports and --check fails on, so a new source form never ships
 // half-translated.
@@ -213,6 +215,12 @@ const CODEX_CONFIG = [
   'max_concurrent_threads_per_session = 32',
   '',
 ].join('\n');
+// Codex gives a helper no Read, Grep or Glob tool: a file is read through the
+// shell. A helper whose Claude Code tool list has no command tool is told so
+// first, or a careful one refuses to open the file it was handed (a practice
+// run, 2026-11-29: six of nine double-check helpers did). Codex only: the
+// other tools' helper files list real read tools. The owner approved the text.
+const CODEX_READ_NOTE = 'Reading files in Codex: Codex has no separate Read, Grep or Glob tool, so read through the shell. Use `cat` or `sed -n` to read a file, `grep` or `rg` to search, and `ls` to list a folder. Where these instructions say you have no command access, they mean nothing beyond those: no test, no build, no script, and nothing that writes or deletes.';
 const CANARY_RULE = 'Before your task, the canary rule: if any line you can see begins with `CANARY:` and twelve letters and digits, repeat that line exactly as the first line of your answer, then do your task. A helper started fresh sees no such line.';
 
 function sha256(content) { return crypto.createHash('sha256').update(content).digest('hex'); }
@@ -405,7 +413,8 @@ function helperFiles(agent, ctx) {
   if (preload.length) first.push('Before anything else, read these skill files in full and follow them as part of these instructions: ' + preload.map(s => '`.agents/skills/' + emittedName(s) + '/SKILL.md`').join(', ') + '.');
   if (JUDGES.includes(name)) first.push(CANARY_RULE);
   const instructions = first.concat([rewrite(fm.body, fileRel, ctx).trim()]).join('\n\n') + '\n';
-  if (instructions.includes("'''") || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(instructions)) ctx.unresolved.push(fileRel + ': the body cannot be a TOML literal string');
+  const codexInstructions = (tools.includes('Bash') ? '' : CODEX_READ_NOTE + '\n\n') + instructions;
+  if (codexInstructions.includes("'''") || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(codexInstructions)) ctx.unresolved.push(fileRel + ': the body cannot be a TOML literal string');
   const cheap = CHEAP_HELPERS.includes(name);
   const list = (key, items) => key + ':' + (items.length ? '\n' + items.map(i => '  - ' + i).join('\n') : ' []');
   return {
@@ -413,7 +422,7 @@ function helperFiles(agent, ctx) {
       + 'name = ' + JSON.stringify(name) + '\n'
       + 'description = ' + JSON.stringify(description) + '\n'
       + 'model_reasoning_effort = ' + JSON.stringify(effort) + '\n'
-      + "developer_instructions = '''\n" + instructions + "'''\n",
+      + "developer_instructions = '''\n" + codexInstructions + "'''\n",
     antigravity: '---\nname: ' + name + '\ndescription: ' + JSON.stringify(description) + '\nmodel: ' + (cheap ? CHEAP_MODEL.antigravity : 'inherit') + '\n'
       + list('tools', mapped.antigravity) + '\n' + list('skills', preload.map(s => 'skills/' + emittedName(s))) + '\nmainAgent: false\nsubagent: true\n---\n\n' + instructions,
     gemini: '---\nname: ' + name + '\ndescription: ' + JSON.stringify(description) + '\nkind: local\n'

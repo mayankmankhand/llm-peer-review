@@ -90,42 +90,42 @@
     "codex/agents/audit-skeptic.toml": {
       "path": ".codex/agents/audit-skeptic.toml",
       "tool": "codex",
-      "sha256": "dfd02c77b008dcded64f7860155efaf51552d49948f794568291286be612abed"
+      "sha256": "a331f7e5758d0b59fa5444af2d3b294a259dd8a20ed433539f885deeec1ca1d6"
     },
     "codex/agents/correction-extractor.toml": {
       "path": ".codex/agents/correction-extractor.toml",
       "tool": "codex",
-      "sha256": "f651efe585a8e390a4b577d2eec80ebf51237152b875039708a402ac2073018e"
+      "sha256": "e098626af3fbc842d2ecaf5bb3fefaf39d9ffafb208a19ef360a815caaf4a5d9"
     },
     "codex/agents/decision-checker.toml": {
       "path": ".codex/agents/decision-checker.toml",
       "tool": "codex",
-      "sha256": "b7369dc7b0ebbd8d35d84dcd8b185e22f352d9c824c9929cef557eeee97fe3ba"
+      "sha256": "3fc472cc09470f0255c0b62caf562f2a7a1eb6942e788d5eb4940ebb152b5845"
     },
     "codex/agents/design-comparer.toml": {
       "path": ".codex/agents/design-comparer.toml",
       "tool": "codex",
-      "sha256": "20c7304ed8b811ed2a3606a53a61f3e8ab4ab9fe37d2175653d4d14b68d5f05e"
+      "sha256": "ea921aaf3d4b7803a7587c01576ecf9ca2aa1954c05f99b032feb4faa5bd254d"
     },
     "codex/agents/design-critic.toml": {
       "path": ".codex/agents/design-critic.toml",
       "tool": "codex",
-      "sha256": "9325713c00e80e859f6e2188b3962f0b049d1b4717df9824058cdaa2adc24286"
+      "sha256": "22176e79867822f3e0cd0bda0398717c08b639201ad1aab26ec2951cc7b69630"
     },
     "codex/agents/fix-verifier.toml": {
       "path": ".codex/agents/fix-verifier.toml",
       "tool": "codex",
-      "sha256": "7b005a9d93aef7354609d48830868ff694da0fb8ed70bc5b46e94a1180cff57a"
+      "sha256": "5968fa3cf6b8bc22aa26ee435a40234255e9e17c22a5dfb6494ca640001ebc3a"
     },
     "codex/agents/index-mapper.toml": {
       "path": ".codex/agents/index-mapper.toml",
       "tool": "codex",
-      "sha256": "2ed18d2dd3553803d5236a0f2eca8e62648ac1401c2fe5b40f7372d2de4564e3"
+      "sha256": "f22e2e89033ddcdc1f8aa379b418f63f39cf243d9465c3256fc3ce533b79fd9c"
     },
     "codex/agents/plan-critic.toml": {
       "path": ".codex/agents/plan-critic.toml",
       "tool": "codex",
-      "sha256": "461aa1ed0d7a5006b37df5831a3181fcba9fde4b493ec7d5b1e607892bbf5169"
+      "sha256": "50acc23054fc52843c105a4aab1ecc5fb6428dccf57a8b7d549f7d75f2f27eb5"
     },
     "codex/agents/review-browser-finder.toml": {
       "path": ".codex/agents/review-browser-finder.toml",
@@ -135,17 +135,17 @@
     "codex/agents/review-code-finder.toml": {
       "path": ".codex/agents/review-code-finder.toml",
       "tool": "codex",
-      "sha256": "3499d9d1b4af5e84b7dd11afabab61caafa608f30027b2d1093cc69886818a45"
+      "sha256": "d8034da1537e74f5a021ec12e85d38eb21828e099798d07b1013d2fe35e61e2d"
     },
     "codex/agents/review-commands-finder.toml": {
       "path": ".codex/agents/review-commands-finder.toml",
       "tool": "codex",
-      "sha256": "a238eae2d80dcbd3a64859d4b85ae6edcbc22115d17cc4137139b8fa74710756"
+      "sha256": "7a0ed7b0022451fa09776dddaca3b9653e355a2dc4acce31762194010eb2a8c7"
     },
     "codex/agents/review-copy-finder.toml": {
       "path": ".codex/agents/review-copy-finder.toml",
       "tool": "codex",
-      "sha256": "d54026613b25d9b7fc53a2221d1dfb80c8dac3934a6972342a0c69974bd9767b"
+      "sha256": "28f8ef181c65b4896e28dfd5d536330269238445b560979233bf05631f4bc2e1"
     },
     "codex/agents/review-deps-finder.toml": {
       "path": ".codex/agents/review-deps-finder.toml",
@@ -155,17 +155,17 @@
     "codex/agents/review-plan-finder.toml": {
       "path": ".codex/agents/review-plan-finder.toml",
       "tool": "codex",
-      "sha256": "3e1dacfe6b72d98c02816fe9e536d6ec78d16784dbddd5bc8e57494ca2912a0c"
+      "sha256": "aa04a9310388c81c50169e131a0afb21987ba2736dd887688e74a1f9eb027e81"
     },
     "codex/agents/review-security-finder.toml": {
       "path": ".codex/agents/review-security-finder.toml",
       "tool": "codex",
-      "sha256": "d9d68ce87e2e1e27d2bea910499e8133b7d76cc81996e33c4a33cd664b06d641"
+      "sha256": "efa99661a1c67c9c7203ca71b21c21aeea4ef2d68e811aa378635916d2c0e53e"
     },
     "codex/agents/review-ux-finder.toml": {
       "path": ".codex/agents/review-ux-finder.toml",
       "tool": "codex",
-      "sha256": "45fcb61dcd19fbac5fc39ccf3ab9384ef712b1fd34f5b9a9dc669a343db1838e"
+      "sha256": "6a9b4152652a89e46f1528117e9370c0e355d1963fbaef0ba7e7259533fa194c"
     },
     "codex/config.toml": {
       "path": ".codex/config.toml",
