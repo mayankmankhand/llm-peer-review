@@ -60,6 +60,9 @@ fail_headless() {
   if [ -n "${WINPATH:-}" ]; then
     echo "  From a Windows browser use this path instead: $WINPATH"
   fi
+  if [ "${NO_WINDOWS_START:-0}" = 1 ]; then
+    echo "  No Windows program can start from this shell. If a sandbox is blocking it, run this same command outside the sandbox to open the page."
+  fi
   exit 1
 }
 
@@ -113,6 +116,25 @@ case "$UNAME" in
         # the launch silently fails. Double every ' before interpolating.
         WINPATH_PS="${WINPATH//\'/\'\'}"
         "$PWSH" -NoProfile -Command "Start-Process '$WINPATH_PS'" >/dev/null 2>&1 && exit 0
+      fi
+
+      # Before the explorer rungs, whose exit code cannot be trusted: can a
+      # Windows program start at all? cmd.exe answers with a code that can be
+      # trusted. Inside a sandbox that blocks WSL's interop socket (Codex's,
+      # measured 2026-11-29) nothing on the Windows side starts, PowerShell
+      # above included, and explorer.exe "running" used to be reported as an
+      # opened page with nothing on the screen (issue #287). When cmd.exe is
+      # there and cannot start, say so and fail. With no cmd.exe to ask, the
+      # rungs below stay the last resort they were.
+      CMD=""
+      if have cmd.exe; then
+        CMD="cmd.exe"
+      elif [ -x "$WINROOT/System32/cmd.exe" ]; then
+        CMD="$WINROOT/System32/cmd.exe"
+      fi
+      if [ -n "$CMD" ] && ! "$CMD" /c "exit 0" >/dev/null 2>&1; then
+        NO_WINDOWS_START=1
+        fail_headless
       fi
 
       # 2) explorer.exe via PATH interop. It almost always returns non-zero even

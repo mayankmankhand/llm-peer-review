@@ -572,7 +572,7 @@
     "tk/scripts/open-artifact.sh": {
       "path": ".agents/tk/scripts/open-artifact.sh",
       "tool": "all",
-      "sha256": "d55182fb7a16a472c3bcb83d5bca9130f3671c0d52cc0c08ad080136a074600a"
+      "sha256": "a742991b7c38f4e42a2195e89107b1a4f95e67df67aa036262ab4c85f8455be7"
     },
     "tk/scripts/package-lock.json": {
       "path": ".agents/tk/scripts/package-lock.json",
