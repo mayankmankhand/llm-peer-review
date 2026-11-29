@@ -114,7 +114,9 @@ class UsageError extends Error {}
 let TOP = null;   // the repository's top level; every git call runs there
 
 function run(cmd, args) {
-  return spawnSync(cmd, args, { cwd: TOP || process.cwd(), encoding: 'utf8', maxBuffer: MAX_BUFFER });
+  // stdin is named, never left a pipe: a sandbox that blocks socket pairs
+  // (Codex's, measured 2026-11-29) refuses a synchronous start whose stdin is one.
+  return spawnSync(cmd, args, { cwd: TOP || process.cwd(), encoding: 'utf8', maxBuffer: MAX_BUFFER, stdio: ['ignore', 'pipe', 'pipe'] });
 }
 function git(args) {
   const r = run('git', args);
@@ -220,7 +222,19 @@ function ignoredAt(commit, files) {
     const env = {};
     for (const [k, v] of Object.entries(process.env)) if (!/^GIT_/.test(k)) env[k] = v;
     Object.assign(env, { HOME: tmp, XDG_CONFIG_HOME: tmp, GIT_CONFIG_GLOBAL: empty, GIT_CONFIG_NOSYSTEM: '1' });
-    const isolated = (args, input) => spawnSync('git', ['-c', 'core.excludesFile=' + empty].concat(args), { cwd: repo, encoding: 'utf8', env, input, maxBuffer: MAX_BUFFER });
+    // Input, when there is any, is fed from a file in tmp, never through a pipe.
+    const isolated = (args, input) => {
+      let fd = null;
+      if (input !== undefined) {
+        fs.writeFileSync(path.join(tmp, 'stdin'), input);
+        fd = fs.openSync(path.join(tmp, 'stdin'), 'r');
+      }
+      try {
+        return spawnSync('git', ['-c', 'core.excludesFile=' + empty].concat(args), { cwd: repo, encoding: 'utf8', env, maxBuffer: MAX_BUFFER, stdio: [fd === null ? 'ignore' : fd, 'pipe', 'pipe'] });
+      } finally {
+        if (fd !== null) fs.closeSync(fd);
+      }
+    };
     const init = isolated(['init', '-q', '--template=']);
     if (init.error || init.status !== 0) throw new Error('git init failed for the ignore check: ' + String(init.stderr || init.error || '').trim().split('\n')[0]);
     for (const rel of git(['ls-tree', '-r', '-z', '--name-only', commit]).split('\0')) {
@@ -915,7 +929,7 @@ function isRecord(rel) {
   return rel.startsWith('plans/') || rel.startsWith('reports/');
 }
 function gitAt(dir, args) {
-  const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', maxBuffer: MAX_BUFFER });
+  const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', maxBuffer: MAX_BUFFER, stdio: ['ignore', 'pipe', 'pipe'] });
   if (r.error) throw r.error;
   if (r.status !== 0) throw new Error('git ' + args[0] + ' failed in ' + dir + ': ' + String(r.stderr || '').trim().split('\n')[0]);
   return r.stdout;

@@ -353,6 +353,86 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   /^- \*\*This project's own instructions\.\*\* When `CLAUDE\.md` exists at the project root, read it before you start: it holds this project's own instructions, and they apply to every agent\.$/m.test(L('AGENTS.md')),
   why('the line is not in AGENTS.md'));
 
+// 16. Child programs. Inside Codex's sandbox a synchronous start fails with
+// EPERM whenever the child's stdin is a pipe, which is Node's default, and
+// works with stdin ignored, inherited or read from a file (measured
+// 2026-11-29; a practice run's build stage could not run its closing check, and
+// the review's citation checks failed without a word). So every synchronous
+// start in a portable script names its stdin, never as a pipe, and feeds no
+// `input`. browse.js is left out: the browser check does not run in Codex,
+// whose sandbox also blocks the local port the app would be served on.
+{
+  const offenders = [];
+  const nodePipes = [];
+  const CALL = /\b(spawnSync|execFileSync|execSync)\s*\(/g;
+  for (const name of PORTABLE_SCRIPTS.filter(n => n.endsWith('.js') && n !== 'browse.js')) {
+    const src = fs.readFileSync(path.join(SRC, 'scripts', name), 'utf8');
+    let m;
+    while ((m = CALL.exec(src))) {
+      const line = src.slice(0, m.index).split('\n').length;
+      if (/^\s*(\/\/|\*)/.test(src.split('\n')[line - 1])) continue;   // a mention in a comment
+      // The call's own text, by matching its parentheses outside strings.
+      let depth = 0; let i = m.index + m[0].length - 1; let quote = null;
+      for (; i < src.length; i++) {
+        const c = src[i];
+        if (quote) { if (c === '\\') i++; else if (c === quote) quote = null; continue; }
+        if (c === '"' || c === "'" || c === '`') { quote = c; continue; }
+        if (c === '(') depth++;
+        else if (c === ')' && --depth === 0) break;
+      }
+      const call = src.slice(m.index, i + 1);
+      const word = /stdio\s*:\s*['"](\w+)['"]/.exec(call);
+      const slot = /stdio\s*:\s*\[\s*([^,\]]+)/.exec(call);            // the stdin slot of an array
+      const stdinNamed = word ? word[1] !== 'pipe' : !!slot && !/pipe/.test(slot[1]);
+      if (!stdinNamed || /\binput\b\s*[:,}]/.test(call)) offenders.push(name + ':' + line);
+      // A Node child's output: in the same sandbox, what a Node child prints
+      // to a pipe never arrives, though it exits 0 (git and bash children are
+      // fine; measured the same day). Captured in files it arrives.
+      if (/^\w+\s*\(\s*process\.execPath\b/.test(call) && /['"]pipe['"]/.test(call)) nodePipes.push(name + ':' + line);
+    }
+  }
+  check('287: no portable script starts a child program with a piped stdin', offenders.length === 0, why(offenders.join(', ')));
+  check('287: no portable script reads a Node child\'s output through a pipe', nodePipes.length === 0, why(nodePipes.join(', ')));
+}
+
+// 17. Helpers in Codex (a practice run, 2026-11-29). Codex keeps a finished
+// helper open and refused the review's fourteenth; and the review stopped when
+// the session saved a checkpoint of its own while a verifier's guard was open,
+// which the guard reads as the helper's commit. The Codex settings raise the
+// cap, and the rules block carries the two sentences the owner approved.
+{
+  const cfg = L('codex/config.toml');
+  const block = L('AGENTS.md');
+  const parts = {
+    cap: /^\[agents\]\nmax_concurrent_threads_per_session = 32$/m.test(cfg),
+    close: block.includes('When a helper\'s answer is saved, close that helper before you start the next one. Codex keeps a finished helper open and refuses to start another once too many are open.'),
+    handsOff: block.includes('Between a guard\'s begin and its end, change nothing yourself: no edit, no staged file, no commit. Run `end` first, then do your own work. A commit of your own made while a guard is open reads as the helper\'s, and the guard will say HEAD moved.'),
+  };
+  check('287: the Codex settings raise the helper cap, and the rules say to close a helper and to keep hands off under a guard', Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
+}
+
+// 18. No dangling script. The write-up skill named correction-ledger.js, which
+// the copy does not carry (it reads Claude Code's own session files), so the
+// stage could not run its corrections step in a practice run. That step and the
+// error-analysis skill are Claude Code only, and no emitted prompt file may
+// name a script under .agents/tk/scripts/ that the copy lacks.
+{
+  const carried = new Set(relsUnder('tk/scripts/').map(r => r.slice('tk/scripts/'.length)));
+  const dangling = [];
+  for (const [rel, content] of live.files) {
+    if (rel.startsWith('tk/scripts/') || Buffer.isBuffer(content)) continue;
+    for (const m of String(content).matchAll(/\.agents\/tk\/scripts\/([A-Za-z0-9_.-]+\.(?:js|sh))(?![A-Za-z0-9_-])/g)) if (!carried.has(m[1])) dangling.push(rel + ' -> ' + m[1]);
+  }
+  const doc = L('skills/document/SKILL.md');
+  const parts = {
+    noDangling: carried.size > 0 && dangling.length === 0,
+    noErrorAnalysis: relsUnder('skills/error-analysis/').length === 0,
+    correctionsNote: /^## 6\. Capture Corrections \(the ledger\)\n\nClaude Code only\./m.test(doc),
+    noTimeReport: !/correction-ledger/.test(doc) && doc.includes('Leave `timeBreakdown` out'),
+  };
+  check('287: the copy names no script it does not carry, and the corrections steps are marked Claude Code only', Object.values(parts).every(Boolean), why(JSON.stringify(parts) + ' ' + [...new Set(dangling)].slice(0, 4).join(', ')));
+}
+
 // Every rewrite the layout could not settle is listed by the build, never shipped silently.
 check('287: the live layout builds with nothing unresolved', !loadError && live.unresolved.length === 0, why(live.unresolved.slice(0, 4).join(' | ')));
 

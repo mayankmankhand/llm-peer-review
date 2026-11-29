@@ -1098,14 +1098,29 @@ const BUILD_SCRIPT = "scripts/build-plugin.js";
 function exportHeadTree(dir) {
   const { spawnSync } = require("child_process");
   const path = require("path");
-  const ls = spawnSync("git", ["ls-tree", "-r", "-z", "HEAD"], { maxBuffer: 64 * 1024 * 1024 });
+  // Each start names its stdin, never as a pipe: a sandbox that blocks socket
+  // pairs (Codex's, measured 2026-11-29) refuses a synchronous start whose
+  // stdin is one. The list for cat-file is fed from a file.
+  const ls = spawnSync("git", ["ls-tree", "-r", "-z", "HEAD"], { maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
   if (ls.status !== 0) return false;
   const blobs = ls.stdout.toString("utf8").split("\0").filter(Boolean).map((entry) => {
     const tab = entry.indexOf("\t");
     const meta = entry.slice(0, tab).split(" ");
     return { type: meta[1], sha: meta[2], name: entry.slice(tab + 1) };
   }).filter((e) => e.type === "blob");
-  const cat = spawnSync("git", ["cat-file", "--batch"], { input: blobs.map((e) => e.sha).join("\n") + "\n", maxBuffer: 1024 * 1024 * 1024 });
+  const feed = fs.mkdtempSync(path.join(require("os").tmpdir(), "pre-push-stdin-"));
+  let cat;
+  try {
+    fs.writeFileSync(path.join(feed, "shas"), blobs.map((e) => e.sha).join("\n") + "\n");
+    const fd = fs.openSync(path.join(feed, "shas"), "r");
+    try {
+      cat = spawnSync("git", ["cat-file", "--batch"], { maxBuffer: 1024 * 1024 * 1024, stdio: [fd, "pipe", "pipe"] });
+    } finally {
+      fs.closeSync(fd);
+    }
+  } finally {
+    fs.rmSync(feed, { recursive: true, force: true });
+  }
   if (cat.status !== 0) return false;
   const buf = cat.stdout;
   let offset = 0;
@@ -1134,8 +1149,25 @@ function buildCheckAtHead() {
     exported = exportHeadTree(dir);
     const script = path.join(dir, BUILD_SCRIPT);
     if (exported && fs.existsSync(script)) {
-      const r = spawnSync(process.execPath, [script, "--check", "--quiet"], { cwd: dir, encoding: "utf8" });
-      if (r.status !== 0) result = (r.stderr || r.stdout || "").trim() || "build-plugin --check failed with status " + r.status;
+      // The child's output is captured in files, never pipes: in a sandbox that
+      // blocks socket pairs, what a Node child prints to a pipe never arrives.
+      const cap = fs.mkdtempSync(path.join(os.tmpdir(), "pre-push-capture-"));
+      let r;
+      let printed = "";
+      try {
+        const out = fs.openSync(path.join(cap, "out"), "w");
+        const err = fs.openSync(path.join(cap, "err"), "w");
+        try {
+          r = spawnSync(process.execPath, [script, "--check", "--quiet"], { cwd: dir, stdio: ["ignore", out, err] });
+        } finally {
+          fs.closeSync(out);
+          fs.closeSync(err);
+        }
+        printed = (fs.readFileSync(path.join(cap, "err"), "utf8") || fs.readFileSync(path.join(cap, "out"), "utf8")).trim();
+      } finally {
+        fs.rmSync(cap, { recursive: true, force: true });
+      }
+      if (r.status !== 0) result = printed || "build-plugin --check failed with status " + r.status;
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

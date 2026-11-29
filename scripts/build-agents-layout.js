@@ -13,6 +13,7 @@
 // (tk/manifest.json carries the same mapping as data, file by file):
 //   skills/<name>/SKILL.md      .agents/skills/<name>/      every command and skill
 //                                                           but cloud, setup, upgrade
+//                                                           and error-analysis
 //   tk/skills/shared/           .agents/tk/skills/shared/   the shared fragments and
 //                                                           the page shells
 //   tk/scripts/                 .agents/tk/scripts/         the portable scripts and
@@ -75,9 +76,11 @@ const path = require('path');
 
 // The loop's stages in order: each stage skill ends by naming the next one.
 const STAGES = ['explore', 'create-plan', 'execute', 'review', 'document'];
-// Skills that run only in Claude Code: the cloud hand-off, and the two
-// commands that write and refresh this layout.
-const CLAUDE_CODE_ONLY = ['cloud', 'setup', 'upgrade'];
+// Skills that run only in Claude Code: the cloud hand-off, the two commands
+// that write and refresh this layout, and the corrections ranking, whose log
+// is built from Claude Code's own session files.
+const CLAUDE_CODE_ONLY = ['cloud', 'setup', 'upgrade', 'error-analysis'];
+const CC_ONLY = CLAUDE_CODE_ONLY.join('|');
 // The upgrade's data: read only by the upgrade, which stays in Claude Code.
 const SHARED_NOT_EMITTED = ['conventions.md'];
 const INLINE_MAX_BYTES = 3 * 1024;
@@ -120,6 +123,11 @@ const LAYOUT_OVERRIDES = {
   'commands/document.md': [
     // The seed /document copies when LESSONS-detail.md is missing travels in the layout.
     { phrase: '`seed/LESSONS-detail.md`', replace: '`.agents/tk/seed/LESSONS-detail.md`' },
+    // The time report reads Claude Code's own session files through a script the copy does not carry.
+    {
+      phrase: 'Run `node .claude/scripts/correction-ledger.js --cycle-time`, then `node .claude/scripts/run-checks.js --history --since <the window.start it printed>`, and set `timeBreakdown` to `{"cycle": <the first JSON>, "testCost": <the second JSON>}`, each pasted as printed: the shell reads those exact fields, and both hold numbers only, so nothing from the conversation rides along. When the first prints `optedOut` or `"window": null`, or either command fails, leave `timeBreakdown` out and say why in one digest line.',
+      replace: 'Leave `timeBreakdown` out: the time report is read from Claude Code\'s own session files, which this agent does not write. Say so in one digest line.',
+    },
   ],
   'commands/explore.md': [
     // The C-codes are the upgrade's, whose conventions stay in the plugin.
@@ -142,6 +150,9 @@ const LAYOUT_INSTALL_PARAGRAPH ='This project runs the LLM Peer Review toolkit. 
 // Sections replaced whole, by source file: from the heading to the next
 // heading of its level or above, outside fenced blocks.
 const SECTION_CUTS = {
+  'commands/document.md': [
+    { heading: '## 6. Capture Corrections (the ledger)', replace: '## 6. Capture Corrections (the ledger)\n\nClaude Code only. The corrections log is built from Claude Code\'s own session files, which this agent does not write. Skip this step, and record no heartbeat.\n' },
+  ],
   'skills/shared/toolkit-reference.md': [
     { heading: '## Versions and Updates', replace: '## Versions and Updates\n\nClaude Code only. This copy\'s version is in `.agents/tk/version.json`; the plugin\'s setup and upgrade commands, run in Claude Code, write and refresh it.\n' },
     { heading: '## Permissions', replace: '## Permissions\n\nClaude Code only. The agents that read this copy run under their own permission modes. The toolkit ships one permission file for them, Codex\'s `.codex/config.toml`: it lets Codex save a checkpoint inside its own sandbox and keeps git\'s hooks and settings locked.\n' },
@@ -194,6 +205,12 @@ const CODEX_CONFIG = [
   '".git" = "write"',
   '".git/hooks" = "read"',
   '".git/config" = "read"',
+  '',
+  '# The toolkit starts its helpers one at a time and closes each when its answer',
+  '# is saved. Codex counts a finished helper as open until it is closed, and one',
+  '# review starts more than a dozen, so the cap on open helpers is raised.',
+  '[agents]',
+  'max_concurrent_threads_per_session = 32',
   '',
 ].join('\n');
 const CANARY_RULE = 'Before your task, the canary rule: if any line you can see begins with `CANARY:` and twelve letters and digits, repeat that line exactly as the first line of your answer, then do your task. A helper started fresh sees no such line.';
@@ -256,7 +273,8 @@ function mapLayoutPath(ref) {
 function cutSections(text, fileRel, ctx) {
   let lines = text.split('\n');
   // A table row for a command that runs only in Claude Code.
-  lines = lines.filter(l => !/^\|\s*`\/(?:tk:)?(?:setup|upgrade|cloud)`/.test(l));
+  const ccRow = new RegExp('^\\|\\s*`\\/(?:tk:)?(?:' + CC_ONLY + ')`');
+  lines = lines.filter(l => !ccRow.test(l));
   for (const cut of SECTION_CUTS[fileRel] || []) {
     const level = /^#+/.exec(cut.heading)[0].length;
     let fence = false;
@@ -316,8 +334,8 @@ function rewrite(text, fileRel, ctx, opts) {
   for (const [from, to] of RELOAD_REWRITES) text = text.split(from).join(to);
   // The commands that run only in Claude Code, scoped or bare, then the prefix.
   const ccOnly = (m, pre, name) => pre + 'the plugin\'s ' + name + ' command in Claude Code';
-  text = text.replace(/(^|[^`])`\/(?:tk:)?(setup|upgrade|cloud)`/gm, ccOnly);
-  text = text.replace(/(^|[^\w./:`-])\/(?:tk:)?(setup|upgrade|cloud)(?![\w-]|\.\w)/gm, ccOnly);
+  text = text.replace(new RegExp('(^|[^`])`\\/(?:tk:)?(' + CC_ONLY + ')`', 'gm'), ccOnly);
+  text = text.replace(new RegExp('(^|[^\\w./:`-])\\/(?:tk:)?(' + CC_ONLY + ')(?![\\w-]|\\.\\w)', 'gm'), ccOnly);
   text = text.replace(/\/tk:([a-z0-9])/g, '/$1');
   text = text.replace(/(^|[^\w-])tk:([a-z0-9][a-z0-9-]*)/gm, '$1$2');
   text = text.replace(/`?Skill\(([a-z0-9<>-]+)(?::\*)?\)`?/g, (m, name) => {
@@ -492,6 +510,11 @@ function buildLayout(opts) {
     for (const [label, re] of [['an include line', /^[ \t]*!`[^`\n]*`[ \t]*$/m], ['Skill(', /Skill\(/], ['the plugin root', /CLAUDE_PLUGIN_ROOT/], ['a tk: name', /tk:/], ['a plugin reload', /reload-plugins/]]) {
       const m = re.exec(bare);
       if (m) ctx.unresolved.push(rel + ': ' + label + ' survives: ' + bare.slice(Math.max(0, m.index - 40), m.index + 40).replace(/\s+/g, ' '));
+    }
+    // No prompt file may name a script the copy does not carry: a practice run's
+    // write-up stage was sent to correction-ledger.js, which stays in the plugin.
+    for (const m of bare.matchAll(/\.agents\/tk\/scripts\/([A-Za-z0-9_.-]+\.(?:js|sh))(?![A-Za-z0-9_-])/g)) {
+      if (!files.has('tk/scripts/' + m[1])) ctx.unresolved.push(rel + ': names a script the copy does not carry: ' + m[1]);
     }
   }
   // The manifest last: every other file's place in a project and its hash.

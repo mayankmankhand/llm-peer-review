@@ -66,7 +66,6 @@ The lessons captured at `/document` are read back at the start of the next `/exp
 | `/security-audit` | Deep on-demand whole-repo security audit - entry points, authorization, crypto inventory, secret-history scan (skill - run deliberately, not part of /review) |
 | `/peer-review` | Evaluate feedback from other AI models |
 | `/document` | Update documentation after changes |
-| `/error-analysis` | Group the correction ledger's open codes into categories, count them, and rank what you keep correcting (skill - user-triggered, never chained into) |
 | `/create-issue` | Create issues on GitHub or GitLab (ask questions first, keep short) |
 | `/ask-gpt` | AI peer review with ChatGPT debate (up to 3 rounds) |
 | `/ask-gemini` | AI peer review with Gemini debate (up to 3 rounds) |
@@ -115,7 +114,7 @@ actually frequent. The lesson rule in this file already assumes counting ("the u
 typed the same correction twice") while having no counter; this is the counter.
 
 **Two-stage coding.** At capture time you write an **open code**: free text, your own
-words, describing what went wrong. Later, `/error-analysis` does the **axial coding**:
+words, describing what went wrong. Later, the plugin's error-analysis command in Claude Code does the **axial coding**:
 grouping those open codes into categories and ranking them by count. The split exists
 because a category invented from one instance is a guess.
 
@@ -136,11 +135,11 @@ Fix records and the filled-in fields of older rows sit beside it, in
 been asked, each capped at 300 characters) and `rewrite` (your own wording of what you
 wanted, when you wrote one, capped at 1,200). The rollup is built from an explicit
 whitelist projection that cannot read them. The one read path back to them is
-`/error-analysis`'s evidence step, which shows a repo's rows only from inside that repo.
-`/error-analysis` never publishes and never sends anything to an external model. That is
+the plugin's error-analysis command in Claude Code's evidence step, which shows a repo's rows only from inside that repo.
+the plugin's error-analysis command in Claude Code never publishes and never sends anything to an external model. That is
 a flat rule with no consent path.
 
-**From a pattern to a fix.** `/error-analysis` gives each category a home from how widely
+**From a pattern to a fix.** the plugin's error-analysis command in Claude Code gives each category a home from how widely
 it spreads: one repo means that project's own files; several repos mean your global
 instructions file (`~/.claude/CLAUDE.md`), or the toolkit itself when most of its rows came
 during a toolkit stage. You approve each fix, record it, and later rankings show the
@@ -151,7 +150,7 @@ leaves its repo only as a generic note you approve.
 **Turning it off for a repo:** `touch .claude/.no-correction-log`. Nothing is captured at
 all for that repo, rather than captured and redacted.
 
-**If the ledger is empty**, `/error-analysis` distinguishes "capture has never run here"
+**If the ledger is empty**, the plugin's error-analysis command in Claude Code distinguishes "capture has never run here"
 from "capture ran and found nothing". Capture fires at `/document`, so nothing is
 recorded where that stage has never run, or where cycles were closed through an older
 document command that has no capture stage: a customized `document.md` kept from a

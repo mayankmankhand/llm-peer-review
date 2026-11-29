@@ -83,11 +83,37 @@ const SKIP_MINIFIED_PATTERNS = [
   /\.bundle\.(js|css)$/i,
 ];
 
+// The toolkit's own copy for other agents (issue #287) is not the project's
+// code. Setup writes it under .agents/, .codex/ and .gemini/, the project
+// keeps it in git, and so the scan used to map all of it: 127 files in a
+// practice run, about half the cost of a first map and most of the map's text.
+// The copy's manifest, .agents/tk/manifest.json, names the place of every file
+// setup wrote; those, and the manifest itself, are left out. A file that only
+// holds the toolkit's block between markers (AGENTS.md, GEMINI.md) is the
+// project's own, and so is a skill or helper the project wrote beside the
+// toolkit's: both stay in the map. Read once per run; no copy, no set.
+let toolkitCopy = null;
+function toolkitCopyPaths() {
+  if (toolkitCopy !== null) return toolkitCopy;
+  toolkitCopy = new Set();
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(cwd, ".agents", "tk", "manifest.json"), "utf8"));
+    for (const entry of Object.values(manifest.files || {})) {
+      if (entry && typeof entry.path === "string" && !entry.block) toolkitCopy.add(entry.path);
+    }
+    toolkitCopy.add(".agents/tk/manifest.json");
+  } catch (e) {
+    toolkitCopy = new Set();
+  }
+  return toolkitCopy;
+}
+
 // classify: return null if the file should be kept; otherwise return a short
 // reason string so the manifest can report skip counts by category. Splitting
 // the categories makes it easy to add a `--why-skipped <file>` mode later if
 // users complain about a file being missing from the map.
 function classifySkip(filePath) {
+  if (toolkitCopyPaths().has(filePath)) return "toolkit";
   const base = path.basename(filePath);
   if (SKIP_FILENAMES.has(base)) return "lockfile";
   if (SKIP_EXTENSIONS.has(path.extname(filePath).toLowerCase())) return "binary";
@@ -405,7 +431,7 @@ function git(args) {
 function inventory() {
   const allFiles = git(["ls-files", "-z"]).split("\0").filter(Boolean);
   const files = [];
-  const skipCounts = { binary: 0, lockfile: 0, secret: 0, minified: 0, oversized: 0, missing: 0 };
+  const skipCounts = { binary: 0, lockfile: 0, secret: 0, minified: 0, oversized: 0, missing: 0, toolkit: 0 };
   for (const f of allFiles) {
     const reason = classifySkip(f);
     if (reason) {

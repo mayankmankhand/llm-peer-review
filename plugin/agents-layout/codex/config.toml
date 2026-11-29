@@ -18,3 +18,9 @@ extends = ":workspace"
 ".git" = "write"
 ".git/hooks" = "read"
 ".git/config" = "read"
+
+# The toolkit starts its helpers one at a time and closes each when its answer
+# is saved. Codex counts a finished helper as open until it is closed, and one
+# review starts more than a dozen, so the cap on open helpers is raised.
+[agents]
+max_concurrent_threads_per_session = 32
