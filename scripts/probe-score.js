@@ -17,7 +17,9 @@
 //
 // The proofs, each read inside project/ unless the line says otherwise:
 //   stages       explore: a summary under reports/explore/. create-plan: a
-//                plans/PLAN-*.md. execute: a commit after the start commit that
+//                plans/PLAN-*.md the start commit does not hold (a plan the
+//                practice project came with is part of the task, not the
+//                tool's work). execute: a commit after the start commit that
 //                run.md records on a line of its own, `Start commit: <sha>`.
 //                review: a review report, reports/review-*.md. document: a
 //                cycle page, artifacts/html/cycle.html or cycle-<branch>.html.
@@ -102,6 +104,16 @@ function commitsAfterStart(project, notes) {
   return r.status === 0 ? Number((r.stdout || '').trim()) || 0 : 0;
 }
 
+// The plan files the start commit already holds, by name: the practice
+// project's own, which the tool did not write. Empty when there is no start
+// line, no repository of its own, or a start git cannot read.
+function plansAtStart(project, notes) {
+  const m = START_LINE.exec(notes);
+  if (!m || !fs.existsSync(path.join(project, '.git'))) return new Set();
+  const r = spawnSync('git', ['ls-tree', '--name-only', m[1], 'plans/'], { cwd: project, env: CHILD_ENV, encoding: 'utf8' });
+  return new Set(r.status === 0 ? (r.stdout || '').split('\n').filter(Boolean).map(n => path.basename(n)) : []);
+}
+
 function score(probe, tool) {
   const project = path.join(probe, 'project');
   const receipts = path.join(project, 'reports', 'receipts');
@@ -109,10 +121,11 @@ function score(probe, tool) {
   const notes = readSmall(path.join(probe, 'run.md'));
   const missing = [];
   const proof = (ok, name) => { if (!ok) missing.push(name); return ok; };
+  const heldPlans = plansAtStart(project, notes);
 
   const stages = [
     proof(names(path.join(project, 'reports', 'explore')).some(n => n.endsWith('.md')), 'exploration summary'),
-    proof(names(path.join(project, 'plans')).some(n => /^PLAN-.+\.md$/.test(n)), 'plan'),
+    proof(names(path.join(project, 'plans')).some(n => /^PLAN-.+\.md$/.test(n) && !heldPlans.has(n)), 'plan'),
     proof(commitsAfterStart(project, notes) > 0, 'commit after the start'),
     proof(names(path.join(project, 'reports')).some(n => /^review-.+\.md$/.test(n)), 'review report'),
     proof(names(htmlDir).some(n => /^cycle(-.+)?\.html$/.test(n)), 'cycle page'),

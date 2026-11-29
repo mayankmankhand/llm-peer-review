@@ -5,11 +5,14 @@
 // starting state is typed by hand. Maintainer-only: it lives under scripts/ and
 // never ships.
 //
-//   node scripts/probe-practice.js <probe folder> --agents <tool>
+//   node scripts/probe-practice.js <probe folder> --agents <tool> [--project <folder>]
 //
 // It makes <probe folder>/project/ (it refuses when that folder is already
 // there: move an earlier attempt aside first) as a git repository of its own
-// with three commits:
+// with three commits. With --project the repository is made in that folder
+// instead, which must not exist yet, and <probe folder>/project is a link to
+// it: a person trying the toolkit by hand works in a folder with a short path
+// while the scoring script and the plan's checks still find it. The commits:
 //   1. the Pocket fixture's base/ folder, with the quality check's own renames
 //      (a `dot-x` segment becomes `.x`, a `.fixture` suffix is dropped);
 //   2. the toolkit copy: what `setup-project.js --project <it> --plugin-root
@@ -34,7 +37,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { copyFixture } = require('./quality-check.js');
 
-const USAGE = 'usage: node scripts/probe-practice.js <probe folder> --agents <codex|antigravity|gemini>';
+const USAGE = 'usage: node scripts/probe-practice.js <probe folder> --agents <codex|antigravity|gemini> [--project <folder>]';
 const TOOLS = ['codex', 'antigravity', 'gemini'];
 const repo = path.resolve(__dirname, '..');
 const FIXTURE = path.join(repo, 'scripts', 'fixtures', 'quality-check', 'pocket');
@@ -44,16 +47,20 @@ function fail(msg) { console.error('probe-practice: ' + msg); process.exit(1); }
 const argv = process.argv.slice(2);
 let probe = null;
 let tool = null;
+let elsewhere = null;
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--agents') tool = argv[++i];
+  else if (argv[i] === '--project') elsewhere = argv[++i];
   else if (!argv[i].startsWith('--') && probe === null) probe = argv[i];
   else fail('unknown argument ' + argv[i] + '\n' + USAGE);
 }
 if (!probe || !TOOLS.includes(tool)) fail(USAGE);
 
 const probeDir = path.resolve(repo, probe);
-const project = path.join(probeDir, 'project');
-if (fs.existsSync(project)) fail(path.relative(repo, project) + ' is already there; move the earlier attempt aside first');
+const link = path.join(probeDir, 'project');
+if (fs.existsSync(link)) fail(path.relative(repo, link) + ' is already there; move the earlier attempt aside first');
+const project = elsewhere ? path.resolve(elsewhere) : link;
+if (elsewhere && fs.existsSync(project)) fail(project + ' is already there; name a folder that does not exist yet');
 
 function git(args) {
   const r = spawnSync('git', args, { cwd: project, encoding: 'utf8' });
@@ -66,7 +73,9 @@ function commit(message) {
   return git(['rev-parse', 'HEAD']);
 }
 
+fs.mkdirSync(probeDir, { recursive: true });
 fs.mkdirSync(project, { recursive: true });
+if (elsewhere) fs.symlinkSync(project, link, 'dir');
 copyFixture(path.join(FIXTURE, 'base'), project);
 git(['init', '-q']);
 for (const [key, value] of [['user.name', 'practice'], ['user.email', 'practice@example.invalid'], ['commit.gpgsign', 'false'], ['maintenance.auto', 'false']]) git(['config', key, value]);
@@ -95,5 +104,5 @@ const lines = [
 const runFile = path.join(probeDir, 'run.md');
 fs.appendFileSync(runFile, (fs.existsSync(runFile) ? '' : '# Probe run\n') + lines.join('\n'));
 console.log(lines.join('\n').trim());
-console.log('practice project: ' + path.relative(repo, project) + ' (setup report: ' + path.relative(repo, path.join(probeDir, 'setup.txt')) + ')');
+console.log('practice project: ' + (elsewhere ? project + ', linked from ' + path.relative(repo, link) : path.relative(repo, project)) + ' (setup report: ' + path.relative(repo, path.join(probeDir, 'setup.txt')) + ')');
 if (!same) process.exit(1);

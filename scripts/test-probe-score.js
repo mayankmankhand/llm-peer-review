@@ -169,6 +169,28 @@ console.log('\nthe probe scorer');
     JSON.stringify(r.text));
 }
 
+// 5. A plan the practice project already held at its start commit is part of
+//    the practice task, not the tool's work: Pocket ships one. It never counts
+//    as the plan stage, so a project nobody has run a stage in scores 0 of 5.
+//    A plan written after the start still counts beside it.
+{
+  const fresh = path.join(tmpDir('probe-score-held-'), 'codex');
+  const project = path.join(fresh, 'project');
+  fs.mkdirSync(project, { recursive: true });
+  git(project, ['init', '-q', '-b', 'main']);
+  write(project, 'plans/PLAN-fixture.md', '# The plan the practice project came with\n');
+  git(project, ['add', '-A']);
+  git(project, ['commit', '-q', '-m', 'the practice project']);
+  write(fresh, 'run.md', '# Codex probe\n\nStart commit: ' + git(project, ['rev-parse', 'HEAD']) + '\n');
+  const before = score(fresh, 'Codex');
+  write(project, 'plans/PLAN-pocket.md', '# Plan\n');
+  const after = score(fresh, 'Codex');
+  check('287: a plan the practice project held at its start is not the plan stage',
+    (before.line || '').startsWith('Codex cycle: stages passed 0 of 5;') && /missing: [^\n]*\bplan\b/.test(before.line || '')
+      && (after.line || '').startsWith('Codex cycle: stages passed 1 of 5;') && !/missing: [^\n]*, plan,/.test(after.line || ''),
+    'before ' + JSON.stringify(before.line) + '; after ' + JSON.stringify(after.line));
+}
+
 console.log('');
 if (failures.length === 0) { console.log(passed + ' checks passed.\n'); process.exit(0); }
 console.log(failures.length + ' FAILED, ' + passed + ' passed:');
