@@ -69,9 +69,20 @@ function commitAll(repo, msg) { git(repo, ['add', '-A']); git(repo, ['commit', '
 // Every folder the gate is pointed at, so the end of the run can prove none of
 // them is this repository (the default suite set includes this file).
 const gateTargets = [];
+// The environment every gate and hook run of this suite starts from: this
+// process's own, minus every TK_RELEASE_ setting the gate reads (the catch-rate
+// override, the suite timeout). A release run under the override sets it for
+// the whole gate, which runs this suite, and every case here that expects a
+// failing catch rate then passed instead (#302 item 3). A case that tests one
+// of those settings passes it in explicitly.
+function baseEnv() {
+  const env = Object.assign({}, process.env);
+  for (const key of Object.keys(env)) if (key.startsWith('TK_RELEASE_')) delete env[key];
+  return env;
+}
 function run(repo, args, env) {
   gateTargets.push(repo);
-  const r = spawnSync('node', [SCRIPT, '--repo', repo, ...args], { encoding: 'utf8', env: Object.assign({}, process.env, env || {}) });
+  const r = spawnSync('node', [SCRIPT, '--repo', repo, ...args], { encoding: 'utf8', env: Object.assign(baseEnv(), env || {}) });
   return { status: r.status, out: (r.stdout || '') + (r.stderr || '') };
 }
 // The one output line for a named check, e.g. line(out, 'version bump').
@@ -446,6 +457,37 @@ function releaseRepo(version, tag, opt) {
   write(repo, 'stubs/crash.js', "process.kill(process.pid, 'SIGKILL');\n");
   r = run(repo, ['--suites', 'stubs/crash.js']);
   check('suite killed by a signal (no exit code): suites FAIL', r.status === 1 && isFail(r.out, 'suites') && /exit signal SIGKILL/.test(r.out), r.out);
+
+  // A failing case's detail can run over many lines, which pushes its FAIL
+  // line above the last 15 lines of the suite's output (#304). The gate shows
+  // every FAIL line of a failing suite ahead of that tail, so the case name a
+  // plan's check looks for is always in view, and a FAIL line the tail
+  // already holds is not printed twice.
+  write(repo, 'stubs/long-fail.js', [
+    "const d = Array.from({ length: 20 }, (_, i) => 'detail line ' + (i + 1)).join('\\n');",
+    "console.log('  ok    the first case');",
+    "console.log('  FAIL  the hidden case - ' + d);",
+    "console.log('1 FAILED, 1 passed:');",
+    "console.log('  - the hidden case - ' + d);",
+    'process.exit(1);',
+    ''].join('\n'));
+  r = run(repo, ['--suites', 'stubs/long-fail.js']);
+  check('a failing suite shows every FAIL line, even one above its last 15 lines',
+    r.status === 1 && /\| +FAIL +the hidden case - detail line 1$/m.test(r.out) && /\| +detail line 20$/m.test(r.out), summaryLine(r.out));
+  // Five suites report a failure as "not ok - <name>" (TAP style), not FAIL:
+  // the gate lifts those lines the same way.
+  write(repo, 'stubs/long-notok.js', [
+    "const d = Array.from({ length: 20 }, (_, i) => 'detail line ' + (i + 1)).join('\\n');",
+    "console.log('ok - the first case');",
+    "console.log('not ok - the hidden tap case - ' + d);",
+    'process.exit(1);',
+    ''].join('\n'));
+  r = run(repo, ['--suites', 'stubs/long-notok.js']);
+  check('a failing suite shows every not ok line too, even one above its last 15 lines',
+    r.status === 1 && /\| +not ok - the hidden tap case - detail line 1$/m.test(r.out), summaryLine(r.out));
+  write(repo, 'stubs/short-fail.js', "console.log('  FAIL  the short case - one line');\nprocess.exit(1);\n");
+  r = run(repo, ['--suites', 'stubs/short-fail.js']);
+  check('a FAIL line already in the last 15 lines is shown once', r.status === 1 && (r.out.match(/FAIL +the short case/g) || []).length === 1, summaryLine(r.out));
 
   // Default set: every scripts/test-*.js, the gate's own test included (a stub
   // here, so nothing recurses), and nothing that is not a test-*.js file.
@@ -947,10 +989,86 @@ function releaseRepo(version, tag, opt) {
   r = run(repo, ['--skip-suites'], { TK_RELEASE_CATCH_OVERRIDE: '' });
   check('an empty TK_RELEASE_CATCH_OVERRIDE is no override', r.status === 1 && isFail(r.out, 'catch rate') && !/TK_RELEASE_CATCH_OVERRIDE is set/.test(r.out), detail(r.out));
 
+  // #302 item 3: the gate runs this suite makes must not inherit a release
+  // setting from whoever runs the suite. The v8.0.19 release ran the whole gate
+  // with TK_RELEASE_CATCH_OVERRIDE set, and every case above that expects a
+  // failing catch rate passed instead, so the gate failed its own suite. The
+  // variable is set on this process here, the way a caller's shell sets it,
+  // and the caller's own value is put back in a finally, so a failing run
+  // cannot leak it into the cases after this one.
+  const callerOverride = process.env.TK_RELEASE_CATCH_OVERRIDE;
+  process.env.TK_RELEASE_CATCH_OVERRIDE = 'set by the caller, not by this case';
+  try {
+    r = run(repo, ['--skip-suites']);
+  } finally {
+    if (callerOverride === undefined) delete process.env.TK_RELEASE_CATCH_OVERRIDE;
+    else process.env.TK_RELEASE_CATCH_OVERRIDE = callerOverride;
+  }
+  check('gate runs inside this suite ignore a TK_RELEASE_ variable set by the caller',
+    r.status === 1 && isFail(r.out, 'catch rate') && !/TK_RELEASE_CATCH_OVERRIDE is set/.test(r.out), detail(r.out));
+
   write(repo, 'scripts/quality-check.js', 'module.exports = { PATH_FILES: { review: /^commands\\/review\\.md$/ } };\n');
   r = run(repo, ['--skip-suites']);
   check('a harness without the three exports fails the check rather than passing it silently',
     r.status === 1 && isFail(r.out, 'catch rate') && /the harness could not be read \(reviewPathHash is not exported\)$/.test(cr(r.out)), detail(r.out));
+}
+
+// --- 8. lesson list (issue #301) -----------------------------------------------------
+// The starter lesson list (seed/toolkit-lesson-leads.txt) ships with a release
+// and reaches no one before it, so the gate checks it on release runs only: the
+// commit each pushed ref points at must list every bold lead of its own
+// LESSONS.md. An everyday run (--tests-only) prints an info line and never
+// fails, so a new lesson never turns `npm test` red between releases. Each
+// scratch release repo below commits its lessons in order and tags the last
+// commit v1.1.0, so every other release check passes and only this line decides.
+{
+  const lessonsText = (leads) => '# Lessons Learned (Index)\n\n## What I Learned\n\n' + leads.map((l) => '- **' + l + '**\n').join('');
+  const listText = (leads) => '# Bold leads, one per line.\n' + leads.map((l) => l + '\n').join('');
+  function lessonRepo(commits) {
+    const repo = releaseRepo('1.1.0', null);
+    for (const c of commits) {
+      write(repo, 'LESSONS.md', lessonsText(c.leads));
+      if (c.listed) write(repo, 'seed/toolkit-lesson-leads.txt', listText(c.listed));
+      commitAll(repo, 'lessons');
+    }
+    git(repo, ['tag', 'v1.1.0']);
+    return repo;
+  }
+  const ll = (out) => line(out, 'lesson list');
+  const info = (out) => out.split('\n').find((l) => /^ {2}info lesson list - /.test(l)) || '';
+  const lessonDetail = (out) => ll(out) || info(out) || summaryLine(out);
+
+  const stale = lessonRepo([{ leads: ['Alpha lead.', 'Beta lead.'], listed: ['Alpha lead.'] }]);
+  let r = run(stale, ['--skip-suites']);
+  check('a release run fails the lesson list and names node scripts/seed-history.js',
+    r.status === 1 && isFail(r.out, 'lesson list') && /Beta lead/.test(ll(r.out)) && !/Alpha lead/.test(ll(r.out)) && /node scripts\/seed-history\.js/.test(ll(r.out)) && (r.out.match(/^ {2}FAIL /mg) || []).length === 1, lessonDetail(r.out));
+  r = run(stale, ['--skip-suites', '--tests-only']);
+  check('a tests-only run prints an info lesson list line and still passes',
+    r.status === 0 && ll(r.out) === '' && /Beta lead/.test(info(r.out)) && !/Alpha lead/.test(info(r.out)), lessonDetail(r.out));
+
+  const listed = lessonRepo([{ leads: ['Alpha lead.', 'Beta lead.'], listed: ['Alpha lead.', 'Beta lead.'] }]);
+  r = run(listed, ['--skip-suites']);
+  check('a release run passes the lesson list when every lead is listed',
+    r.status === 0 && isOk(r.out, 'lesson list') && /HEAD: /.test(ll(r.out)), lessonDetail(r.out));
+
+  // The gate reads the commit a pushed ref points at, never the commits between:
+  // a lesson can land between releases without a rebuild, and only a tip whose
+  // list is behind fails.
+  const rebuilt = lessonRepo([
+    { leads: ['Alpha lead.', 'Beta lead.'], listed: ['Alpha lead.'] },
+    { leads: ['Alpha lead.', 'Beta lead.'], listed: ['Alpha lead.', 'Beta lead.'] },
+  ]);
+  r = run(rebuilt, ['--skip-suites']);
+  check('a release run passes the lesson list on a tip that rebuilt the list after an older commit added a lead',
+    r.status === 0 && isOk(r.out, 'lesson list'), lessonDetail(r.out));
+
+  // A repository that ships no starter list (any project but this toolkit) gets
+  // no line at all, on either kind of run.
+  const none = lessonRepo([{ leads: ['Alpha lead.'], listed: null }]);
+  const release = run(none, ['--skip-suites']);
+  const everyday = run(none, ['--skip-suites', '--tests-only']);
+  check('a repo with no starter lesson list prints no lesson list line',
+    release.status === 0 && everyday.status === 0 && !/lesson list/.test(release.out) && !/lesson list/.test(everyday.out), lessonDetail(release.out + everyday.out));
 }
 
 // --- hook routing ------------------------------------------------------------------
@@ -973,7 +1091,7 @@ commitAll(stubDir, 'stubs');
 git(stubDir, ['commit', '-q', '--allow-empty', '-m', 'later']);
 const STUB_OLD = git(stubDir, ['rev-parse', 'HEAD~1']);
 function hookEnv(log, extra) {
-  return Object.assign({}, process.env, {
+  return Object.assign(baseEnv(), {
     HOOK_LOG: log, TK_PRE_PUSH_CHECK: path.join(stubDir, 'tripwire.js'), TK_RELEASE_CHECK: path.join(stubDir, 'release.js'),
   }, extra || {});
 }

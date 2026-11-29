@@ -1530,6 +1530,24 @@ section('272. --chain <stage>: the countable part of M14', function () {
   write(repo, 'reports/receipts/y/ledger.json', JSON.stringify(ledgerOf(2, 'NOT FIXED', t(2))));
   const revert = runScript(['--chain', 'review', '--report', 'reports/review-settled.md', '--ledger', 'reports/receipts/y/ledger.json'], repo);
   check('--chain review fails on a round-2 NOT FIXED in the ledger', revert.json.pass === false && has(revert, 'ledger', /R1.*round 2/), JSON.stringify(revert.json.failed));
+  // #294: the owner's one extra try is round 3 in the ledger. A FIXED round 3
+  // passes like any settled finding, and a NOT FIXED one is an undo still open.
+  write(repo, 'reports/review-round3.md', report('- R1: FIXED (round 3, the owner\'s choice) - the secret is hidden on the page now\n'));
+  write(repo, 'reports/receipts/r3/ledger.json', JSON.stringify(ledgerOf(3, 'FIXED', t(2))));
+  const round3 = runScript(['--chain', 'review', '--report', 'reports/review-round3.md', '--ledger', 'reports/receipts/r3/ledger.json'], repo);
+  write(repo, 'reports/receipts/r3n/ledger.json', JSON.stringify(ledgerOf(3, 'NOT FIXED', t(2))));
+  const round3Red = runScript(['--chain', 'review', '--report', 'reports/review-round3.md', '--ledger', 'reports/receipts/r3n/ledger.json'], repo);
+  check('294: a round 3 FIXED passes the review hand-off and a round 3 NOT FIXED blocks it',
+    round3.json.pass === true && round3Red.json.pass === false && has(round3Red, 'ledger', /R1 NOT FIXED at round 3; the M5 revert/), JSON.stringify([round3.json.failed, round3Red.json.failed]));
+  // #288: a finding left to a fresh verifier has no decided verdict yet, so it
+  // blocks the hand-off until that verifier's reply is recorded.
+  const undecided = ledgerOf(1, 'NOT VERIFIED', t(2));
+  undecided.findings.R1.verdicts[0].reason = 'text_kept: code-1-recheck-r1 still finds the text the search matched before the fix, so a fresh verifier decides';
+  undecided.findings.R1.verdicts[0].judge = true;
+  write(repo, 'reports/receipts/u/ledger.json', JSON.stringify(undecided));
+  const waiting = runScript(['--chain', 'review', '--report', 'reports/review-settled.md', '--ledger', 'reports/receipts/u/ledger.json'], repo);
+  check('288: a finding left to a fresh verifier blocks the review hand-off until its verdict lands',
+    waiting.json.pass === false && has(waiting, 'ledger', /R1 is NOT VERIFIED in round 1/), JSON.stringify(waiting.json.failed));
   write(repo, 'reports/receipts/z/ledger.json', JSON.stringify(ledgerOf(1, 'FIXED', t(0))));
   const late = runScript(['--chain', 'review', '--report', 'reports/review-settled.md', '--ledger', 'reports/receipts/z/ledger.json'], repo);
   check('--chain review fails on fixes after the last checkpoint', late.json.pass === false && has(late, 'checkpoint', /checkpoint/), JSON.stringify(late.json.failed));
@@ -1895,6 +1913,59 @@ section('--lessons lists trim candidates (#281)', function () {
     JSON.stringify((P.candidates || {}).toolkitLeads) === '[5]' && P.notes === undefined
       && C.toolkitLeads === undefined && Array.isArray(own.notes) && own.notes.length === 1 && /toolkit-lesson-leads\.txt/.test(own.notes[0]),
     JSON.stringify({ plugin: P.candidates, pluginNotes: P.notes, ownNotes: own.notes, stderr: (r.stderr || '').slice(0, 200) }));
+});
+
+// #302 item 1: /review listed a plan's must-check section with a sed command
+// whose quoted script stopped every default-mode session for approval. This
+// mode prints the same lines. The expected lines are pinned as literals: what
+// the old `sed -n '/^## Must-check for review/,/^## /p'` printed, less the
+// heading and the next heading.
+section('--must-check <plan>: the plan\'s must-check list for /review (#302)', function () {
+  const repo = newRepo('must-check');
+  // The template's heading carries a parenthetical; the section holds a
+  // comment, an indented sub-bullet, a wrapped line and a ### line, and ends
+  // at the next ## heading, after a blank line the old read printed too.
+  write(repo, 'plans/PLAN-mid.md', [
+    '# Plan', '', '## Tasks', '- [ ] Step 1', '',
+    '## Must-check for review (optional - only when a judge left gaps open)',
+    '<!-- One line per item -->',
+    '- [plan] Risk: first gap',
+    '  - an indented sub-bullet',
+    'continuing a wrapped line',
+    '### a sub heading inside the section',
+    '- [check] c1 (step 1): flaky - npm test - record: reports/x/results.json',
+    '',
+    '## Outcomes', 'done', '',
+  ].join('\n'));
+  write(repo, 'plans/PLAN-last.md', ['# Plan', '', '## Must-check for review', '- [plan] Step: the last gap', ''].join('\n'));
+  write(repo, 'plans/PLAN-none.md', ['# Plan', '', '## Tasks', '- [ ] Step 1', ''].join('\n'));
+  const mid = runScript(['--must-check', 'plans/PLAN-mid.md'], repo).json.mustCheck || {};
+  const last = runScript(['--must-check', 'plans/PLAN-last.md'], repo).json.mustCheck || {};
+  check('must-check prints every line of the section verbatim, under the template heading too',
+    mid.found === true && mid.plan === 'plans/PLAN-mid.md' && JSON.stringify(mid.lines) === JSON.stringify([
+      '<!-- One line per item -->',
+      '- [plan] Risk: first gap',
+      '  - an indented sub-bullet',
+      'continuing a wrapped line',
+      '### a sub heading inside the section',
+      '- [check] c1 (step 1): flaky - npm test - record: reports/x/results.json',
+      '',
+    ]) && last.found === true && JSON.stringify(last.lines) === JSON.stringify(['- [plan] Step: the last gap']),
+    JSON.stringify({ mid, last }));
+  const none = runScript(['--must-check', 'plans/PLAN-none.md'], repo);
+  check('must-check reports found false for a plan with no section',
+    none.status === 0 && (none.json.mustCheck || {}).found === false && JSON.stringify(none.json.mustCheck.lines) === '[]' && !('error' in none.json.mustCheck),
+    JSON.stringify(none.json));
+  write(TMP, 'outside-plan.md', '## Must-check for review\n- [plan] Risk: outside\n');
+  const missing = runScript(['--must-check', 'plans/PLAN-gone.md'], repo);
+  const outside = runScript(['--must-check', '../outside-plan.md'], repo);
+  const bare = runScript(['--must-check'], repo);
+  check('must-check reports a missing file and a path outside the project in an error field',
+    missing.status === 0 && (missing.json.mustCheck || {}).error === 'not_found' && !('lines' in missing.json.mustCheck)
+      && outside.status === 0 && (outside.json.mustCheck || {}).error === 'outside_project' && !('lines' in outside.json.mustCheck)
+      && bare.status === 0 && (bare.json.mustCheck || {}).error === 'usage',
+    // One line: the gate keeps only a failing suite's last 15 lines (LESSONS, #250).
+    JSON.stringify([missing.json, outside.json, bare.json]));
 });
 
 if (failures.length === 0) {

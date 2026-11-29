@@ -6,7 +6,8 @@
 //
 //   node ${CLAUDE_PLUGIN_ROOT}/scripts/upgrade-audit.js [--project <dir>]
 //        [--plugin-root <dir>] [--conventions <file>] [--from <version>]
-//        [--stamp [--refuted <file>]]
+//        [--stamp [--adoption <file>] [--earlier-adoption <file> | --earlier-declined] [--refuted <file>]]
+//   node ${CLAUDE_PLUGIN_ROOT}/scripts/upgrade-audit.js --release-notes [--earlier --out <file>]
 //   node ${CLAUDE_PLUGIN_ROOT}/scripts/upgrade-audit.js [--from <version>] --receipt <id> [--release <version>]
 //   node ${CLAUDE_PLUGIN_ROOT}/scripts/upgrade-audit.js --rollback-to <x.y.z>
 //
@@ -55,6 +56,19 @@
 // rows to .claude/toolkit/adoption.md as one section, then stamps. A range with
 // no entries, one whose section that file already holds, or a plugin that
 // ships no notes needs no rows. See releaseEntries, notesRange, adoptionCheck.
+//
+// `--release-notes --earlier --out <file>` (issue #286) finds the entries a
+// project audited before 8.0.6 never read: from the version it began on (its
+// previousVersion, or the version its first committed state file records) to
+// the start of the adoption record's oldest section, or of this upgrade's own
+// range when the record has none. It writes them to <file>, one block per
+// entry, and prints one JSON object with `offer`, the range, `count` and the
+// line `ranges` to read the file by; with nothing to offer it prints `offer`
+// false and a `note`, and writes no file. The stamp then takes the read's rows
+// (`--earlier-adoption <file>`, checked like the normal rows) or the owner's no
+// (`--earlier-declined`), and refuses while an earlier read applies and
+// neither is given. Either answer is written as a section of its own, so the
+// offer never comes back. See earlierRange, earlierFile, earlierCheck.
 //
 // `--rollback-to <x.y.z>` (issue #183) is the one path that lowers the record:
 // run from the project root while this release is still the running plugin,
@@ -791,7 +805,17 @@ function adoptionCheck(P, range, rowsText) {
   const heading = '## ' + range.from + ' -> ' + range.to + ' (';
   const record = readText(P(ADOPTION_REL));
   if (record !== null && record.split(/\r?\n/).some(l => l.startsWith(heading))) return { problems: [], section: null, note: ADOPTION_REL + ' already holds the section for ' + range.from + ' -> ' + range.to + ', so no adoption rows are needed' };
-  const ids = new Set(range.entries.map(e => e.id));
+  const { problems, rowOf } = checkRows(rowsText, range.entries, 'adoption', 'this range (' + range.from + ' -> ' + range.to + ')');
+  const section = heading + new Date().toISOString().slice(0, 10) + ')\n\n' + range.entries.map(e => '- ' + rowOf.get(e.id)).join('\n') + '\n';
+  return { problems, section, rows: range.entries.length, note: null };
+}
+// One rows file against the entries it must cover: a problem line per row that
+// is malformed, names an entry outside `entries`, repeats one, or raises one
+// with no decision, and per entry with no row. `kind` names the rows in each
+// line (`adoption` for the normal read, `earlier` for the earlier read), and
+// `rangeText` says which range an outside id missed.
+function checkRows(rowsText, entries, kind, rangeText) {
+  const ids = new Set(entries.map(e => e.id));
   const rowOf = new Map();
   const problems = [];
   rowsText.replace(/^﻿/, '').split(/\r?\n/).forEach((raw, i) => {
@@ -799,17 +823,188 @@ function adoptionCheck(P, range, rowsText) {
     if (!line) return;
     const n = i + 1;
     const m = ADOPTION_ROW.exec(line);
-    if (!m) { problems.push('adoption row ' + n + ' is not "<id> no action: <why>" or "<id> raised: <what> Decision: <choice>": ' + line.slice(0, 120)); return; }
-    if (!ids.has(m[1])) { problems.push('adoption row ' + n + ' names ' + m[1].slice(0, 40) + ', which is not an entry in this range (' + range.from + ' -> ' + range.to + ')'); return; }
-    if (rowOf.has(m[1])) { problems.push('adoption row ' + n + ' repeats ' + m[1]); return; }
-    if (m[2] === 'raised' && !/ Decision: \S/.test(m[3])) problems.push('adoption row ' + n + ' raises ' + m[1] + ' with no " Decision: <choice>"');
+    if (!m) { problems.push(kind + ' row ' + n + ' is not "<id> no action: <why>" or "<id> raised: <what> Decision: <choice>": ' + line.slice(0, 120)); return; }
+    if (!ids.has(m[1])) { problems.push(kind + ' row ' + n + ' names ' + m[1].slice(0, 40) + ', which is not an entry in ' + rangeText); return; }
+    if (rowOf.has(m[1])) { problems.push(kind + ' row ' + n + ' repeats ' + m[1]); return; }
+    if (m[2] === 'raised' && !/ Decision: \S/.test(m[3])) problems.push(kind + ' row ' + n + ' raises ' + m[1] + ' with no " Decision: <choice>"');
     rowOf.set(m[1], line);
   });
-  const missing = range.entries.filter(e => !rowOf.has(e.id)).map(e => e.id);
-  for (const id of missing.slice(0, MISSING_SHOWN)) problems.push('no adoption row for ' + id);
-  if (missing.length > MISSING_SHOWN) problems.push('and ' + (missing.length - MISSING_SHOWN) + ' more entries with no adoption row');
-  const section = heading + new Date().toISOString().slice(0, 10) + ')\n\n' + range.entries.map(e => '- ' + rowOf.get(e.id)).join('\n') + '\n';
-  return { problems, section, rows: range.entries.length, note: null };
+  const missing = entries.filter(e => !rowOf.has(e.id)).map(e => e.id);
+  for (const id of missing.slice(0, MISSING_SHOWN)) problems.push('no ' + kind + ' row for ' + id);
+  if (missing.length > MISSING_SHOWN) problems.push('and ' + (missing.length - MISSING_SHOWN) + ' more entries with no ' + kind + ' row');
+  return { problems, rowOf };
+}
+
+// ---- the earlier read (issue #286) ---------------------------------------------------
+// The release read arrived in 8.0.6, so a project audited before it holds an
+// adoption record that starts after the version the project began on, and
+// nothing read the entries in between against it. The earlier range runs from
+// that beginning to the start of the record's oldest section (or, with no
+// section yet, to the start of this upgrade's own range). It is offered once:
+// the stamp records the rows of a read, or a decline, as a section of its own
+// whose heading ends `, earlier notes)` or `, earlier notes declined)`, and
+// either one turns the offer off for good.
+const EARLIER_HEADING = /^## (\S+) -> (\S+) \([^)]*, earlier notes( declined)?\)\s*$/;
+const SECTION_HEADING = /^## (\S+) -> (\S+) \(/;
+// The most bytes one read range of the earlier file holds, the size the
+// lessons index is read in (session-init.js): a long Bash output shows only a
+// 2 KB preview, so the file is read with the Read tool, range by range.
+const EARLIER_RANGE_BYTES = 28500;
+
+// The version this project began on: { version } (null when a migration
+// recorded `unknown`), or { none: why }. A migration keeps its copy-install's
+// version as previousVersion through every stamp; a fresh setup records none,
+// so its start is the version the first committed state file names.
+function startedAt(project, state) {
+  if (state && typeof state === 'object' && typeof state.previousVersion === 'string' && state.previousVersion.trim() !== '') {
+    return { version: validVersion(state.previousVersion) };
+  }
+  const log = git(['log', '--reverse', '--format=%H', '--', STATE_REL], project);
+  const first = log ? log.split('\n')[0] : '';
+  if (!/^[0-9a-f]{40,64}$/.test(first)) return { none: 'no record of the version this project began on: ' + STATE_REL + ' has no previousVersion and no committed history' };
+  let firstState = null;
+  // Both git calls run in the project folder, which main() takes from the
+  // repository's top folder, so `./<path>` here and the path given to `git log`
+  // above name the same file. A project kept below the top folder never gets
+  // this far: main() stops there first (issue #291).
+  try { firstState = JSON.parse(git(['show', first + ':./' + STATE_REL], project)); } catch (e) { firstState = null; }
+  const version = referenceVersion(firstState);
+  return version === null ? { none: 'the first committed ' + STATE_REL + ' records no usable version' } : { version };
+}
+// ---- run-once checks (issue #289) ----------------------------------------------------
+// An entry marked `Runs: once` promises one run per project. The version range
+// alone cannot keep that promise: a fresh setup records the project as audited
+// at the running version, and a migration from a newer copy-install starts its
+// range above the entry, so on a project that began at or after the entry's
+// version the range never crosses it. The state file's `onceDone` list is the
+// record of the entries a project has had; the stamp writes it.
+const ONCE_KEY = 'onceDone';
+// The ids the done record holds. It is read as data: anything that is not a
+// convention id is dropped, so a crafted value is never printed or matched.
+function onceDoneIds(state) {
+  const list = state && typeof state === 'object' && Array.isArray(state[ONCE_KEY]) ? state[ONCE_KEY] : [];
+  return list.filter(x => typeof x === 'string' && /^C-\d+$/.test(x));
+}
+const byConventionNumber = (a, b) => Number(a.slice(2)) - Number(b.slice(2));
+// Which run-once entries a run lists. `skip` holds the ones the record says are
+// done: they are never listed again, even when a lowered record makes the range
+// cross them a second time. `owed` holds the ones the range does not reach
+// (`afterFrom` is the range's own test) that the project never had: it began at
+// or after their version, or it left no record of where it began, in which case
+// each runs once more rather than never. A project that began before an entry
+// and was audited past it crossed that entry in an earlier upgrade's range.
+// `startedAt` is asked only when an entry needs it, since it runs git.
+function onceSelection(all, state, project, afterFrom) {
+  const done = new Set(onceDoneIds(state));
+  const skip = new Set(all.filter(c => c.once && done.has(c.id)).map(c => c.id));
+  let began = null;
+  const owed = new Set();
+  for (const c of all) {
+    if (!c.once || skip.has(c.id) || afterFrom(c)) continue;
+    if (began === null) began = startedAt(project, state);
+    if (began.none !== undefined || (began.version !== null && compareVersions(c.since, began.version) <= 0)) owed.add(c.id);
+  }
+  return { skip, owed };
+}
+
+// The adoption record's sections: the normal ones (from, to) and the earlier
+// read's, when one is recorded.
+function adoptionSections(P) {
+  const text = readText(P(ADOPTION_REL));
+  const out = { sections: [], earlier: null };
+  if (text === null) return out;
+  for (const line of text.split(/\r?\n/)) {
+    const e = EARLIER_HEADING.exec(line);
+    if (e) { if (!out.earlier) out.earlier = { from: e[1], to: e[2], declined: !!e[3] }; continue; }
+    const m = SECTION_HEADING.exec(line);
+    if (m) out.sections.push({ from: m[1], to: m[2] });
+  }
+  return out;
+}
+// The earlier range: { applies: true, from, to, entries, note? }, or
+// { applies: false, recorded?, note } saying why nothing is offered.
+// `normalStart` is this upgrade's own start (null when unrecorded).
+function earlierRange(P, project, pluginRoot, state, normalStart) {
+  const rec = adoptionSections(P);
+  if (rec.earlier) return { applies: false, recorded: true, note: ADOPTION_REL + ' already holds the earlier read (' + rec.earlier.from + ' -> ' + rec.earlier.to + (rec.earlier.declined ? ', declined' : '') + '), so it is not offered again' };
+  let end = normalStart;
+  if (rec.sections.length) {
+    if (rec.sections.some(s => s.from === 'unrecorded')) return { applies: false, note: 'the first read in ' + ADOPTION_REL + ' started unrecorded, so it already covered every shipped entry' };
+    const froms = rec.sections.map(s => validVersion(s.from)).filter(v => v !== null).sort(compareVersions);
+    end = froms.length ? froms[0] : null;
+  }
+  if (end === null) return { applies: false, note: (rec.sections.length ? ADOPTION_REL + ' names no usable start' : 'this upgrade\'s own read starts unrecorded') + ', so it covers every shipped entry already' };
+  const start = startedAt(project, state);
+  if (start.none) return { applies: false, note: start.none + ', so no earlier read is offered' };
+  const all = releaseEntries(pluginRoot);
+  if (all === null) return { applies: false, note: 'this plugin ships no release notes (' + NOTES_FILE + ')' };
+  const from = start.version === null ? 'unknown' : start.version;
+  const entries = all.filter(e => compareVersions(e.version, end) <= 0 && (start.version === null || compareVersions(e.version, start.version) > 0));
+  if (!entries.length) return { applies: false, note: 'no release-note entries from ' + from + ' to ' + end + ', so nothing earlier went unread' };
+  const oldest = all[0].version;
+  const note = start.version === null ? 'the version this project migrated from is recorded as unknown, so every entry up to ' + end + ' applies'
+    : compareVersions(start.version, oldest) < 0 ? 'the start ' + start.version + ' is older than the oldest release notes the plugin ships (v' + oldest + '), so every entry from v' + oldest + ' applies' : null;
+  return { applies: true, from, to: end, entries, note };
+}
+// The earlier file: one block per entry (`## <id>`, its section in brackets,
+// a blank line, its text), and the line ranges that read it, each at most
+// EARLIER_RANGE_BYTES and each after the first starting at a block.
+function earlierFile(range) {
+  const lines = ['# Earlier release notes: ' + range.from + ' -> ' + range.to, '',
+    range.entries.length + ' release-note entries the adoption record never read against this project, oldest first. Each starts with a `## <id>` line, its section in brackets when it has one.', ''];
+  const blocks = [];
+  for (const e of range.entries) {
+    const start = lines.length + 1;
+    lines.push('## ' + e.id + (e.section ? ' (' + e.section + ')' : ''), '');
+    for (const l of e.text.split('\n')) lines.push(l);
+    lines.push('');
+    blocks.push({ start, end: lines.length });
+  }
+  lines.pop();
+  const bytes = (a, b) => lines.slice(a - 1, b).reduce((s, l) => s + Buffer.byteLength(l) + 1, 0);
+  const ranges = [];
+  let from = 1;
+  let prevEnd = null;
+  for (const b of blocks) {
+    if (prevEnd !== null && bytes(from, Math.min(b.end, lines.length)) > EARLIER_RANGE_BYTES) { ranges.push({ from, to: prevEnd }); from = b.start; }
+    prevEnd = Math.min(b.end, lines.length);
+  }
+  ranges.push({ from, to: lines.length });
+  return { text: lines.join('\n') + '\n', ranges };
+}
+// --release-notes --earlier --out <file>: one JSON object on stdout, and the
+// file written only when the read is offered.
+function printEarlier(range, out) {
+  if (!range.applies) {
+    process.stdout.write(JSON.stringify({ offer: false, note: range.note }, null, 2) + '\n');
+    console.error('upgrade-audit: no earlier read to offer: ' + range.note);
+    return;
+  }
+  const file = path.resolve(out);
+  const built = earlierFile(range);
+  try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, built.text); } catch (e) { console.error('upgrade-audit: the --out file could not be written: ' + out); process.exit(1); }
+  const json = { offer: true, from: range.from, to: range.to, count: range.entries.length, file, ranges: built.ranges };
+  if (range.note) json.note = range.note;
+  process.stdout.write(JSON.stringify(json, null, 2) + '\n');
+  console.error('upgrade-audit: ' + range.entries.length + ' earlier release-note ' + (range.entries.length === 1 ? 'entry' : 'entries') + ' from ' + range.from + ' to ' + range.to + ' never read; written to ' + file + ' in ' + built.ranges.length + ' read range' + (built.ranges.length === 1 ? '' : 's'));
+}
+// The stamp's check of the earlier answer, made before anything is written:
+// { problems, section, note }. Neither flag while the read applies is refused;
+// a flag where no read applies is refused, unless the read is already recorded
+// (a rerun), where it is ignored with a note.
+function earlierCheck(range, earlierRowsText, declined) {
+  const given = earlierRowsText !== null || declined;
+  const flag = declined ? '--earlier-declined' : '--earlier-adoption';
+  if (!range.applies) {
+    if (!given) return { problems: [], section: null, note: null };
+    if (range.recorded) return { problems: [], section: null, note: range.note.replace(/, so it is not offered again$/, '') + ', so ' + flag + ' is not needed' };
+    return { problems: ['no earlier read applies here (' + range.note + '), so ' + flag + ' has nothing to record'], section: null, note: null };
+  }
+  if (!given) return { problems: ['an earlier read applies: ' + range.entries.length + ' release-note entries from ' + range.from + ' to ' + range.to + ' were never read against this project; give the stamp --earlier-adoption <rows file> after reading them, or --earlier-declined after a no'], section: null, note: null };
+  const heading = '## ' + range.from + ' -> ' + range.to + ' (' + new Date().toISOString().slice(0, 10) + ', earlier notes';
+  if (declined) return { problems: [], section: heading + ' declined)\n\n- declined: not read, on the owner\'s answer\n', note: 'recorded the decline of the earlier read (' + range.from + ' -> ' + range.to + ')' };
+  const { problems, rowOf } = checkRows(earlierRowsText, range.entries, 'earlier', 'the earlier range (' + range.from + ' -> ' + range.to + ')');
+  return { problems, section: heading + ')\n\n' + range.entries.map(e => '- ' + rowOf.get(e.id)).join('\n') + '\n', note: 'recorded ' + range.entries.length + ' earlier row' + (range.entries.length === 1 ? '' : 's') };
 }
 // Appends one section to the adoption record, creating it with its header when absent.
 function writeAdoption(P, section) {
@@ -825,13 +1020,13 @@ function writeAdoption(P, section) {
 // stamp records them in the refuted record (see recordRefutedKeys). Both are
 // read before anything is written, so a path that cannot be read stops the run
 // with the state file untouched.
-const USAGE = 'usage: node upgrade-audit.js [--project <dir>] [--plugin-root <dir>] [--conventions <file>] [--from <version>] [--stamp [--adoption <file>] [--refuted <file>]]\n'
-  + '       node upgrade-audit.js [--project <dir>] [--plugin-root <dir>] [--from <version>] --release-notes\n'
+const USAGE = 'usage: node upgrade-audit.js [--project <dir>] [--plugin-root <dir>] [--conventions <file>] [--from <version>] [--stamp [--adoption <file>] [--earlier-adoption <file> | --earlier-declined] [--refuted <file>]]\n'
+  + '       node upgrade-audit.js [--project <dir>] [--plugin-root <dir>] [--from <version>] --release-notes [--earlier --out <file>]\n'
   + '       node upgrade-audit.js [--project <dir>] [--from <version>] --receipt <id> [--release <version>]\n'
   + '       node upgrade-audit.js [--project <dir>] --rollback-to <x.y.z>';
 
 function parseArgs(argv) {
-  const o = { project: '', pluginRoot: '', conventions: '', from: '', stamp: false, refuted: null, rollbackTo: null, receipt: null, release: null, releaseNotes: false, adoption: null };
+  const o = { project: '', pluginRoot: '', conventions: '', from: '', stamp: false, refuted: null, rollbackTo: null, receipt: null, release: null, releaseNotes: false, adoption: null, earlier: false, out: null, earlierAdoption: null, earlierDeclined: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--project') o.project = argv[++i];
@@ -845,6 +1040,10 @@ function parseArgs(argv) {
     else if (a === '--release') o.release = argv[++i] === undefined ? '' : argv[i];
     else if (a === '--release-notes') o.releaseNotes = true;
     else if (a === '--adoption') o.adoption = argv[++i] === undefined ? '' : argv[i];
+    else if (a === '--earlier') o.earlier = true;
+    else if (a === '--out') o.out = argv[++i] === undefined ? '' : argv[i];
+    else if (a === '--earlier-adoption') o.earlierAdoption = argv[++i] === undefined ? '' : argv[i];
+    else if (a === '--earlier-declined') o.earlierDeclined = true;
     else if (a === '--help' || a === '-h') { console.log(USAGE); process.exit(0); }
     else { console.error('upgrade-audit: unknown argument ' + a + '\n' + USAGE); process.exit(1); }
   }
@@ -858,6 +1057,14 @@ function parseArgs(argv) {
   if (o.adoption !== null && !o.stamp) { console.error('upgrade-audit: --adoption names the rows file of the release read for --stamp to record; run it with --stamp\n' + USAGE); process.exit(1); }
   if (o.adoption === '') { console.error('upgrade-audit: --adoption takes the path of the rows file, one row per release-note entry\n' + USAGE); process.exit(1); }
   if (o.releaseNotes && (o.stamp || o.receipt !== null || o.rollbackTo !== null)) { console.error('upgrade-audit: --release-notes prints the entries to read and writes nothing, so it does not run with ' + (o.stamp ? '--stamp' : o.receipt !== null ? '--receipt' : '--rollback-to') + '\n' + USAGE); process.exit(1); }
+  // The earlier read (issue #286): --earlier and --out belong to --release-notes,
+  // the two answer flags to --stamp, and only one answer is given.
+  if (o.earlier && !o.releaseNotes) { console.error('upgrade-audit: --earlier reads the release notes before the adoption record starts; run it with --release-notes\n' + USAGE); process.exit(1); }
+  if (o.out !== null && !o.earlier) { console.error('upgrade-audit: --out names the file --release-notes --earlier writes the earlier entries to; run it with --earlier\n' + USAGE); process.exit(1); }
+  if (o.earlier && !o.out) { console.error('upgrade-audit: --release-notes --earlier writes the earlier entries to a file, so it takes --out <file>\n' + USAGE); process.exit(1); }
+  if ((o.earlierAdoption !== null || o.earlierDeclined) && !o.stamp) { console.error('upgrade-audit: --earlier-adoption and --earlier-declined record the answer to the earlier read for --stamp; run them with --stamp\n' + USAGE); process.exit(1); }
+  if (o.earlierAdoption !== null && o.earlierDeclined) { console.error('upgrade-audit: --earlier-adoption records a read and --earlier-declined a no; give one of them\n' + USAGE); process.exit(1); }
+  if (o.earlierAdoption === '') { console.error('upgrade-audit: --earlier-adoption takes the path of the rows file, one row per earlier release-note entry\n' + USAGE); process.exit(1); }
   return o;
 }
 function git(args, cwd) {
@@ -934,7 +1141,7 @@ function parseConventions(text) {
   let cur = null;
   for (const raw of text.split(/\r?\n/)) {
     const h = /^###\s+(C-\d+):\s*(.+?)\s*$/.exec(raw);
-    if (h) { cur = { id: h[1], title: h[2], since: '0.0.0', always: false, scope: 'prompt-files', detector: 'regex', severity: 'warn', patterns: [], fix: '' }; out.push(cur); continue; }
+    if (h) { cur = { id: h[1], title: h[2], since: '0.0.0', always: false, once: false, scope: 'prompt-files', detector: 'regex', severity: 'warn', patterns: [], fix: '' }; out.push(cur); continue; }
     if (!cur) continue;
     const b = /^-\s+\*\*([A-Za-z ]+):\*\*\s*(.*)$/.exec(raw);
     if (!b) continue;
@@ -942,7 +1149,10 @@ function parseConventions(text) {
     if (key === 'since') cur.since = val;
     // `Runs: every upgrade` exempts a convention from the range filter: a check
     // that must hold after every update, whatever version the project came from.
-    else if (key === 'runs') cur.always = /^every upgrade\b/i.test(val);
+    // `Runs: once` marks a check that promises one run per project (issue #289):
+    // it is also listed when the project began at or after its version and the
+    // state file's done record does not hold it (see onceSelection).
+    else if (key === 'runs') { cur.always = /^every upgrade\b/i.test(val); cur.once = /^once\b/i.test(val); }
     else if (key === 'scope') cur.scope = val;
     else if (key === 'detector') cur.detector = val;
     // `Severity` is what a regex detector's findings carry: warn (the default)
@@ -1874,6 +2084,67 @@ function marketplaceNamesToolkit(projectDir) {
   return plugins.some((p) => p && typeof p === 'object' && p.name === 'tk');
 }
 
+// >>> wrong folder stop (issue #291) >>>
+// Byte-identical in setup-project.js and upgrade-audit.js, from this marker to
+// the closing one (scripts/test-upgrade-audit.js compares the two). Setup and
+// the upgrade take the repository's top folder as the project, so there are
+// two places neither can work, and each script stops there before it reads or
+// writes anything:
+//   - a side copy (a git worktree). It keeps its own offered-rows and refuted
+//     records, and it lacks the files git ignores (the migration record, the
+//     backups, often the settings file), so a run there asks again what the
+//     main copy settled and skips what it cannot see. git's own answer decides:
+//     a folder's git directory differs from the repository's common one only in
+//     a linked worktree, never in a submodule or in a repository whose git
+//     directory sits elsewhere. The main copy is the first entry git lists,
+//     when that entry is a working folder (it holds a .git entry). A bare
+//     repository has none. For a repository whose git directory is kept apart
+//     from its working folder, git lists the git directory there and records
+//     the working folder nowhere, whether or not that folder still exists. In
+//     neither case is there a stop: there is nowhere to send the user.
+//   - a project kept below the top folder. The walk goes from the folder the
+//     run started in up to, but not including, the top folder, and stops at the
+//     first folder that holds one of `markers`: a file's path within the
+//     folder, or a function that is given the folder and answers yes or no. It
+//     never searches downward, so a fixture or a backup under the starting
+//     folder is not a hit.
+// Returns { side: <main copy> }, { below: <folder>, top: <top folder> } or null.
+//
+// shownFolder is how either folder is printed. The stop is one line that the
+// setup and upgrade prompts relay word for word, so a path is printed only
+// when it is plain path characters: letters, digits, spaces and
+// . _ - / \ : ~ + @ ( ). Any other path, one that holds a line break, a
+// backtick or a quote say, is named by a fixed phrase instead.
+function wrongFolder(start, top, markers) {
+  const real = (p) => { try { return fs.realpathSync(p); } catch (e) { return null; } };
+  const topReal = real(top);
+  if (topReal === null) return null;
+  const gitDir = git(['rev-parse', '--git-dir'], topReal);
+  const commonDir = git(['rev-parse', '--git-common-dir'], topReal);
+  const mine = gitDir ? real(path.resolve(topReal, gitDir)) : null;
+  const shared = commonDir ? real(path.resolve(topReal, commonDir)) : null;
+  if (mine !== null && shared !== null && mine !== shared) {
+    const first = (git(['worktree', 'list', '--porcelain'], topReal) || '').split(/\r?\n\r?\n/)[0].split(/\r?\n/);
+    const named = first.find(l => l.startsWith('worktree '));
+    const main = named && !first.includes('bare') ? real(named.slice('worktree '.length)) : null;
+    if (main !== null && main !== topReal && fs.existsSync(path.join(main, '.git'))) return { side: main };
+  }
+  const startReal = real(start);
+  const rel = startReal === null ? '' : path.relative(topReal, startReal);
+  if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  const parts = rel.split(path.sep);
+  const isFile = (p) => { try { return fs.statSync(p).isFile(); } catch (e) { return false; } };
+  for (let i = parts.length; i >= 1; i--) {
+    const dir = path.join(topReal, ...parts.slice(0, i));
+    if (markers.some(m => (typeof m === 'function' ? m(dir) : isFile(path.join(dir, m))))) return { below: dir, top: topReal };
+  }
+  return null;
+}
+function shownFolder(p) {
+  return /^[\p{L}\p{N} ._\-/\\:~+@()]{1,400}$/u.test(p) ? p : 'a folder whose name holds characters this line does not print';
+}
+// <<< wrong folder stop <<<
+
 function main() {
   const opts = parseArgs(process.argv.slice(2));
   const cwd = opts.project ? path.resolve(opts.project) : process.cwd();
@@ -1882,6 +2153,21 @@ function main() {
   // The source tree the plugin is built from is not a project: nothing here is
   // audited, stamped or rolled back, and the skill relays this line.
   if (marketplaceNamesToolkit(project)) { console.error('upgrade-audit: this is the toolkit\'s own repository (its marketplace file names the toolkit); nothing to audit.'); process.exit(1); }
+  // Nor is a folder the audit cannot work from (issue #291; see wrongFolder): a
+  // side copy, or a project kept below the repository's top folder. The audit,
+  // the release-notes reads and the stamp stop there with one line. The
+  // rollback and the receipt call-back are run by other steps from wherever the
+  // record or the finding is, so they are not stopped. The line names no
+  // command, because the plugin build rewrites command names only in prompts.
+  if (opts.rollbackTo === null && opts.receipt === null) {
+    const wrong = wrongFolder(cwd, project, [STATE_REL]);
+    if (wrong !== null) {
+      console.error('upgrade-audit: wrong folder: ' + (wrong.side
+        ? 'this folder is a side copy (a git worktree) of the project, and the upgrade runs in the main copy, ' + shownFolder(wrong.side) + '. Open that folder and run it there. Nothing was read or changed here.'
+        : 'this project\'s toolkit files are in ' + shownFolder(wrong.below) + ', below the top folder of its repository, ' + shownFolder(wrong.top) + '. Setup and the upgrade work only from a repository\'s top folder, so nothing was read or changed. See "Where to run setup and the upgrade" in the toolkit\'s install guide.'));
+      process.exit(1);
+    }
+  }
   if (opts.rollbackTo !== null) { rollbackRecord(P, opts.rollbackTo); return; }
   const pluginRoot = path.resolve(opts.pluginRoot || path.join(__dirname, '..'));
   const conventionsPath = opts.conventions || path.join(pluginRoot, 'skills', 'shared', 'conventions.md');
@@ -1901,7 +2187,11 @@ function main() {
   // the stamp's rows check. Its value is never echoed.
   if (opts.from && validVersion(opts.from) === null) { console.error('upgrade-audit: --from takes a version such as 7.0.0'); process.exit(1); }
   const startVersion = opts.from ? validVersion(opts.from) : referenceVersion(state);
-  if (opts.releaseNotes) { printReleaseNotes(notesRange(pluginRoot, startVersion, toVersion)); return; }
+  if (opts.releaseNotes) {
+    if (opts.earlier) { printEarlier(earlierRange(P, project, pluginRoot, state, startVersion), opts.out); return; }
+    printReleaseNotes(notesRange(pluginRoot, startVersion, toVersion));
+    return;
+  }
   if (opts.stamp) {
     // The --refuted and --adoption files are read before anything is written,
     // so a bad path stops the run with the state file untouched.
@@ -1909,6 +2199,8 @@ function main() {
     if (refutedKeys === null) { console.error('upgrade-audit: the --refuted file could not be read: ' + opts.refuted); process.exit(1); }
     const rowsText = opts.adoption === null ? '' : readText(path.resolve(opts.adoption));
     if (rowsText === null) { console.error('upgrade-audit: the --adoption file could not be read: ' + opts.adoption); process.exit(1); }
+    const earlierRowsText = opts.earlierAdoption === null ? null : readText(path.resolve(opts.earlierAdoption));
+    if (opts.earlierAdoption !== null && earlierRowsText === null) { console.error('upgrade-audit: the --earlier-adoption file could not be read: ' + opts.earlierAdoption); process.exit(1); }
     // A stamp never lowers the record: a project audited (or set up) on a
     // newer plugin than this one keeps what it has. Only validated versions are
     // compared or printed.
@@ -1921,11 +2213,18 @@ function main() {
     // before the version is recorded, and the rows become the project's
     // adoption record. Nothing is written while a row is missing or wrong.
     const adoption = adoptionCheck(P, notesRange(pluginRoot, startVersion, toVersion), rowsText);
-    if (adoption.problems.length) {
-      for (const p of adoption.problems) console.error('upgrade-audit: ' + p);
-      console.error('upgrade-audit: not stamping: the adoption rows ' + (opts.adoption === null ? '(no --adoption file was given)' : 'in ' + opts.adoption) + ' do not cover this range, and nothing was written; write one row per entry --release-notes prints, then stamp again');
+    // The earlier read (issue #286) is worked out from the record as it stands,
+    // before this upgrade's own section is appended, and checked in the same
+    // pass, so nothing is written while either answer is missing or wrong.
+    const earlierAnswer = earlierCheck(earlierRange(P, project, pluginRoot, state, startVersion), earlierRowsText, opts.earlierDeclined);
+    if (adoption.problems.length || earlierAnswer.problems.length) {
+      for (const p of adoption.problems.concat(earlierAnswer.problems)) console.error('upgrade-audit: ' + p);
+      if (adoption.problems.length) console.error('upgrade-audit: not stamping: the adoption rows ' + (opts.adoption === null ? '(no --adoption file was given)' : 'in ' + opts.adoption) + ' do not cover this range, and nothing was written; write one row per entry --release-notes prints, then stamp again');
+      if (earlierAnswer.problems.length) console.error('upgrade-audit: not stamping: the earlier read ' + (opts.earlierAdoption !== null ? 'rows in ' + opts.earlierAdoption + ' do not cover its range' : 'has no answer the stamp can record') + ', and nothing was written; write one row per entry --release-notes --earlier lists, or pass --earlier-declined after a no, then stamp again');
       process.exit(1);
     }
+    if (earlierAnswer.section !== null) writeAdoption(P, earlierAnswer.section);
+    if (earlierAnswer.note !== null) console.error('upgrade-audit: ' + earlierAnswer.note);
     if (adoption.section !== null) {
       writeAdoption(P, adoption.section);
       console.error('upgrade-audit: recorded ' + adoption.rows + ' adoption row' + (adoption.rows === 1 ? '' : 's') + ' in ' + ADOPTION_REL);
@@ -1934,10 +2233,24 @@ function main() {
     }
     // The end of a clean /tk:upgrade: this project is now audited up to the
     // plugin version, so the next run's range starts here.
-    const next = Object.assign({}, state || {}, { version: toVersion, auditedVersion: toVersion, auditedAt: new Date().toISOString() });
+    // The run-once checks' done record (issue #289). A clean upgrade leaves no
+    // run-once entry up to the plugin's version outstanding: the audit listed
+    // it for this run (in range or owed), or the record already held it, or the
+    // project crossed it in an earlier upgrade's range. So every such entry is
+    // recorded, the last kind too, which keeps a project whose history is lost
+    // later from being asked again. An entry this run listed is recorded even
+    // when its check could not be run, because the rule is one try per project.
+    // An unreadable conventions file adds nothing and keeps what the record has.
+    const had = onceDoneIds(state);
+    let onceNow = [];
+    try { onceNow = parseConventions(fs.readFileSync(conventionsPath, 'utf8')).filter(c => c.once && validVersion(c.since) !== null && compareVersions(c.since, toVersion) <= 0).map(c => c.id); } catch (e) { onceNow = []; }
+    const onceDone = [...new Set(had.concat(onceNow))].sort(byConventionNumber);
+    const newlyDone = onceDone.filter(id => had.indexOf(id) === -1);
+    const next = Object.assign({}, state || {}, { version: toVersion, auditedVersion: toVersion, auditedAt: new Date().toISOString() }, onceDone.length ? { [ONCE_KEY]: onceDone } : {});
     fs.mkdirSync(path.dirname(P(STATE_REL)), { recursive: true });
     fs.writeFileSync(P(STATE_REL), JSON.stringify(next, null, 2) + '\n');
     console.error('upgrade-audit: stamped ' + STATE_REL + ' as audited up to ' + toVersion);
+    if (newlyDone.length) console.error('upgrade-audit: recorded ' + newlyDone.length + ' run-once check(s) as done: ' + newlyDone.join(', '));
     // A rules file whose text is the shipped seed's is current (C-7 does not
     // report it), so its stamp follows the audit. One whose text differs keeps
     // its stamp, and C-7 reports it again on the next upgrade.
@@ -1978,7 +2291,11 @@ function main() {
   for (const c of all) if (validVersion(c.since) === null) { console.error('upgrade-audit: bad Since in ' + c.id); process.exit(1); }
   for (const c of all) if (c.severity !== 'warn' && c.severity !== 'suggest') { console.error('upgrade-audit: bad Severity in ' + c.id + ': ' + c.severity + ' (warn or suggest)'); process.exit(1); }
   const afterFrom = (c) => fromVersion === null || compareVersions(c.since, fromVersion) > 0;
-  const inRange = all.filter(c => (c.always || afterFrom(c)) && compareVersions(c.since, toVersion) <= 0);
+  // A run-once entry the project is owed is listed whatever the range, and one
+  // its record says is done is never listed (issue #289; see onceSelection).
+  const once = onceSelection(all, state, project, afterFrom);
+  const inRange = all.filter(c => (c.always || afterFrom(c) || once.owed.has(c.id)) && !once.skip.has(c.id) && compareVersions(c.since, toVersion) <= 0);
+  const owedIds = inRange.filter(c => once.owed.has(c.id)).map(c => c.id);
 
   // Inventory: everything the project owns in the toolkit folders, plus CLAUDE.md
   // and (for C-11, issue #179) the other files its sessions read.
@@ -2458,8 +2775,9 @@ function main() {
             '{ test ! -d .claude/agents || W=' + shq(name) + ' find .claude/agents -type f -name ' + shq('*.md') + ' -exec awk ' + shq(AGENT_NAMED_AWK) + ' {} + ; }',
             'the check exits 0 only while no agent file declares name: ' + name + ' in its frontmatter, or is named ' + name + '.md while declaring no name');
           // An agent C-5 covers by its role is left to C-5, but only in a run
-          // where C-5 is in range: C-5 ranges from 7.0.0, so on a later upgrade
-          // nothing else would report an agent added since.
+          // where C-5 is in range. C-5 runs on every upgrade from 8.0.21
+          // (#305); the test keeps this check reporting such an agent should
+          // C-5 ever leave the range.
           if (inRange.some(x => x.detector === 'agent-tools') && JUDGE_ROLE.test((hit.fm.name || path.basename(hit.rel, '.md')) + ' ' + hit.fm.description)) return;
           if (hit.fm.toolsIdx >= 0 && !hit.fm.edits.length) return;
           row('edit-access', 'dispatches `' + name + '` (' + hit.rel + ') as a finder, and that agent ' + (hit.fm.toolsIdx >= 0 ? 'is granted ' + hit.fm.edits.join(', ') : 'declares no tools list, so it gets every tool, Edit included') + ': it can change files before the audit judges its findings. Its output contract is C-4\'s to judge.',
@@ -2765,7 +3083,7 @@ function main() {
   for (const f of reported) process.stdout.write(JSON.stringify(callBacks ? withCallBack(f, from, toVersion) : f) + '\n');
   const start = fromVersion || (unusableRecord ? 'start (the recorded version is unusable)' : 'start');
   for (const n of notes) console.error('upgrade-audit: ' + n);
-  console.error('upgrade-audit: ' + reported.length + ' candidate finding(s); ' + inRange.length + ' of ' + all.length + ' convention(s) in range ' + start + ' -> ' + toVersion + (inRange.length ? ' [' + inRange.map(c => c.id).join(', ') + ']' : '') + '; ' + promptFiles.length + ' project-owned prompt file(s); ' + suppressed + ' suppressed by the refuted record');
+  console.error('upgrade-audit: ' + reported.length + ' candidate finding(s); ' + inRange.length + ' of ' + all.length + ' convention(s) in range ' + start + ' -> ' + toVersion + (inRange.length ? ' [' + inRange.map(c => c.id).join(', ') + ']' : '') + (owedIds.length ? '; ' + owedIds.length + ' run-once check(s) owed [' + owedIds.join(', ') + ']' : '') + '; ' + promptFiles.length + ' project-owned prompt file(s); ' + suppressed + ' suppressed by the refuted record');
   // Zero findings over an empty range is the run that reads the same whether
   // the plugin is current or five releases behind: the range is measured
   // against the INSTALLED plugin and never against the latest release (#203).
@@ -2776,7 +3094,8 @@ function main() {
   // would call those different from `7.1.0` and so stay silent on exactly the
   // empty range this line exists for. compareVersions returns null when either
   // value is unusable, which is never 0, so it carries the old guard too.
-  if (reported.length === 0 && compareVersions(fromVersion, toVersion) === 0) {
+  // A run-once check still owed is work this run has, so the line stays out.
+  if (reported.length === 0 && owedIds.length === 0 && compareVersions(fromVersion, toVersion) === 0) {
     console.error('upgrade-audit: nothing changed here. If you expected it to, the plugin itself may be older than the latest release: ' + PLUGIN_UPDATE_STEPS + '.');
   }
   // Last, so it is the line a reader sees: these receipts will not pass the

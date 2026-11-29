@@ -305,7 +305,6 @@
 - **Give a sentence-break rule an abbreviation exception; any false positive a critic names is tested first.**
 - **A sentence that must read the same in several prompt files gets a parity test.**
 - **When a worker gains a capability, sweep the dispatcher for conditions that capability made obsolete.**
-- **When a model types JSON in the one-argument form, it must hold no apostrophe, not even as an escape.**
 - **When merging findings, match same-file findings on their claim, not only on their dedup key.**
 - **Key a record that suppresses findings on the text a finding is about, never on the file name alone.**
 
@@ -320,7 +319,6 @@
 - **A "nothing reads this file" claim must check every grep hit, test suites included.**
 - **After moving text between files, sweep for "above", "below" and quoted heading names before calling it done.**
 - **When the owner changes a decision at a page, sweep what was already written under the old decision.**
-- **To republish a standing page from a new session, read the live page once, then publish the rendered file.**
 
 ## Issues 219 and 220 (the standing page and the interrupt)
 
@@ -369,7 +367,7 @@
 ## Issue 232 (land without losing work)
 
 - **A permission row added to the plugin seed also goes into this repo's `.claude/settings.local.json`.**
-- **Enter a folder with a lone `cd` call, then plain commands; a subshell, `cd &&`, `git -C`, `env -C` all ask.**
+- **Enter a worktree with a lone `cd` call, then plain commands; a subshell, `cd &&`, `git -C`, `env -C` all ask.**
 - **Keeping both sides of a conflict is not a merge when both sides set one value: keep one and name the other.**
 - **When a reviewer gets its excerpts as a diff file, tell it to cite the files' own line numbers.**
 
@@ -396,7 +394,6 @@
 
 - **Never share a standing page that closes findings by file between branches.**
 - **Run a reviewer's suggested fix in a scratch case before applying it.**
-- **After adding a lesson lead, rebuild `seed/toolkit-lesson-leads.txt` with `scripts/seed-history.js`.**
 
 ## Issue 241 (check a claim at its source)
 
@@ -409,7 +406,6 @@
 
 - **A runner mode several callers share changes only behind a flag the new caller passes.**
 - **Verification runs of a recording feature land in the real record: remove their rows, or the next report shows the demo.**
-- **On the standing review page, name fixed findings by what changed, not by number.**
 
 ## Issue 249 (the test gate speed)
 
@@ -421,7 +417,7 @@
 - **Probe why a command prompts before choosing the fix.**
 - **Give every check Claude reads a printed answer, never a bare exit code.**
 - **Reproduce a CI-only flake before fixing it, in a throwaway branch's matrix, then again with the fix.**
-- **Keep each failure detail on one line, so the case names a check looks for stay in the release gate's tail.**
+- **Aim a check at a suite's FAIL line: the release check always shows it, but may cut the list at the end.**
 
 ## Issue 222 (the shadow M9 gate)
 
@@ -457,8 +453,7 @@
 
 ## Issues 257, 258 and 259 (nothing lost, nothing unread)
 
-- **Before dispatching typed agents, confirm with `pwd` that the session sits in the repo root.**
-- **Make the before run each step's first command, before opening its files, even in a research step.**
+- **Take each step's before run right after writing its target, before any of its work, even in a research step.**
 - **A bar met in substance only is a miss: write it as one in the outcomes, never as met with a note.**
 - **When a prompt adds a temporary worktree, give it the copy-and-install line its other worktrees get.**
 - **A prompt's example is read as the rule: use one any project produces, or say what in it is repo-specific.**
@@ -519,7 +514,6 @@
 ## Issues 276 and 280 (the writing guide and everyday words)
 
 - **Run the probe that checks a behavior in the same change that alters it.**
-- **Never cd into a subfolder in a Bash call; start each call from the project root instead.**
 
 ## Issue 281 (the lessons read budget)
 
@@ -529,3 +523,84 @@
 ## Issues 282 and 283 (the folder guard and the position-free recheck)
 
 - **When a rule matches commands by name, list every allowed command that prints the same output, and test each.**
+
+## Issues 284 to 286 (the folder push, landing conflicts, earlier notes)
+
+- **Resolve a folder as the tool using it will: tidying the text undoes link/.., but git follows the link.**
+
+## Harness report check (2026-11, the 2 November report)
+
+- **Drive a live Claude Code window through tmux before asking the owner to run a session by hand.**
+- **A throwaway home still uses the real login, so a practice session can publish pages to the owner's account.**
+- **Count a prompt rule's word cap before drafting an edit to it for the owner's approval.**
+- **Aim a seeded finding's proof at its claim, never at the absence of a word a guessed fix would add.**
+- **Before a pattern fix, get the shapes a fresh check will try and test all of them first.**
+
+## Issue 298 (changelog placement)
+
+- **Before saying a check will not flag a change, read which commits the check compares.**
+- **The test gate shows a suite's lines only when it fails; guard an old case by its absence from the failure list.**
+
+## Issues 292 and 299 (the test rig from a side copy)
+
+- **Name the repository in a check by a fixed name, never by its folder: a side copy's folder is worktree-<n>.**
+- **Once you read a held-out set's misses to fix against them, it is no longer held out: the first score is the measure.**
+- **An exclusion list of bare words also drops true matches that use them; exclude the nearby problem's own phrases.**
+- **A guard that reads a file its own step creates has no before state: aim it at a file that exists, or make it a target.**
+
+## Issues 289 and 291 (run-once checks and the wrong-folder stop)
+
+- **No character filter makes a name safe to print into text a model reads: print no name, or a fixed phrase.**
+- **`git worktree list` names the main copy first only when that entry holds a `.git`; test it before sending anyone there.**
+
+## Issues 301 and 302 (release gaps)
+
+- **In a numbered step, put an explanation after the step's last action, never between two actions.**
+
+## Issue 290 (catch a skipped before check at its step)
+
+- **Moving scratch work to one fixed folder needs a look-there-first rule, or a retry copies restored files over it.**
+
+## Issues 303 to 305 (the map at /merge, every FAIL line, the upgrade schedule)
+
+- **Keep issue and release numbers out of the always-read rule files; the changelog holds that history.**
+- **A step that builds from the working tree first checks that the tree is on the branch its output describes.**
+
+## Issue 293 (the compression hold)
+
+- **A PreCompact hook runs before Claude Code writes the newest record lines; wait for that write before reading.**
+- **Test a size limit with a turn that reads many files at once; the last call's size lags what is about to be sent.**
+
+## Issue 300 (the kept-text read)
+
+- **To call a script's private functions without editing it, compile its source at its own path with one export line added.**
+
+## Issues 309 and 310 (the quoted folder and the apostrophe check)
+
+- **Start a note line in the review digest with words, never `R<n>:`; the hand-off check reads every such line as a verdict.**
+
+## The two-reads cycle (a prompt audit and a correction ranking in one plan)
+
+- **When two reads of the same files finish in one session, offer one merged plan before drafting anything to file.**
+- **A step that applies only sometimes says where the reader looks to tell that it does.**
+- **Once every step saves a checkpoint, a final what-changed check compares against the start commit, never the tree.**
+
+## The spoken voice (the writing guide writes the way a person talks)
+
+- **When a prompt file gains a rule, reread its examples against it: a model copies the example before the rule.**
+- **A pass mark met with one miss still has a miss: read what caused it before closing the step.**
+- **A rule written from one case keeps that case's detail: reread it for a noun only that case had.**
+- **A pass mark is one only if the change it guards can move it; anything else is a rule for which runs count.**
+- **A helper run inside the project signs made-up messages with the owner's name: keep its output out of tracked files.**
+- **In a Claude Code shell `grep` is ugrep: a bound like `.{0,200}` fails as too complex; use `command grep` or a small bound.**
+
+## The three-gaps cycle (page numbers, the page read, the corrections hand-off)
+
+- **A borrowed pattern brings its misses along: test it on the input the new use cannot afford to lose.**
+
+## The time report fix (a result stamped before its call)
+
+- **Time stamps are not arrival order: pair a call with its result by id, whichever is read first.**
+- **Anchor the number in a count check: `0 files changed` also matches `10 files changed`.**
+- **Model a page's data on the last data file, not the rendered page: the renderer adds text of its own.**
+- **When two times are in the wrong order, check the machine's clock before reading code.**

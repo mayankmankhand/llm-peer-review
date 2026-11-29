@@ -1089,6 +1089,196 @@ function outsideRoots(dir, roots) {
   fs.rmSync(sb.root, { recursive: true, force: true });
 }
 
+// --- the candidates hand-off file: --out saves it, --discard removes it --------
+// The record step used to print the candidates into the conversation and have
+// the session pass them on to the reader, which meant retyping about 9 KB of
+// JSON; on 2026-11-18 one candidate gained a clause on the way. With --out the
+// script saves the list itself, in the one place it may live (a file named
+// correction-candidates.json, in a folder of its own inside the temp directory
+// and outside the project), and prints only counts; --discard removes that file
+// once the reader has read it. Before these options existed the script answered
+// `--out` with exit 1, "unknown argument" and nothing printed, so a case that
+// only checked for a refusal would have passed without them: each refusal below
+// also reads the script's own reason.
+{
+  const NAME = 'correction-candidates.json';
+  const sb = makeSandbox('candfile');
+  seedTranscripts(sb);
+  const folder = function (label) {
+    const d = path.join(sb.root, label);
+    fs.mkdirSync(d, { recursive: true });
+    return d;
+  };
+  const parsed = function (text) { try { return JSON.parse(text); } catch (e) { return null; } };
+  const fileJson = function (f) { try { return JSON.parse(fs.readFileSync(f, 'utf-8')); } catch (e) { return null; } };
+  const said = function (r) { return 'exit ' + r.status + ' ' + JSON.stringify((r.stderr || r.stdout).trim().slice(0, 160)); };
+
+  // The plain form, for comparison: the same list, printed.
+  const plain = parsed(runRaw(sb, ['--candidates']).stdout) || { candidates: [] };
+
+  const file1 = path.join(folder('out-1'), NAME);
+  const saved = runRaw(sb, ['--candidates', '--out', file1]);
+  const printed = parsed(saved.stdout) || {};
+  const onDisk = fileJson(file1);
+  let ownerOnly = false;
+  try { ownerOnly = process.platform === 'win32' || (fs.statSync(file1).mode & 0o077) === 0; } catch (e) { ownerOnly = false; }
+  let samePath = false;
+  try { samePath = fs.realpathSync(String(printed.savedTo)) === fs.realpathSync(file1); } catch (e) { samePath = false; }
+  check('hand-off: the candidates go to the file and their text stays off the screen',
+    saved.status === 0 && plain.candidates.length > 0 &&
+    printed.candidates === undefined && printed.candidateCount === plain.candidates.length &&
+    printed.scanned === true && samePath &&
+    saved.stdout.indexOf('gitignore does nothing') === -1 &&
+    onDisk !== null && JSON.stringify(onDisk.candidates) === JSON.stringify(plain.candidates) &&
+    JSON.stringify(onDisk).indexOf('gitignore does nothing') !== -1 && ownerOnly,
+    said(saved));
+
+  // A refusal exits 1, prints nothing, leaves no file, and says which rule refused it.
+  const refusal = function (file, reason, env) {
+    const r = runRaw(sb, ['--candidates', '--out', file], { env: env || {} });
+    return r.status === 1 && r.stdout === '' && reason.test(r.stderr) && !fs.existsSync(file) ? '' : said(r);
+  };
+  // Outside the temp directory: the repo's ignored artifacts folder, or /var/tmp
+  // when the checkout itself sits under /tmp, the same two the block above uses.
+  const tempRoots = [os.tmpdir(), '/tmp'];
+  const repoRoot = path.resolve(__dirname, '..');
+  const outsideParents = [
+    { usable: function () { return outsideRoots(repoRoot, tempRoots); }, parent: path.join(repoRoot, 'artifacts', 'html') },
+    { usable: function () { return outsideRoots('/var/tmp', tempRoots); }, parent: '/var/tmp' }
+  ];
+  let outsideDir = null;
+  for (let i = 0; i < outsideParents.length && outsideDir === null; i++) {
+    if (!outsideParents[i].usable()) continue;
+    try {
+      fs.mkdirSync(outsideParents[i].parent, { recursive: true });
+      outsideDir = fs.mkdtempSync(path.join(outsideParents[i].parent, 'ledger-candfile-'));
+    } catch (e) { outsideDir = null; }
+  }
+  const why = [];
+  let bare = 'not run';
+  let oneDown = { status: null, stdout: '', stderr: 'not run' };
+  let oneDownFile = '';
+  try {
+    if (outsideDir === null) why.push('no writable folder outside ' + tempRoots.join(' and ') + ': tried the repo and /var/tmp');
+    else {
+      const m = refusal(path.join(outsideDir, NAME), /outside the temp directory/);
+      if (m) why.push('outside the temp folder: ' + m);
+      // With the system temp folder pointed at that same folder: a file directly
+      // in it has no folder of its own, so every session on the machine would
+      // share it, and it is refused; one folder down is saved.
+      const asTemp = { TMPDIR: outsideDir, TMP: outsideDir, TEMP: outsideDir };
+      bare = refusal(path.join(outsideDir, NAME), /outside the temp directory/, asTemp);
+      oneDownFile = path.join(outsideDir, 'own', NAME);
+      fs.mkdirSync(path.dirname(oneDownFile));
+      oneDown = runRaw(sb, ['--candidates', '--out', oneDownFile], { env: asTemp });
+    }
+    let m = refusal(path.join(sb.proj, NAME), /inside the project/);
+    if (m) why.push('inside the project: ' + m);
+    m = refusal(path.join(folder('out-2'), 'candidates.json'), /must be named correction-candidates\.json/);
+    if (m) why.push('another name: ' + m);
+    check('hand-off: a path outside the temp folder, inside the project or under another name is refused',
+      why.length === 0, why.join(' | '));
+    check('hand-off: a file with no folder of its own in the temp folder is refused, and one folder down is saved',
+      bare === '' && oneDown.status === 0 && fs.existsSync(oneDownFile), 'bare: ' + (bare || 'refused') + ' | one down: ' + said(oneDown));
+  } finally {
+    if (outsideDir !== null) fs.rmSync(outsideDir, { recursive: true, force: true });
+  }
+
+  const file3 = path.join(folder('out-3'), NAME);
+  const first = runRaw(sb, ['--candidates', '--out', file3]);
+  const bytes = fs.existsSync(file3) ? fs.readFileSync(file3, 'utf-8') : null;
+  const again = runRaw(sb, ['--candidates', '--out', file3]);
+  check('hand-off: an existing file is never overwritten',
+    first.status === 0 && bytes !== null && again.status === 1 && again.stdout === '' &&
+    /already exists/.test(again.stderr) && fs.readFileSync(file3, 'utf-8') === bytes,
+    'first exit ' + first.status + ', second ' + said(again));
+
+  const file4 = path.join(folder('out-4'), NAME);
+  const wrongMode = runRaw(sb, ['--heartbeat', '--out', file4]);
+  check('hand-off: the save option is refused with any other mode',
+    wrongMode.status === 1 && wrongMode.stdout === '' &&
+    /--candidates or --backfill-candidates/.test(wrongMode.stderr) &&
+    !fs.existsSync(file4) && !fs.existsSync(path.join(sb.home, '.claude', 'correction-heartbeat.jsonl')),
+    said(wrongMode));
+
+  // Nothing kept by the filter: a count of 0 and no file, so there is nothing to hand over or remove.
+  const sbEmpty = makeSandbox('candempty');
+  const emptyTranscripts = path.join(sbEmpty.home, '.claude', 'projects', sbEmpty.proj.replace(/[/\\]/g, '-'));
+  fs.mkdirSync(emptyTranscripts, { recursive: true });
+  fs.writeFileSync(path.join(emptyTranscripts, 'sess-1.jsonl'), [
+    JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'Here is the plan.' }] } }),
+    JSON.stringify({ type: 'user', timestamp: '2026-08-31T10:01:00.000Z', sessionId: 'sess-1', message: { content: 'go' } })
+  ].join('\n') + '\n', 'utf-8');
+  const emptyOut = path.join(sbEmpty.root, 'out');
+  fs.mkdirSync(emptyOut, { recursive: true });
+  const fileE = path.join(emptyOut, NAME);
+  const none = runRaw(sbEmpty, ['--candidates', '--out', fileE]);
+  const nonePrinted = parsed(none.stdout) || {};
+  check('hand-off: an empty list saves no file and prints a count of 0',
+    none.status === 0 && nonePrinted.scanned === true && nonePrinted.candidateCount === 0 &&
+    nonePrinted.savedTo === undefined && nonePrinted.candidates === undefined && !fs.existsSync(fileE),
+    said(none));
+  fs.rmSync(sbEmpty.root, { recursive: true, force: true });
+
+  // The documented folder comes from `mktemp -d /tmp/...`, so /tmp has to be
+  // accepted wherever the system temp folder points. Not run where /tmp is not a folder.
+  let tmpIsFolder = false;
+  try { tmpIsFolder = fs.statSync('/tmp').isDirectory(); } catch (e) { tmpIsFolder = false; }
+  if (tmpIsFolder) {
+    const elsewhere = folder('child-tmp');
+    const tempEnv = { TMPDIR: elsewhere, TMP: elsewhere, TEMP: elsewhere };
+    let underTmp = null;
+    try { underTmp = fs.mkdtempSync('/tmp/ledger-candtmp-'); } catch (e) { underTmp = null; }
+    try {
+      const fileT = underTmp === null ? '' : path.join(underTmp, NAME);
+      const viaTmp = underTmp === null ? { status: null, stdout: '', stderr: 'could not make a folder under /tmp' }
+        : runRaw(sb, ['--candidates', '--out', fileT], { env: tempEnv });
+      check('hand-off: a folder under /tmp is accepted whatever the system temp folder is',
+        viaTmp.status === 0 && fs.existsSync(fileT), said(viaTmp));
+    } finally {
+      if (underTmp !== null) fs.rmSync(underTmp, { recursive: true, force: true });
+    }
+  }
+
+  // Links: the folder is judged where it really is, and the write never follows
+  // a link left at the file's own path. Not run where links cannot be made.
+  const linkedFolder = path.join(sb.root, 'out-link');
+  const danglingFile = path.join(folder('out-link2'), NAME);
+  const stolen = path.join(sb.proj, 'stolen.json');
+  let linksMade = false;
+  try { fs.symlinkSync(sb.proj, linkedFolder, 'dir'); fs.symlinkSync(stolen, danglingFile); linksMade = true; } catch (e) { linksMade = false; }
+  if (linksMade) {
+    const viaFolderLink = runRaw(sb, ['--candidates', '--out', path.join(linkedFolder, NAME)]);
+    const viaFileLink = runRaw(sb, ['--candidates', '--out', danglingFile]);
+    check('hand-off: a link cannot carry the file into the project or through to another file',
+      viaFolderLink.status === 1 && /inside the project/.test(viaFolderLink.stderr) && !fs.existsSync(path.join(sb.proj, NAME)) &&
+      viaFileLink.status === 1 && /already exists/.test(viaFileLink.stderr) && !fs.existsSync(stolen),
+      'folder link: ' + said(viaFolderLink) + ' | file link: ' + said(viaFileLink));
+  }
+
+  const file7 = path.join(folder('out-7'), NAME);
+  runRaw(sb, ['--candidates', '--out', file7]);
+  const gone = runRaw(sb, ['--discard', file7]);
+  const goneAgain = runRaw(sb, ['--discard', file7]);
+  const pkg = path.join(sb.proj, 'package.json');
+  fs.writeFileSync(pkg, '{}\n', 'utf-8');
+  const notOurs = runRaw(sb, ['--discard', pkg]);
+  const other = path.join(folder('out-7b'), 'data.json');
+  fs.writeFileSync(other, '{}\n', 'utf-8');
+  const otherName = runRaw(sb, ['--discard', other]);
+  const inProject = path.join(sb.proj, NAME);
+  fs.writeFileSync(inProject, '{}\n', 'utf-8');
+  const projectCopy = runRaw(sb, ['--discard', inProject]);
+  check('hand-off: discard removes the saved file and nothing else',
+    gone.status === 0 && (parsed(gone.stdout) || {}).discarded === true && !fs.existsSync(file7) &&
+    goneAgain.status === 0 && (parsed(goneAgain.stdout) || {}).discarded === false &&
+    notOurs.status === 1 && /must be named/.test(notOurs.stderr) && fs.existsSync(pkg) &&
+    otherName.status === 1 && /must be named/.test(otherName.stderr) && fs.existsSync(other) &&
+    projectCopy.status === 1 && /inside the project/.test(projectCopy.stderr) && fs.existsSync(inProject),
+    [gone, goneAgain, notOurs, otherName, projectCopy].map(said).join(' | '));
+  fs.rmSync(sb.root, { recursive: true, force: true });
+}
+
 // --- the main copy's opt-out is honored from a worktree, on any git -----------
 // The marker is untracked and /worktree does not copy it, so from a worktree the
 // script has to find the MAIN copy, via `git rev-parse --git-common-dir`. The
@@ -1670,6 +1860,21 @@ function outsideRoots(dir, roots) {
     check('backfill counts each row it could not use, by reason',
       JSON.stringify(c.counts) === JSON.stringify({ repo_rows: 6, not_needed: 1, already_filled: 0, no_session: 2, transcript_gone: 1, no_match: 1, candidates: 1 }),
       JSON.stringify(c.counts));
+    // The same list through --out: saved whole to the hand-off file, with only
+    // its counts printed, so the exchange never reaches the conversation.
+    const bfOut = path.join(sb.root, 'bf-out', 'correction-candidates.json');
+    fs.mkdirSync(path.dirname(bfOut), { recursive: true });
+    const viaFile = runRaw(sb, ['--backfill-candidates', '--out', bfOut], { cwd: bf });
+    let viaPrinted = {};
+    try { viaPrinted = JSON.parse(viaFile.stdout); } catch (e) { viaPrinted = {}; }
+    let viaSaved = null;
+    try { viaSaved = JSON.parse(fs.readFileSync(bfOut, 'utf-8')); } catch (e) { viaSaved = null; }
+    check('hand-off: the fill-in list goes to the file and only its counts are printed',
+      viaFile.status === 0 && viaPrinted.candidates === undefined && viaPrinted.candidateCount === 1 &&
+      JSON.stringify(viaPrinted.counts) === JSON.stringify(c.counts) && typeof viaPrinted.savedTo === 'string' &&
+      viaFile.stdout.indexOf('Install with one command') === -1 &&
+      viaSaved !== null && JSON.stringify(viaSaved.candidates) === JSON.stringify(c.candidates),
+      'exit ' + viaFile.status + ' ' + JSON.stringify((viaFile.stderr || viaFile.stdout).trim().slice(0, 160)));
     const fill = function (entries) { return runRaw(sb, ['--add-backfill', '--data', writeRows(sb, entries)], { cwd: bf }); };
     const good = { at: '2026-09-22T10:01:00.000Z', session: 'sess-b1', trigger: 'asked for a CLI release note', rewrite: 'Install with one command, then run it.' };
     let r = fill([{ at: '2026-09-22T15:00:00.000Z', session: 'sess-x', trigger: 'x', rewrite: '' }]);
@@ -1698,6 +1903,72 @@ function outsideRoots(dir, roots) {
   } catch (e) {
     check('backfill test ran end to end', false, e.message);
   }
+  fs.rmSync(sb.root, { recursive: true, force: true });
+}
+
+// --- each candidate carries the stage its session was in -----------------------
+// The rollup's home verdict counts `stage`, and one exchange cannot show whether a
+// command was running, so the scan reads it from the session: a typed command in
+// either spelling, or the Skill call of a chained stage.
+{
+  const sb = makeSandbox('stage-scan');
+  const dir = path.join(sb.home, '.claude', 'projects', sb.proj.replace(/[/\\]/g, '-'));
+  fs.mkdirSync(dir, { recursive: true });
+  const at = function (min) { return new Date(Date.parse('2026-09-21T10:00:00.000Z') + min * 60000).toISOString(); };
+  const asst = function (t, skill) {
+    const content = [{ type: 'text', text: t }];
+    if (skill) content.push({ type: 'tool_use', id: 'call-' + skill, name: 'Skill', input: { skill: skill } });
+    return JSON.stringify({ type: 'assistant', message: { content: content } });
+  };
+  const user = function (t, min, sid) { return JSON.stringify({ type: 'user', timestamp: at(min), sessionId: sid, message: { content: t } }); };
+  const tag = function (name, value) { return '<' + name + '>' + value + '</' + name + '>'; };
+  const command = function (name, min, sid) {
+    return user(tag('command-message', name.slice(1)) + tag('command-name', name) + tag('command-args', 'issue 9'), min, sid);
+  };
+  fs.writeFileSync(path.join(dir, 's-loop.jsonl'), [
+    user('STAGE_NONE please rename the loader before anything else', 0, 's-loop'),
+    asst('Renamed it.'),
+    command('/tk:explore', 1, 's-loop'),
+    asst('Two options here.'),
+    user('STAGE_TYPED the second one, not the first', 2, 's-loop'),
+    asst('Plan written.', 'tk:create-plan'),
+    asst('Step 1 built.', 'tk:execute'),
+    user('STAGE_CHAINED that is the wrong file to change', 3, 's-loop'),
+    asst('Review finished.', 'review'),
+    command('/model', 4, 's-loop'),
+    user('STAGE_KEPT you missed the timeout path here', 5, 's-loop'),
+    asst('Rewriting the parser now.'),
+    user([{ type: 'text', text: '[Request interrupted by user]' }], 6, 's-loop')
+  ].join('\n') + '\n', 'utf-8');
+  fs.writeFileSync(path.join(dir, 's-next.jsonl'), user('STAGE_LINKED read the whole file before changing it', 7, 's-next') + '\n', 'utf-8');
+  fs.writeFileSync(path.join(dir, 's-kind.jsonl'), [
+    command('/document-api', 8, 's-kind'),
+    asst('Wrote the API page.'),
+    user('STAGE_LOOKALIKE that page is in the wrong folder', 9, 's-kind'),
+    command('/tk:review-code', 10, 's-kind'),
+    asst('One finding.'),
+    user('STAGE_REVIEW_KIND that finding is wrong, the guard is there', 11, 's-kind')
+  ].join('\n') + '\n', 'utf-8');
+  fs.writeFileSync(path.join(dir, 's-chat.jsonl'), [
+    user('please look over the settings page for me', 12, 's-chat'),
+    asst('Running the review.', 'tk:review-ux'),
+    user('STAGE_SKILL_KIND the contrast finding is wrong here', 13, 's-chat')
+  ].join('\n') + '\n', 'utf-8');
+  const stageOf = function (out, marker) {
+    const hit = out.candidates.filter(function (c) { return (c.human_said || '').indexOf(marker) !== -1; })[0];
+    return hit ? hit.stage : 'no candidate';
+  };
+  const all = JSON.parse(run(sb, ['--candidates', '--since', at(0)]));
+  check('a candidate before any stage command names no stage', stageOf(all, 'STAGE_NONE') === 'other', stageOf(all, 'STAGE_NONE'));
+  check('a candidate after a typed command names its stage, in the tk: spelling too', stageOf(all, 'STAGE_TYPED') === 'explore', stageOf(all, 'STAGE_TYPED'));
+  check('a candidate after a chained stage names it from the Skill call', stageOf(all, 'STAGE_CHAINED') === 'execute', stageOf(all, 'STAGE_CHAINED'));
+  check('a command that is no stage leaves the stage as it was', stageOf(all, 'STAGE_KEPT') === 'review', stageOf(all, 'STAGE_KEPT'));
+  check('a reply in the next session to an interrupt takes the interrupted session\'s stage', stageOf(all, 'STAGE_LINKED') === 'review', stageOf(all, 'STAGE_LINKED'));
+  const later = JSON.parse(run(sb, ['--candidates', '--since', at(2)]));
+  check('a stage typed before the window still names the candidates inside it', stageOf(later, 'STAGE_TYPED') === 'explore', stageOf(later, 'STAGE_TYPED'));
+  check('a review kind typed on its own is the review stage', stageOf(all, 'STAGE_REVIEW_KIND') === 'review', stageOf(all, 'STAGE_REVIEW_KIND'));
+  check('a review kind started through the Skill tool is the review stage', stageOf(all, 'STAGE_SKILL_KIND') === 'review', stageOf(all, 'STAGE_SKILL_KIND'));
+  check('a project command that only starts like a stage name is no stage', stageOf(all, 'STAGE_LOOKALIKE') === 'other', stageOf(all, 'STAGE_LOOKALIKE'));
   fs.rmSync(sb.root, { recursive: true, force: true });
 }
 
@@ -2039,6 +2310,81 @@ function cycleTimeTest() {
   const re = cycle(e, ['--until', at(1000)]);
   check('248 cycle-time: a call with no result, or a background run with no notice, stops at its session\'s last entry',
     re.status === 0 && !!re.json && re.json.ms.tests === 10000 && sum(re.json.ms) === 1000000, one(re.stdout + re.stderr));
+
+  // --- H: a result stamped before its call -----------------------------------
+  // When the machine's clock is set back between a call and its result, the
+  // result is stamped a split second before the call that started it, though
+  // its line is written after the call's line, as the two helper calls below
+  // have it. Read in time order, the result comes first. It must still be
+  // matched with its call: dropped, it leaves the call unanswered, and the
+  // helper is then counted from its call to the session's last entry (2,140 s
+  // of helper time here, and two foreground helpers).
+  //   h1's result says the helper went to the background: counted, no time.
+  //   h2's result carries no such flag: a foreground helper whose result came
+  //   back at once, so it is counted and adds no time either.
+  //   claude 0-30, 330-350, 2150-2160, 2160-2170 = 70; waiting 30-330 = 300;
+  //   away 350-2150 = 1,800; tests 0; agents 0                total 2,170 s
+  const h = makeSandbox('cycle-h');
+  const logH = [
+    command(0, '/explore'),
+    say(10, 'Sending two helpers.'),
+    tool(20, 'h1', 'Agent', { description: 'first', prompt: 'p' }),
+    result(19.5, 'h1', { agentId: 'y1', isAsync: true }),
+    tool(24, 'h2', 'Agent', { description: 'second', prompt: 'p' }),
+    result(23.8, 'h2', { agentId: 'y2' }),
+    say(30, 'Both are out.'),
+    human(330, 'Fine, carry on with it.'),
+    say(340, 'Carrying on.'),
+    say(350, 'Done.'),
+    human(2150, 'Back again, what is next?'),
+    say(2160, 'The next step.'),
+  ];
+  writeLog(h, h.proj, 'sess-h', logH);
+  const rh = cycle(h, ['--until', at(2170)]);
+  const jh = rh.json || {};
+  check('cycle-time: a result stamped before its call adds no helper time',
+    rh.status === 0 && !!jh.ms && jh.ms.agents === 0 && jh.ms.claude === 70000 && jh.ms.waiting === 300000 && jh.ms.away === 1800000 && sum(jh.ms) === 2170000,
+    one(rh.stdout + rh.stderr));
+  check('cycle-time: a call whose result is stamped first keeps the flags of that result',
+    !!jh.counts && jh.counts.backgroundAgents === 1 && jh.counts.agents === 1, one(JSON.stringify(jh.counts)));
+  // The same log with two more early results, which must change nothing. One
+  // answers a tool the report does not time (a file read): it is kept and
+  // matched like any other, and nothing is counted for it. The other has no
+  // call anywhere in the log: it is kept, never matched, and let go when the
+  // walk ends. The report must read exactly as it does without them.
+  const hx = makeSandbox('cycle-hx');
+  writeLog(hx, hx.proj, 'sess-hx', logH.slice(0, 6).concat([
+    tool(26, 'x1', 'Read', { file_path: '/x/notes.md' }),
+    result(25.7, 'x1'),
+    result(28, 'x2'),
+  ], logH.slice(6)));
+  const rx = cycle(hx, ['--until', at(2170)]);
+  const jx = rx.json || {};
+  check('cycle-time: an early result of an untimed tool, or one with no call at all, changes nothing',
+    rx.status === 0 && !!jx.ms && !!jh.ms && JSON.stringify(jx.ms) === JSON.stringify(jh.ms) && JSON.stringify(jx.counts) === JSON.stringify(jh.counts),
+    one(rx.stdout + rx.stderr));
+
+  // --- I: a background test run whose launch result is stamped first ----------
+  // A guard on case H's neighbour. This run already ends at its finish notice,
+  // because its background flag is read from the call and its end from the
+  // notice, never from the result's time, and it must keep doing so: a fix that
+  // ended every such call at its own start would read 0 s of tests here.
+  //   tests 10-100 = 90; claude 0-10, 100-110, 110-120 = 30    total 120 s
+  const bg = makeSandbox('cycle-i');
+  writeLog(bg, bg.proj, 'sess-i', [
+    command(0, '/explore'),
+    say(5, 'Running the suite in the background.'),
+    tool(10, 'g1', 'Bash', { command: 'npm test', run_in_background: true }),
+    result(9.6, 'g1', { backgroundTaskId: 'bg-g1' }),
+    say(20, 'Started.'),
+    notice(100, 'g1'),
+    say(110, 'The suite passed.'),
+  ]);
+  const ri = cycle(bg, ['--until', at(120)]);
+  const ji = ri.json || {};
+  check('cycle-time: a background test run whose launch result is stamped first still ends at its finish notice',
+    ri.status === 0 && !!ji.ms && ji.ms.tests === 90000 && ji.ms.claude === 30000 && !!ji.counts && ji.counts.testRuns === 1 && sum(ji.ms) === 120000,
+    one(ri.stdout + ri.stderr));
 }
 
 function tripwireTest() {

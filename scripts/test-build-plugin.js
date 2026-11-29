@@ -136,6 +136,7 @@ function makeFixture() {
   write(src, 'scripts/session-start.js', '// the SessionStart hook\n');
   write(src, 'scripts/push-guard.js', '// the PreToolUse hook\n');
   write(src, 'scripts/folder-guard.js', '// the folder guard hook\n');
+  write(src, 'scripts/quote-guard.js', '// the apostrophe check hook\n');
   write(src, 'scripts/package.json', '{ "name": "fixture", "dependencies": {} }\n');
   write(src, 'scripts/package-lock.json', '{ "lockfileVersion": 3 }\n');
   write(src, 'scripts/node_modules/left-pad/index.js', 'module.exports = 1;\n');
@@ -383,8 +384,15 @@ check('the PreToolUse hook runs push-guard.js and blocks when it fails', pushEnt
 const folderEntry = entryRunning('folder-guard.js');
 const folderHooks = folderEntry.hooks || [];
 check('282: the PreToolUse folder guard runs folder-guard.js on Bash, Agent, Task, Skill, Grep and Glob and never blocks on its own failure',
-  guardEntries.length === 2 && folderEntry.matcher === 'Bash|Agent|Task|Skill|Grep|Glob' && folderHooks.length === 1 && folderHooks[0].type === 'command'
+  guardEntries.length === 3 && folderEntry.matcher === 'Bash|Agent|Task|Skill|Grep|Glob' && folderHooks.length === 1 && folderHooks[0].type === 'command'
     && folderHooks[0].command === 'node "${CLAUDE_PLUGIN_ROOT}/scripts/folder-guard.js"' && folderHooks[0].timeout === 10 && folderHooks[0].onFailure === undefined,
+  JSON.stringify(hooks.hooks.PreToolUse));
+// The apostrophe check (#310) fails open too: a crash or a hang lets the command run.
+const quoteEntry = entryRunning('quote-guard.js');
+const quoteHooks = quoteEntry.hooks || [];
+check('310: the PreToolUse apostrophe check runs quote-guard.js on Bash and never blocks on its own failure',
+  quoteEntry.matcher === 'Bash' && quoteHooks.length === 1 && quoteHooks[0].type === 'command'
+    && quoteHooks[0].command === 'node "${CLAUDE_PLUGIN_ROOT}/scripts/quote-guard.js"' && quoteHooks[0].timeout === 10 && quoteHooks[0].onFailure === undefined,
   JSON.stringify(hooks.hooks.PreToolUse));
 const stopEntries = hooks.hooks.Stop || [];
 const stopHooks = stopEntries.flatMap(h => h.hooks || []);
@@ -536,6 +544,33 @@ else {
   }
 }
 check('live: the writing guide stays short and dash-free', writingShortMisses.length === 0, writingShortMisses.join('; '));
+// The plain-speech cycle (2026-11), part 1 of 3. Each part is pinned in its own
+// block so one can be undone without the others. The phrases are literals,
+// never read from the files under test.
+{
+  const t = writingSkill || '';
+  const misses = ['A draft the person wrote stays theirs.', 'Add no list, deadline, request, subject line or greeting they did not write.'].filter(p => !t.includes(p));
+  check('live: the writing guide keeps a draft the person wrote as theirs', misses.length === 0, misses.map(p => 'SKILL.md lacks "' + p + '"').join('; '));
+}
+
+// The plain-speech cycle, part 2 of 3: the spoken voice, and "one name" said once, in the top part.
+{
+  const t = writingSkill || '';
+  const kind = (f) => (exists(live, 'skills/writing/' + f) ? read(live, 'skills/writing/' + f) : '');
+  const misses = ['## Write the way you talk', 'Write every sentence the way you would say it out loud to this reader.', '**Say it first.**', '**One breath, one idea.**',
+    '**Someone does something.**', '**Everyday words, and contractions.**', '**Plain, not performed.**', 'one word for one thing', 'not the category it belongs to',
+    '## One read-aloud pass, then stop'].filter(p => !t.includes(p)).map(p => 'SKILL.md lacks "' + p + '"');
+  if (kind('owner-pages.md').includes('Give each thing one name and keep it for the whole page.')) misses.push('owner-pages.md still carries its own one-name line');
+  if (kind('spec.md').includes('One thing, one name.')) misses.push('spec.md still carries its own one-name line');
+  check('live: the writing guide makes a spoken voice the default', misses.length === 0, misses.join('; '));
+}
+
+// The plain-speech cycle, part 3 of 3: a request to a teammate.
+{
+  const m = exists(live, 'skills/writing/messages.md') ? read(live, 'skills/writing/messages.md') : '';
+  const misses = ['A request to a teammate is a request between peers.', 'Thanks and credit are not filler.', 'Match the warmth the relationship has', 'no headings and no bold labels'].filter(p => !m.includes(p));
+  check('live: the writing guide treats a request to a teammate as a request between peers', misses.length === 0, misses.map(p => 'messages.md lacks "' + p + '"').join('; '));
+}
 // A skill a command loads by name mid-run needs its two permission rows in the seed, or
 // default permission mode stops on the call (#206: html-viewing first shipped without them).
 const mdUnder = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? mdUnder(path.join(d, e.name)) : e.name.endsWith('.md') ? [path.join(d, e.name)] : []);
@@ -1071,6 +1106,12 @@ fs.rmSync(folderAbs);
 let uFolder;
 try { uFolder = unresolvedOf(); } finally { fs.writeFileSync(folderAbs, folderText); }
 check('282: a source without scripts/folder-guard.js is reported unresolved for the hook', uFolder.includes('hooks/hooks.json: missing source scripts/folder-guard.js'), uFolder.join('; '));
+const quoteAbs = path.join(cp.src, 'scripts', 'quote-guard.js');
+const quoteText = fs.readFileSync(quoteAbs);
+fs.rmSync(quoteAbs);
+let uQuote;
+try { uQuote = unresolvedOf(); } finally { fs.writeFileSync(quoteAbs, quoteText); }
+check('310: a source without scripts/quote-guard.js is reported unresolved for the hook', uQuote.includes('hooks/hooks.json: missing source scripts/quote-guard.js'), uQuote.join('; '));
 check('the retired rows seed is exempt from the old-layout check', !unresolvedOf().some(x => x.startsWith('seed/retired-permission-rows.txt')) && read(REPO, 'seed/retired-permission-rows.txt').includes('.claude/scripts/'));
 const cpInv = lib.inventory(cp.src);
 const seedHits = (text, rel) => lib.seedProblems(rel || 'seed/CLAUDE.md', text, cpInv);

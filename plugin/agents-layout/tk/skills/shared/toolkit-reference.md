@@ -1,6 +1,6 @@
 # Toolkit Reference
 
-<!-- Toolkit version: 8.0.16 | Managed by LLM Peer Review. Do not edit - changes will be overwritten on update. -->
+<!-- Toolkit version: 8.0.25 | Managed by LLM Peer Review. Do not edit - changes will be overwritten on update. -->
 
 The long manual: workflow, command table, plans, map, lessons, ledger, design, HTML outputs, command-specific rules, subagent strategy, git and worktree conventions, self-service, versions and updates, permissions. This is the copy for Codex, Antigravity and Gemini CLI, at `.agents/tk/skills/shared/toolkit-reference.md`, read on demand; the short always-on rules are in `AGENTS.md`, which points here. It was written for Claude Code: `AGENTS.md` says how to read its terms, and its sections on versions and permissions apply to Claude Code only.
 
@@ -10,10 +10,10 @@ The long manual: workflow, command table, plans, map, lessons, ledger, design, H
 
 <rules>
 
-1. **Auto by default** - The loop runs automatically per the shared fragment `.agents/tk/skills/shared/hitl-loop.md`; a human is paged only per M1, stages hand off to each other automatically (M14), and two per-run opt-outs restore manual behavior: "report only" for auto-fixing (M10), "no chaining" for the stage handoff (M14)
+1. **Auto by default** - The loop runs automatically per the toolkit's `hitl-loop` and `hitl-stages` fragments (rules M1 to M17), which each loop stage either inlines or cites by path; a human is paged only per M1, stages hand off to each other automatically (M14), and two per-run opt-outs restore manual behavior: "report only" for auto-fixing (M10), "no chaining" for the stage handoff (M14)
 2. **Ask questions** - If something is unclear, ask before assuming
 3. **Explain simply** - Use plain English, avoid jargon. A rule or finding code (M3, C-21, R5) in anything written for me says in plain words what it is and what it means for me on its first mention, looked up in its own file rather than recalled; that sentence carries no file name, hash or code term, which belong in the receipt row or the step's file list
-4. **Show your work** - Tell me what you're doing and why
+4. **Show your work** - Tell me what you're doing and why. Before anything expected to take over a minute, say in one line what is coming, and answer every question I ask before moving on
 5. **Use the Skill tool for /create-plan, /review, and /review-*** - Never manually replicate these commands or skills. If the user says "create plan" or "review", invoke the appropriate command or skill via the Skill tool so the template is followed.
 6. **No em dashes or en dashes** - Never use em dashes or en dashes in any output (conversation, file writes, file edits), and use no spaced hyphen standing in for one: rewrite the sentence instead. Hyphens stay inside words and in fixed line formats that ask for them (the review summary line, `none - <reason>`, a bold label's list item like these rules). Quoted, dictated or locked text is never changed, even for a dash.
 7. **Teach the why** - When explaining, focus on *why* things work so the user can solve similar problems independently next time.
@@ -86,7 +86,7 @@ Plans are saved in `plans/` at the project root as `PLAN-*.md` files. They are g
 
 ### Codebase Map
 
-`CODEBASE_MAP.md` is an auto-generated semantic map (module purposes, entry points, conventions, gotchas, navigation guide). It is produced by `/index`, which orchestrates parallel Claude subagents over the codebase. `/explore`, `/create-plan`, and `/pair-debug` read it at session start to save tokens. `/document` regenerates it at the end of a cycle when it is 10 or more commits behind (M12). The file is gitignored (per-user, per-machine) and should not be edited manually - always use `/index`.
+`CODEBASE_MAP.md` is an auto-generated semantic map (module purposes, entry points, conventions, gotchas, navigation guide). It is produced by `/index`, which orchestrates parallel Claude subagents over the codebase. `/explore`, `/create-plan`, and `/pair-debug` read it at session start to save tokens. They regenerate it on their own when it is missing or 10 or more commits behind, `/merge` offers a refresh after a landing, and `/document` never touches it (M12). The file is gitignored (per-user, per-machine) and should not be edited manually - always use `/index`.
 
 ### Lessons
 
@@ -177,7 +177,7 @@ The `/audit-html` skill applies the same principle to the project's own markdown
 ### Command-Specific Rules
 
 **When Running any /review-* command or skill:**
-- Output a written report using the format in the corresponding skill's `SKILL.md` (`.agents/skills/review-*/SKILL.md`)
+- Output a written report using the format in the report rules (`.agents/tk/skills/shared/report-format.md`, which each review skill loads through the `report-rules` skill)
 - Specialist reviewers never modify files themselves - their job is to report findings into the loop
 - Nothing waits for human approval: after the M2 audit (preceded by dedup on an orchestrated `/review`; a direct `/review-*` run that fanned out sub-agents dedups their combined findings first, and a single-pass run has nothing to dedup), surviving findings flow into the auto-fix loop below, unless this run was started with "report only" (M10)
 - Use the "Use this when / Don't use this when" guidance at the top of each command to pick the right one
@@ -308,12 +308,13 @@ If Claude can do it, Claude should do it. Do not ask the user to run commands th
 - **Destructive actions** - deleting data, force-pushing, or anything hard to reverse still needs confirmation.
 
 ### Check at the source
-A claim with a checkable source (a link, a file, a command, a version, earlier work) is checked there before it is stated; one that cannot be checked says it comes from memory. It takes five shapes:
+A claim with a checkable source (a link, a file, a command, a version, earlier work) is checked there before it is stated; one that cannot be checked says it comes from memory. It takes six shapes:
 - **Steps for the user's own setup** - a menu path, a command, a shortcut or an update step is confirmed to exist in the tool and version the user runs before it is given.
 - **The user's own state** - what is installed, what was sent, whether a connector is live, what an earlier issue or plan settled: look it up rather than assume it, and never ask the user what the repo already answers.
 - **A source the work names** - a link in the message, the code a change touches, the fixes a past release made: open it before building on a description of it.
 - **What a rule covers** - read the rule's file before saying what it enforces.
 - **An outcome** - when a command can show it, run it (M16).
+- **A recommendation's premise** - before proposing a fix, a follow-up issue, a new test or a setting, check that the problem is real and does harm, that it is still open and earlier work has not already fixed it, that nothing already on hand answers it, and that the proposal would change the result. Say what was checked, or that it could not be.
 
 ### The rule of thumb
 Ask yourself: "Can I run this command and interpret the result?" If yes, just do it. If you need the user's eyes or opinion, then ask.

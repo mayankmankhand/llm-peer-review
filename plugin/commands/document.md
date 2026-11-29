@@ -23,7 +23,7 @@ allowed-tools:
 ---
 # Update Documentation Task
 
-**Use this when:** Updating README, CLAUDE.md, CHANGELOG, LESSONS, or the codebase map after code changes have shipped.
+**Use this when:** Updating README, CLAUDE.md, CHANGELOG or LESSONS after code changes have shipped. The codebase map is not refreshed here: `/tk:merge` offers that once work lands on main (M12).
 **Don't use this when:** You only need in-code docstrings or comments (just edit the code directly), or you are mid-implementation - wait until the work is done.
 
 You are updating documentation after code changes. Run the steps automatically, receipts required: every claim of work done carries its evidence per M8, and the run ends with a short digest of what was updated, committed, and pushed. The auto loop's operating rules live in `${CLAUDE_PLUGIN_ROOT}/skills/shared/hitl-loop.md` and `${CLAUDE_PLUGIN_ROOT}/skills/shared/hitl-stages.md` (rule IDs M1-M17). Saying **"report only"** on this run restores the confirm-first flow for that run (M10).
@@ -70,7 +70,6 @@ Existing documentation may describe old behavior, so read the actual code rather
 - **CHANGELOG.md** - User-facing changes: new features, breaking changes, fixes (if the file exists). In a worktree too: write the block as usual, and Section 8 copies the same block into the PR, where `/tk:merge` takes it from when the branch lands
 - **LESSONS.md** / **LESSONS-detail.md** - Read the current lesson index (`LESSONS.md`) first so nothing gets duplicated; skip the read when its full text is still visible earlier in this conversation, and read it again after the conversation was compacted. Then auto-draft this session's lessons and write them per M8: each entry carries its receipt (what happened, where). Capture a lesson when Claude repeated a mistake, a review caught something Claude should have known, or the user typed the same correction twice. When adding one, write the one-liner to `LESSONS.md` (under the right section) as the rule only, a bold lead of about 120 bytes with nothing after it, AND the full write-up, the story included, to `LESSONS-detail.md` (same bold lead); when `LESSONS-detail.md` is absent, create it first from the toolkit's seed, `${CLAUDE_PLUGIN_ROOT}/seed/LESSONS-detail.md`, with the Write tool, so the write-up has somewhere to go and the index stays one line per lesson (C-16 reports an index that holds write-ups while the detail file is absent). When a new lesson repeats a rule the index already holds, add a dated incident line to that lesson's write-up instead of a new index line; when a write-up records its third incident, offer the owner to turn the rule into a check (an issue or a test), since reading it every session did not stop it. A lead you shorten is renamed in both files. Check the leads by command, not by eye (M16): `node ${CLAUDE_PLUGIN_ROOT}/scripts/session-init.js --lessons` prints `duplicates` (each lead the index holds twice) and `noWriteUp` (each lead with no write-up in the detail file); two empty lists mean both are clean, and only near-duplicate wording is left to judgment, and the index's `bytes`, `cap` and `overCap` as the file is now, after this cycle's lessons. Then, while `overCap` is false, do a quick cleanup pass the same way (over the cap, steps 4 and 6 of the trim cover it): list near-duplicate and superseded lessons for the owner, and mark or retire only the ones the owner names. The index has a size cap of 44,000 bytes, read from that same `--lessons` output (the startup JSON carries `lessons.cap` and `lessons.overCap` too, but for the size before this cycle's lessons; M16): when `overCap` is true, list candidate cuts in the order under "Trimming the index" in `${CLAUDE_PLUGIN_ROOT}/skills/shared/toolkit-reference.md`, starting from the same output's `candidates`: write the rows, with their line numbers, to a file under `reports/`, and ask the owner in plain text for one decision per step, moves included (its count, the bytes it frees and your recommended pick), with any row to keep named by line; a retired lesson keeps its write-up in `LESSONS-detail.md` and leaves the index, except a lesson copied from the toolkit's own log (step 1), which goes with its write-up; after the edits, run `--lessons` again: `duplicates` and `noWriteUp` must be empty, and its `bytes` and `overCap` go in the digest (M16). Never cut on your own: `LESSONS.md` is the owner's file.
 - **DESIGN-PROFILE.md** - When this cycle ran a design step, append every direction from the plan's Direction and Directions tried rows (name, seed, the picked one's rounds run and rounds won in the side-by-side, kept or dropped at pick) under Directions tried, and each brief that failed under Prompts to retry on newer models, with the receipt per M8 (the plan's Outcomes and the design digest). What "failed" means is defined once, in the fragment's digest section. Taste notes are already written by `/tk:explore` as they happen; do not duplicate them here.
-- **CODEBASE_MAP.md** - Refresh it per M12 (`${CLAUDE_PLUGIN_ROOT}/skills/shared/hitl-stages.md`): when the map is missing, or 10 or more commits behind HEAD (the count is `map.commitsBehind`, with `map.stale` true at 10 or more, where `node ${CLAUDE_PLUGIN_ROOT}/scripts/session-init.js` ran this session; where it did not, `grep -m1 -oE 'Commit: [0-9a-f]+' CODEBASE_MAP.md` then `git rev-list --count <hash>..HEAD` prints the same number; M16), regenerate it by invoking `/tk:index` (the command orchestrates the scanner and parallel subagents to produce a fresh semantic map); otherwise leave it as it is, since smaller drift is noise. For projects over 500k tokens or with per-chunk overflow, `/tk:index` will prompt for cost confirmation before spending API tokens - tell the user this may happen and that they can decline to skip the refresh (the prior map remains intact). If `/tk:index` fails or the user declines, leave the existing map untouched and continue with the rest of `/tk:document`. Do not write the map file manually.
 - **Upgrade records** - what a `/tk:upgrade` run changed, which conventions ran, and what was declined: one line in `CHANGELOG.md` when the project has one, and nowhere when it does not. The run's report under `reports/`, its receipts, the stamp in `.claude/.toolkit-state.json` and the cycle issue are the record either way. Never `CLAUDE.md`: `/tk:upgrade`'s C-11 scans it, and a past-tense command mention there is flagged on every later upgrade.
 
 ## 4. Documentation Style Rules
@@ -119,9 +118,13 @@ makes that countable instead of remembered.
 
 ### Find the candidates
 
+Make a fresh folder with `mktemp -d /tmp/correction-candidates.XXXXXX`, per "Temporary folders" in `${CLAUDE_PLUGIN_ROOT}/skills/shared/html-outputs.md` (inlined at the end of this file), then run the scan with that folder's path typed as literal words:
+
 ```bash
-node ${CLAUDE_PLUGIN_ROOT}/scripts/correction-ledger.js --candidates
+node ${CLAUDE_PLUGIN_ROOT}/scripts/correction-ledger.js --candidates --out <folder>/correction-candidates.json
 ```
+
+The script saves the candidates to that file, for the reader alone, and prints the scan without them, so their text stays out of this conversation: `candidateCount` in place of the list, and `savedTo`, the file's path, when it saved one (an empty list saves none).
 
 A deterministic pre-filter, no model involved. It reads this project's session
 transcripts, excludes subagent transcripts, and windows to everything since this repo
@@ -138,13 +141,13 @@ would permanently certify a scan that never ran, and `/tk:error-analysis` would 
 the user capture had run and found nothing. Say one line: capture could not find this
 project's transcripts, so nothing was scanned.
 
-**If `interruptsWithoutFollowUp` is above 0, say one line**, whatever `candidates` holds:
+**If `interruptsWithoutFollowUp` is above 0, say one line**, whatever `candidateCount` is:
 that many interrupts in this window had no follow-up message the scan could find, so a
 correction you made then may be missing from the log of your corrections. The scan pairs an interrupt with the
 next message typed within ten minutes of it, in the same session or the next one, and
 counts it here when a slash command came first.
 
-**If `scanned` is true and `candidates` is empty, skip to "Record the heartbeat" and say
+**If `scanned` is true and `candidateCount` is 0, skip to "Record the heartbeat" and say
 nothing else to the user.** The stage is silent when there was genuinely nothing to capture.
 
 ### Explain it, the first time only
@@ -166,12 +169,17 @@ primary way the feature introduces itself. Say it once, then never again in this
 Dispatch the `correction-extractor` agent (`subagent_type=tk:correction-extractor`; when the type is not
 found, run `/reload-plugins` once (an agent added by a plugin install or update, or written this session, registers only after a reload), then the fallback in
 `${CLAUDE_PLUGIN_ROOT}/skills/shared/model-routing.md`) with
-the candidate list. It has no memory of this session, which is the point: a participant
+the candidates file. It has no memory of this session, which is the point: a participant
 has a stake in reading a correction as a clarification, the same reason the M2 audit never
 lets anything judge its own output.
 
-Pass it the candidates JSON and nothing else. Do not summarize the session for it, and do
-not tell it what you think happened.
+Its whole prompt is one line, with the `savedTo` path typed in: `Your candidates JSON is the file <savedTo>. Read it in full with the Read tool; it is your whole input.` Never paste or retype the candidates: a retyped list can gain words the human never typed. If it cannot read the file, that is a failed read, handled under "Record the heartbeat", never a reason to paste. Do not summarize the session for it, and do not tell it what you think happened.
+
+Once the read is over (its JSON came back, or it failed for good), remove the file:
+
+```bash
+node ${CLAUDE_PLUGIN_ROOT}/scripts/correction-ledger.js --discard <savedTo>
+```
 
 ### Confirm every open code with the user
 
@@ -201,15 +209,18 @@ from here. It hard-truncates the private fields (`produced`, `correction` and `t
 `other`. It accepts the `at` you pass, but
 only after checking it is a real ISO timestamp, falling back to now if it is not.
 
-### Record the heartbeat (always)
+### Record the heartbeat
 
 ```bash
 node ${CLAUDE_PLUGIN_ROOT}/scripts/correction-ledger.js --heartbeat --candidate-count <N> --added-count <M>
 ```
 
-**Run this even when nothing was captured**, as long as `scanned` was true. It is what
+**Run this even when nothing was captured**, as long as `scanned` was true and the extractor,
+when it ran, returned its JSON with no `error`. A failed read means nobody judged these
+candidates, so say so in one line and record no heartbeat: a heartbeat starts the next
+window here, and they would never be offered again. The heartbeat is what
 separates "capture has never run here" from "capture ran and found nothing", and without
-it an empty ledger silently looks like a user who never corrected anything. The one case
+it an empty ledger silently looks like a user who never corrected anything. The other case
 where you do NOT run it is the `scanned: false` branch above: a heartbeat there would
 claim a scan that never happened, which is the same lie in the opposite direction.
 
@@ -222,6 +233,8 @@ step, and it needs more rows than one cycle produces.
 - **Push** behind the M11 tripwire: run `node ${CLAUDE_PLUGIN_ROOT}/scripts/pre-push-check.js <remote> <branch>` for the branch being pushed (usually `origin` and the current branch name), follow M11's exit-code consequences (`${CLAUDE_PLUGIN_ROOT}/skills/shared/hitl-stages.md`), and on a clean check push that same destination with `git push -u <remote> HEAD:<branch>`.
 
 This covers every push in this command, including the branch push in Section 8.
+
+**In a worktree, the landing style decides this push.** Run Section 8's worktree check first. In a worktree, run its "Where the repo lands locally" read now (M16), the `unknown` question included, and reuse the answer there. When the style is `local-merge`, skip this push: nothing leaves the machine until the owner pushes main.
 
 **Host CLI (used by Sections 8 and 9).** Both sections call the issue/PR CLI, but Section 8 is skipped when you are not in a worktree while Section 9 always runs. Detect the host here, outside that conditional, and reuse the result in both.
 
@@ -245,7 +258,7 @@ Run the steps below automatically, attaching a receipt to each per M8 (what ran,
 4. Draft a PR title and body summarizing the branch's changes. After the summary, the body carries three parts, in this order and in the formats of "The PR body parts" in `${CLAUDE_PLUGIN_ROOT}/skills/shared/merge-rules.md`, so they outlive the branch, the worktree and a squash: `## Decisions`, one line per Critical Decision of this cycle's plan as `- <decision> - <why>` (`- None recorded` when the cycle had no plan); `## Changelog`, the block Section 3 wrote to `CHANGELOG.md`, byte for byte, in a fence of four backticks, or one more than the longest backtick run inside it (left out when the cycle wrote no block); and the line `Cut from: <sha>`, with the `cut` that `node ${CLAUDE_PLUGIN_ROOT}/scripts/merge-check.js --cut <branch>` prints (M16; left out when it prints none). Show it to the user for review, then create the PR by running the **"Create PR / MR" row** for the detected host, following the quoting rule under the invocation table: the title in single quotes (each `'` written as `'\''`), the body in a `mktemp -d` file on both hosts (inline on GitLab only through the table's `Unknown flag` fallback), and never double quotes or `$(...)`. Take the command from that row rather than from memory: the base-branch flag and the body flag are both named differently on GitLab, double-quoted text has its backticks run as commands, and a command substitution stops for an approval prompt.
 5. Show the user the PR URL, and the next step in one line: "When it is ready, `/tk:merge <N>` lands it, checked for lost work."
 6. Bring this worktree's records home, in both landing styles: `node ${CLAUDE_PLUGIN_ROOT}/scripts/merge-check.js --bring-home <branch>` (M16) copies the files git does not track under `plans/` and `reports/`, and the dated pages under `artifacts/html/`, into the main copy. `git worktree remove` deletes them without a word, and so does Claude Code when a worktree session it made ends with nothing uncommitted, so this run is the last moment they are sure to exist. It replaces a main-copy file only when it brought that file home itself and nothing changed it since, and lists every file it copied in the record its `manifest` names. On exit 2 it stopped: say why in one line and do not offer the removal. Otherwise say in one line how many it copied and refreshed and the `manifest` path. When it listed nothing under `differs` or `leftover`, add that it is safe to close this session once this `/tk:document` run finishes. When it listed something, name each of those paths instead, and say that removing this worktree's folder, by hand or when Claude Code closes the session, deletes them. Then, unless the repo lands locally, ask the user: "Want me to delete this side copy of the project? Its records are copied to the main copy, and the branch and PR will stay. Only the local folder is removed.", naming each path it listed under `differs` (a record the main copy holds differently) or `leftover` (a file that is not a record, or a change never committed), and each under `ignored` (an ignored file outside the records, such as a build folder or a map built here), since removing the folder deletes all of those.
-7. If they say yes, run `git worktree remove <worktree-root-path>` from outside the worktree directory. When step 6 listed a `differs` or `leftover` path, the removal needs a yes that names those files, as `/tk:merge`'s cleanup does: a differing record is ignored by git, so a plain removal deletes it without refusing. An `ignored` path needs no yes beyond the question, which already named it. If removal fails due to untracked files (build artifacts, .env.local, etc.), let the user know they can clean up manually or use `--force`.
+7. If they say yes, finish Section 9 first, because it reads this branch and writes this copy's marker. Then, as the run's last command, run `git worktree remove <worktree-root-path>` from outside the worktree directory. When step 6 listed a `differs` or `leftover` path, the removal needs a yes that names those files, as `/tk:merge`'s cleanup does: a differing record is ignored by git, so a plain removal deletes it without refusing. An `ignored` path needs no yes beyond the question, which already named it. If removal fails due to untracked files (build artifacts, .env.local, etc.), let the user know they can clean up manually or use `--force`.
 8. The branch stays alive on the remote until the PR is merged or closed. To re-create the worktree later if fixes are needed: `git worktree add <path> <branch-name>`.
 
 ## 9. Cycle Summary (HTML, default-on)
@@ -258,7 +271,7 @@ The "cycle" is everything since the last `/tk:document` run, tracked by a marker
 
 1. Run `node ${CLAUDE_PLUGIN_ROOT}/scripts/session-init.js --cycle-start` (M16). It prints `start` and `source`: this working copy's marker (`artifacts/html/.last-cycle`, the last summarized commit), else the newest plan's `**Start commit:**`, else the main copy's marker, each taken only when HEAD contains it. A fresh worktree has no marker of its own, and its plan's start commit or the main copy's marker is where its cycle began.
 2. **When `start` is set:** window = `<start>..HEAD`, with the sha pasted as literal words.
-3. **When `start` is null** (a first run or a fresh clone, or a marker from a rebased or other branch with no plan behind it): fall back to the last merged PR's merge commit, using the **"Most recently merged"** fenced block for the detected host (or the most recent merge in `git log` if that CLI call fails). Run it exactly as written there: it sorts on the merge date on purpose, because taking the first row of a merged list sorts by CREATION date on BOTH hosts and hands back a stale PR that was opened long ago and merged late. Window = `<last-merge>..HEAD`. If no merged PR exists (a fresh repository), keep the last 20 commits, found with literal calls: run `git log --skip=20 -1 --format=%H` as its own call (M16). When it prints a sha, that is `<oldest>` and the window is `<oldest>..HEAD` (exactly 20 commits); paste that sha as words into `git log <oldest>..HEAD --oneline` and `git diff --stat <oldest> HEAD`. When it prints nothing (fewer than 21 commits exist), the whole history is the window, and every later `<window>` call takes its whole-history form: `git log --oneline` for the commits, `git log --format=%ad --date=short` for the commit chart, `git diff --stat 4b825dc642cb6eb9a060e54bf8d69288fbee4904 HEAD` for the changes and `git diff --name-status 4b825dc642cb6eb9a060e54bf8d69288fbee4904 HEAD` for the files by category (that sha is git's empty tree, the same on every repository, so a one-commit repo still gets a non-empty summary); step 4's window line says "the whole history". Never `$(...)` around any of these, not even a command that is allowed on its own: default permission mode stops for approval on any command substitution, and that stop is what this spelled-out fallback removes. The moves are the ones "Temporary folders" in `${CLAUDE_PLUGIN_ROOT}/skills/shared/html-outputs.md` describes: one call prints a value, and the value is pasted into the next command as literal words.
+3. **When `start` is null** (a first run or a fresh clone, or a marker from a rebased or other branch with no plan behind it): fall back to the last merged PR's merge commit, using the **"Most recently merged"** fenced block for the detected host (or the most recent merge in `git log` if that CLI call fails). Run it exactly as written there: it sorts on the merge date on purpose, because taking the first row of a merged list sorts by CREATION date on BOTH hosts and hands back a stale PR that was opened long ago and merged late. Window = `<last-merge>..HEAD`. If no merged PR exists (a fresh repository), keep the last 20 commits, found with literal calls: run `git log --skip=20 -1 --format=%H` as its own call (M16). When it prints a sha, that is `<oldest>` and the window is `<oldest>..HEAD` (exactly 20 commits); paste that sha as words into `git log <oldest>..HEAD --oneline` and `git diff --stat <oldest> HEAD`. When it prints nothing (fewer than 21 commits exist), the whole history is the window, and every later `<window>` call takes its whole-history form: `git log --oneline` for the commits, `git log --format=%ad --date=short` for the commit chart, `git diff --stat 4b825dc642cb6eb9a060e54bf8d69288fbee4904 HEAD` for the changes and `git diff --name-status 4b825dc642cb6eb9a060e54bf8d69288fbee4904 HEAD` for the files by category (that sha is git's empty tree, the same on every repository, so a one-commit repo still gets a non-empty summary), and `node ${CLAUDE_PLUGIN_ROOT}/scripts/doc-check.js --window <root>..HEAD` for the doc checks: run `git log --max-parents=0 --format=%H` as its own call (M16), and run the check once for each sha it prints, as `<root>`. That script takes commits only, so the empty tree exits 2, and with no `--window` it never looks for old names and still prints an empty list. Step 4's window line says "the whole history". Never `$(...)` around any of these, not even a command that is allowed on its own: default permission mode stops for approval on any command substitution, and that stop is what this spelled-out fallback removes. The moves are the ones "Temporary folders" in `${CLAUDE_PLUGIN_ROOT}/skills/shared/html-outputs.md` describes: one call prints a value, and the value is pasted into the next command as literal words.
 4. **State the chosen window in plain English** before generating, especially on any fallback: naming the `source`, e.g., "Summarizing the saved checkpoints since `<ref>` (cycle marker found)." or "Summarizing the saved checkpoints since `<ref>`, where this cycle's plan started (this side copy has no cycle marker yet)." or "The cycle marker was missing or stale, so I am summarizing since `<ref>` instead. Check that this scope looks right." This lets the user catch a wrong window (for example a marker SHA from a different branch) before trusting the summary.
 
 ### Decide whether to generate
@@ -301,7 +314,7 @@ The lookup resolves `cycle` to this branch's page, as the render does. Update th
 
 After the HTML is written (or deliberately skipped), write the current `HEAD` SHA to `artifacts/html/.last-cycle`, overwriting the previous value.
 
-**This must be the final action of `/tk:document`.** The marker is a high-water mark meaning "every commit up to here is already summarized." Writing it last guarantees that an interrupted run re-summarizes the same window (a harmless duplicate) rather than skipping work permanently. Never write the marker before the summary exists.
+**This must be the final action of `/tk:document`, apart from a removal approved in Section 8.** The marker is a high-water mark meaning "every commit up to here is already summarized." Writing it last guarantees that an interrupted run re-summarizes the same window (a harmless duplicate) rather than skipping work permanently. Never write the marker before the summary exists.
 
 **The marker and the standing page remember different things, on purpose.** `.last-cycle` owns one fact and only that fact: where the git window starts. The page's data island owns what the running log already contains. Because the two never answer the same question, they cannot disagree. Never read the window from the page, and never read the log from the marker. The marker belongs to the working copy and the page to its branch, so after a worktree's branch lands and is folded in, the main copy's next run summarizes those commits again and the log can hold a second entry for them: the harmless duplicate, never a skipped window.
 

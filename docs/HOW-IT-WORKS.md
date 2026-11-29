@@ -72,8 +72,8 @@ More on all three: [How key commands work](COMMANDS.md#how-key-commands-work).
 - **Finders look, one per lens:** code, security, UX, copy, plan compliance and more, picked by what changed.
 - **Every finding brings a check anyone can run.** A finding whose check does not show what it claims is dropped before anyone argues about it.
 - **Skeptics try to knock the rest down:** one skeptic per seven findings, and three independent votes on anything marked Block. What they refute goes to the audited-out log, not into your code.
-- **Survivors get fixed, and the fixer never grades its own fix.** A separate verifier, or the original check run again, decides. A script writes what each verifier sees (the finding as found, the diff of the fixes) and keeps the count of rounds, so a third try is refused rather than forgotten.
-- **Two tries, then stop.** A fix still failing after two tries is undone and you are asked.
+- **Survivors get fixed, and the fixer never grades its own fix.** A separate verifier, or the original check run again, decides. A script writes what each verifier sees (the finding as found, the diff of the fixes) and keeps the count of rounds, so a third try you did not approve is refused rather than forgotten.
+- **Two tries, then stop.** A fix still failing after two tries is undone and you are asked. You can approve one more try for that finding; nothing opens a third by itself.
 
 More: [How key commands work](COMMANDS.md#how-key-commands-work).
 
@@ -81,7 +81,7 @@ More: [How key commands work](COMMANDS.md#how-key-commands-work).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/diagrams/document-dark.svg">
-  <img src="images/diagrams/document-light.svg" alt="Inside document: it follows review; updates README, CLAUDE.md, CHANGELOG, lessons and the design profile, running index when the map is missing or stale; keeps a correction ledger of what you corrected on your machine, saving nothing until you accept it; commits; in a worktree pushes and opens a PR, or saves its text for merge; writes the cycle page of what changed and why; and ends the line." width="719">
+  <img src="images/diagrams/document-light.svg" alt="Inside document: it follows review; updates README, CLAUDE.md, CHANGELOG, lessons and the design profile, leaving the map for merge to offer once the work lands; keeps a correction ledger of what you corrected on your machine, saving nothing until you accept it; commits; in a worktree pushes and opens a PR, or saves its text for merge; writes the cycle page of what changed and why; and ends the line." width="719">
 </picture>
 
 - **The docs catch up with the code:** README, CLAUDE.md, the changelog, the lessons file and the design profile.
@@ -102,6 +102,7 @@ More: [How key commands work](COMMANDS.md#how-key-commands-work).
 - **Any flag stops that pull request** and asks you: fix it, keep it on purpose, land it as it is, or stop.
 - **Landing on GitHub or GitLab asks you once** per run.
 - **Then it brings each worktree's records home:** the plans, reports and receipts git does not track, which removing the worktree would delete. It also folds each branch's cycle page into the main one. One question at the end offers to remove each worktree and its branch.
+- **Then it may ask about the map:** when something landed and the codebase map is missing or 10 or more commits behind main, it asks once whether to refresh it with `/tk:index`. Say no and the map stays as it is.
 
 
 ## Gate in and gate out
@@ -116,9 +117,10 @@ More: [How key commands work](COMMANDS.md#how-key-commands-work).
 - **A push guard makes the check hard to skip.** The plugin's second Claude Code hook sees every command Claude runs and, before a push, runs the pre-push check itself, so the check no longer depends on Claude remembering it. A push in any shape other than the standard one is blocked, with the standard form named. So is a push the check flags, and only you can send that one anyway, by typing the push yourself with `!` at the prompt; a force push, `--no-verify`, or a push the check cannot scan asks for your approval instead. It is hard to skip, not impossible: it cannot see a push inside a script Claude writes and then runs (one named like the pre-push check included), a write through GitHub's web API, a shell or git alias that stands for push, a spelling built to hide a push, or a cloud session, which loads no plugin hooks.
 - **Any hit blocks the push, and Claude shows you the report.** A push you type yourself in a terminal is not checked unless your repo wires the same script in as a git hook.
 
-One more hook is not a gate. It watches the folder Claude works in:
+Two more hooks are not gates. They watch the folder Claude works in and the commands it types:
 
-- **A folder guard keeps Claude's commands in the project folder.** A `cd` into a subfolder stays in force for Claude's next command, and the toolkit's scripts take their paths from the project folder, so a check, helper or skill started from a subfolder reads the wrong files or none. The plugin's third hook looks at where Claude's shell is before each command, helper launch, skill and search, and again at the end of each turn. Anywhere other than the project folder, or the top folder of a git working copy such as a worktree, it stops the call, or the end of the turn, and names the one `cd` that steps back; Claude runs it by itself and carries on. A command that starts with `cd <full path> &&` names its own folder, so it runs. Unlike the push guard, this one fails open: if it crashes or times out, the call runs as it would have without it, since a call in the wrong folder can be undone and a wrong push cannot.
+- **A folder guard keeps Claude's commands in the project folder.** A `cd` into a subfolder stays in force for Claude's next command, and the toolkit's scripts take their paths from the project folder, so a check, helper or skill started from a subfolder reads the wrong files or none. The plugin's third hook looks at where Claude's shell is before each command, helper launch, skill and search, and again at the end of each turn. Anywhere other than the project folder, or the top folder of a git working copy such as a worktree, it stops the call, or the end of the turn, and names the one `cd` that steps back; Claude runs it by itself and carries on. It also reads each command's own `cd`, wherever one starts a command: a `cd` to any other folder is stopped before it runs, so the shell never leaves, and Claude names that folder in the command's paths instead. A helper's `cd` is left alone, since it never reaches the helper's next command. Unlike the push guard, this one fails open: if it crashes or times out, the call runs as it would have without it, since a call in the wrong folder can be undone and a wrong push cannot.
+- **An apostrophe check stops a command whose quoted text is cut.** Claude often writes a short program inside single quotes, and an apostrophe in its text ("the plan's steps") ends the quote early, so the shell either stops with an error or runs the command on the wrong words. The plugin's fourth hook reads each command before it runs and blocks it only when a closing single quote is followed straight away by a letter, or a single quote never closes; text inside double quotes, comments and here-documents is left alone. The block names the spot and tells Claude to put the text in a file and pass the file, which Claude does by itself. It fails open like the folder guard, and you can switch it off (see [Troubleshooting](TROUBLESHOOTING.md)).
 
 ## Side trips
 
@@ -168,7 +170,7 @@ One note on the toolkit's own tests: in October 2026 its maintainers ran measure
 | `/tk:create-plan` | Turn an explored idea into a step plan with status tracking |
 | `/tk:execute` | Build it step by step against the plan |
 | `/tk:review` | See what changed and run the right reviewers |
-| `/tk:document` | Bring the docs, lessons and map up to date after shipping |
+| `/tk:document` | Bring the docs and lessons up to date after shipping |
 | `/tk:merge` | Land finished worktree pull requests in your order, with proof nothing was lost |
 | `/tk:worktree` | Work on features in parallel, or keep an experiment apart |
 | `/tk:index` | Build or rebuild `CODEBASE_MAP.md` |

@@ -115,7 +115,22 @@
 //             with a key other than min and max, which a run would ignore), a
 //             command the guard would refuse (judged the same way a run
 //             judges it, without running it), a target whose before and after
-//             expects are the same (in any key order).
+//             expects are the same (in any key order). It also prints
+//             missingPaths (issue #296): each file path the plan names that is
+//             not a file in the project, with the line of its first mention.
+//             A path is a token of letters, digits, _ @ . - with at least one
+//             / and a file extension, the pattern /create-plan's shell loop
+//             used, so a root-level file such as package.json is not one; a
+//             path that resolves outside the project counts as missing. The
+//             list is advisory, never a problem: a step may name a file it is
+//             about to create. And it prints warnings (issue #311), each
+//             { step, line, id, warning }, counted in summary.warnings: a
+//             test target (its command runs a test suite, its before expect is
+//             a match) whose pattern guesses the failure line, because it holds
+//             no failure word (FAIL, FAILED, not ok, a cross mark) or runs its
+//             first one straight into the next text with no room on the line
+//             ([^\n]* or .*). A warning is never a problem, so it stops no
+//             step; see lintWarnings.
 //   --phase   runs one step's checks with that phase's expects. It refuses
 //             (nothing runs) while that step, or the plan outside its steps,
 //             has a lint problem, re-runs a failure once (the --rerun-failures
@@ -128,6 +143,33 @@
 //             also held against its after expect: one that already meets it
 //             fails ("it already meets its after expect"), not retried,
 //             because a pass after the work would then prove nothing (M17).
+//             An after phase of a step with a target or a guard first reads
+//             the step's before record the way --tally reads it (issue #290):
+//             when that record cannot prove the step (none, one that cannot
+//             count, a target that did not show its stated failure, a row that
+//             ran another command, expect or role than the plan names now), the
+//             run is refused with nothing run, the after folder untouched, and
+//             one line on stderr naming each reason and the record. The refusal
+//             keeps a record of the miss in reports/checks/<plan file name>/
+//             step-<N>/missed.json (plan, step, time, reasons), written through
+//             a path with no link on it like every record; a later refusal of
+//             the same step keeps the first. A guard already failing before the
+//             work is never a refusal: it is an older check, listed as before.
+//             The skipped before run used to surface only at the tally, after
+//             the work was committed, when the step could no longer be proved;
+//             refused here, the work is still uncommitted and the step can be
+//             repaired by taking its before run with the work set aside. When
+//             the work cannot be set aside the owner decides, and on their word
+//             --owner-accepts '<their words>' lets the refused after run go
+//             ahead: the miss is still kept, and results.json carries the words
+//             as ownerAccepts. The flag is refused (exit 1) without words, on
+//             any run but an after run, and on a step its before record proves.
+//             A green after run (every target passed; every guard passed, or
+//             had already failed in the before run) adds `next` to the printed
+//             object, never to results.json: the next step in plan order with
+//             a target or a guard, its name, and the command for its before
+//             run, naming this runner by the path it was run from and carrying
+//             the run's --timeout. There is none after the last such step.
 //   --tally   reads each step's two results.json files and gives each step a
 //             status: proved (every target passed its before expect and its
 //             after expect without a flake, every guard that passed before
@@ -144,7 +186,15 @@
 //             command recorded (an older runner's) is matched by its id, and
 //             the step's `notes` say so. A flaky guard and a guard already
 //             failing before are listed, not counted against the step: they
-//             are older checks, a finding for review (M17). The plan's
+//             are older checks, a finding for review (M17). A step with a before
+//             record but no after record that counts (an after run its before
+//             record could not prove writes none) still gets the before
+//             record's own reasons, so the tally says why. A step with a miss
+//             record names its time (`missed`), and `repaired: true` once a
+//             before record newer than the miss proves the step; summary.missed
+//             and summary.repaired count them. An after record carrying the
+//             owner's words adds the reason "the owner accepted it unproved at
+//             the step: <words>", and the step stays unproved. The plan's
 //             problems outside any step are listed, and summary.problems
 //             counts them.
 // Full runs (issue #248). A full test run that doubled in five days raised
@@ -186,8 +236,9 @@
 // The plan must be a regular file inside the project, read through realpath.
 // Exit 0 once the plan was read (the statuses and problems are the result);
 // exit 1, with one line on stderr, for a plan outside the project, unreadable
-// or not a regular file, an unknown step, a lint problem (phase runs), a link
-// on the record path, or a bad argument.
+// or not a regular file, an unknown step, a lint problem (phase runs), an after
+// run its step's before record cannot prove, a link on the record path, or a
+// bad argument.
 //
 // Exit code 0 whenever the checks file validated, fails and errors included:
 // the verdicts are the result. Exit 1, with one line on stderr and nothing run
@@ -295,12 +346,16 @@ const EXPECT_KEYS = ['exit', 'match', 'noMatch', 'lines'];
 //   operators     per segment, the operator that ended it: '|', '||', '&&', ';',
 //                 '\n', or null for the last one
 //   redirections  per segment, the safe redirection forms consumed, in order
-//   meta          per segment, per word: { raw, input, quoted, quote }
+//   meta          per segment, per word: { raw, input, quoted, quote, whole }
 //                 raw     the word with the plugin-root sentinel still in it
 //                 input   true when the word is the file of an unquoted `<`
 //                         (the word keeps a leading `<`, as before)
 //                 quoted  true when the word began inside quotes
 //                 quote   the quote character that opened it, or null
+//                 whole   true only when the word is one quoted span, its
+//                         first character to its last ('a b' or "a b", not
+//                         'a b'c or 'a'"b"); the push guard reads a folder
+//                         with a space by it (issue 309)
 // ---------------------------------------------------------------------------
 const PLUGIN_ROOT_LITERAL = '${CLAUDE_PLUGIN_ROOT}';
 const PLUGIN_ROOT_SENTINEL = '\u0001';
@@ -328,10 +383,13 @@ function tokenize(original) {
   let pendingInput = false;   // an unquoted < was read; the next word is its file
   let prevOp = null;          // the operator that ended the last pushed segment
   const n = text.length;
+  // Every piece of a word outside quotes, and every quote that opens, comes
+  // through here; a second piece of an open word means it is no longer one
+  // quoted span, so `whole` turns false.
   const openWord = (quote) => {
-    if (have) return;
+    if (have) { curMeta.whole = false; return; }
     have = true;
-    curMeta = { raw: '', input: pendingInput, quoted: quote !== null, quote };
+    curMeta = { raw: '', input: pendingInput, quoted: quote !== null, quote, whole: quote !== null && !pendingInput };
     if (pendingInput) { cur = '<'; pendingInput = false; }
   };
   const flushWord = () => {
@@ -1377,16 +1435,21 @@ const USAGE = 'usage: node run-checks.js --checks <file.json> --out <dir> [--tim
   + '  stdout            one JSON object: { checks: [{ id, verdict, exit, stdoutFile, detail, ms, slow, flaky }], summary, flags }\n'
   + '  exit code         0 when the checks file validated (verdicts are the result); 1 for a malformed file or a refused --out\n'
   + 'plan mode: node run-checks.js --plan <plan.md> (--lint | --tally | --step <N> --phase before|after [--timeout <ms>])\n'
-  + '  --lint            every check line in the plan that would not run, as problems\n'
-  + '  --step --phase    run one step\'s checks with that phase\'s expects into reports/checks/<plan>/step-<N>/<phase>/\n'
-  + '  --tally           each step: proved, unproved (with reasons), noTarget, missing or problem\n'
+  + '  --lint            every check line in the plan that would not run, as problems; and missingPaths,\n'
+  + '                    each file path the plan names that is not in the project, with its line (advisory); and\n'
+  + '                    warnings, each test target whose before pattern guesses the failure line (never a problem)\n'
+  + '  --step --phase    run one step\'s checks with that phase\'s expects into reports/checks/<plan>/step-<N>/<phase>/;\n'
+  + '                    an after run is refused, nothing run, when the step\'s before record cannot prove it;\n'
+  + '                    a green after run also prints next: the next step\'s before command\n'
+  + '  --owner-accepts   with --phase after, on the owner\'s word only: run a refused after phase, recording their words\n'
+  + '  --tally           each step: proved, unproved (with reasons), noTarget, missing or problem; misses and repairs counted\n'
   + 'history: node run-checks.js --history [--since <time>]\n'
   + '  --history         what the full test step cost: runs, skipped, totalMs, latestMs, baselineMs, grew\n'
   + '  --since           only the runs that started at or after this time (ISO, e.g. 2026-10-15T01:00:00Z)\n';
 
 function parseArgs(argv) {
   const opts = { checks: '', out: '', timeout: DEFAULT_TIMEOUT_MS, rerunFailures: false, help: false,
-    plan: '', lint: false, tally: false, step: '', phase: '', full: false, noSkip: false, history: false, since: '' };
+    plan: '', lint: false, tally: false, step: '', phase: '', full: false, noSkip: false, history: false, since: '', ownerAccepts: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--help' || a === '-h') opts.help = true;
@@ -1400,6 +1463,7 @@ function parseArgs(argv) {
     else if (a === '--tally') opts.tally = true;
     else if (a === '--step') opts.step = argv[++i] || '';
     else if (a === '--phase') opts.phase = argv[++i] || '';
+    else if (a === '--owner-accepts') opts.ownerAccepts = argv[++i] === undefined ? '' : argv[i];
     else if (a === '--checks') opts.checks = argv[++i] || '';
     else if (a === '--out') opts.out = argv[++i] || '';
     else if (a === '--timeout') {
@@ -2112,6 +2176,200 @@ function lintStep(st, root, env) {
   return problems;
 }
 
+// ---------------------------------------------------------------------------
+// Lint warnings (issue #311). A test target's before pattern says in advance
+// what the failing suite will print, and four plans guessed the line wrong:
+// the pattern held no failure word, or ran the word straight into the case's
+// name where the suite prints a label, a dash or a path first, so the before
+// run failed its own pattern and spent one of the step's three tries. --lint
+// lists such a target as a warning, never a problem: a phase run reads
+// problems only, so a warning stops no step.
+// ---------------------------------------------------------------------------
+
+// Whether one segment's words run a test suite: the test forms the guard
+// allows (npmRule and the others above), without their lint, typecheck, vet,
+// check and clippy forms, which print no failed case. mocha is left out too:
+// its default reporter numbers a failed case and prints no failure word, so
+// every correct line would warn (review of #311, R2).
+const TEST_NPX = new Set(['jest', 'vitest', 'ava', 'tap', 'playwright']);
+function isTestRun(words) {
+  const [cmd, a, b, c, d] = words;
+  switch (cmd) {
+    case 'npm': return a === 'test' || (a === 'run' && /^test(:[A-Za-z0-9_-]+)?$/.test(b || ''));
+    case 'yarn': case 'pnpm': return a === 'test' || (a === 'run' && b === 'test');
+    case 'bun': return a === 'test';
+    case 'npx': return TEST_NPX.has(a);
+    case 'pytest': return true;
+    case 'python': case 'python3': return a === '-m' && b === 'pytest';
+    case 'uv': case 'poetry': return a === 'run' && (b === 'pytest' || (b === 'python' && c === '-m' && d === 'pytest'));
+    case 'go': case 'cargo': case 'make': return a === 'test';
+    default: return false;
+  }
+}
+
+// The length of the failure word that starts at `i` in a regex source, or 0.
+// A failure word is FAIL or FAILED in capitals as a whole word (a following
+// (?:ED)? counts with it), `not ok` (its blank may be written \s, with a
+// quantifier), or one of the cross marks test tools print, as the character
+// or its \u escape (the heavy cross is AVA's and Playwright's), and a
+// character class holding one ([✕✗]). A lowercase failed, failing or failure
+// is not one, so a case name such as "lint warns on a test line with no
+// failure word" holds none.
+const CROSS_MARKS = ['✕', '✗', '×', '✖', '✘', '\\u2715', '\\u2717', '\\u00d7', '\\u00D7', '\\u2716', '\\u2718'];
+function failureWordAt(src, i) {
+  if (src[i] === '[' && src[i + 1] !== '^') {
+    const end = atomEnd(src, i);
+    const body = src.slice(i, end);
+    return CROSS_MARKS.some((x) => body.includes(x)) ? end - i : 0;
+  }
+  // A word starts after a non-word character, or after an escape such as \b or \s.
+  const prev = src[i - 1];
+  const boundary = i === 0 || !/[A-Za-z0-9_]/.test(prev) || src[i - 2] === '\\';
+  const endsWord = (j) => j >= src.length || !/[A-Za-z0-9_]/.test(src[j]);
+  if (boundary && src.startsWith('FAIL', i)) {
+    let j = i + 4;
+    if (src.startsWith('ED', j)) j += 2;
+    else if (src.startsWith('(?:ED)?', j)) j += 7;
+    return endsWord(j) ? j - i : 0;
+  }
+  if (boundary) {
+    const m = /^not(?: |\\s)[+*?]?ok/.exec(src.slice(i));
+    if (m && endsWord(i + m[0].length)) return m[0].length;
+  }
+  for (const x of CROSS_MARKS) if (src.startsWith(x, i)) return x.length;
+  return 0;
+}
+
+// The index just past the regex atom at `i`: an escape (\uXXXX and \xXX
+// whole), a character class, or one character.
+function atomEnd(src, i) {
+  if (src[i] === '\\') {
+    if (src[i + 1] === 'u' && /^[0-9A-Fa-f]{4}$/.test(src.slice(i + 2, i + 6))) return i + 6;
+    if (src[i + 1] === 'x' && /^[0-9A-Fa-f]{2}$/.test(src.slice(i + 2, i + 4))) return i + 4;
+    return i + 2;
+  }
+  if (src[i] === '[') {
+    let j = i + 1;
+    if (src[j] === '^') j++;
+    if (src[j] === ']') j++;   // a ] first in a class is a literal
+    for (; j < src.length && src[j] !== ']'; j++) if (src[j] === '\\') j++;
+    return j + 1;
+  }
+  return i + 1;
+}
+
+// The parts a pattern is read as: the body of each lookahead that opens
+// (?=[\s\S]*, and what is left outside them; the whole pattern when it has none.
+const ANYWHERE = '(?=[\\s\\S]*';
+function patternParts(src) {
+  const parts = [];
+  let rest = '';
+  let i = 0;
+  while (i < src.length) {
+    if (src.startsWith(ANYWHERE, i)) {
+      let depth = 1;
+      let j = i + ANYWHERE.length;
+      while (j < src.length && depth > 0) {
+        if (src[j] === '(') depth++;
+        else if (src[j] === ')') depth--;
+        j = depth > 0 ? atomEnd(src, j) : j;
+      }
+      parts.push(src.slice(i + ANYWHERE.length, j));
+      i = j + 1;
+    } else {
+      const j = atomEnd(src, i);
+      rest += src.slice(i, j);
+      i = j;
+    }
+  }
+  if (rest !== '') parts.push(rest);
+  return parts;
+}
+
+// One quantifier at `j` (?, +, *, {n,m}, each with a lazy ?), skipped.
+function skipQuantifier(src, j) {
+  const m = /^(?:[?+*]|\{\d+(?:,\d*)?\})\??/.exec(src.slice(j));
+  return m ? j + m[0].length : j;
+}
+
+// The index of the ) that closes the group `j` sits in (the part's end when
+// none does), stepping over the groups and classes on the way.
+function groupClose(src, j) {
+  for (let depth = 0; j < src.length; j = atomEnd(src, j)) {
+    if (src[j] === '(') depth++;
+    else if (src[j] === ')') { if (depth === 0) return j; depth--; }
+  }
+  return j;
+}
+
+// For one part: 'none' when it holds no failure word; 'joined' with the text
+// that follows when its first failure word runs into text with no room on the
+// same line; 'ok' otherwise. Only the first failure word counts, so a case
+// name that holds one (`a failing suite shows every FAIL line`) is not read as
+// a second. From that word the reading steps over a ?, blanks, ` +`, `\s+`,
+// `\s*` and a colon; a bar ends the word's alternative, so the rest of the
+// group it sits in is stepped over, and so is the closing ) of a group around
+// the word, so (?:FAIL|not ok) reads as one word while (?:FAIL +<name>) still
+// runs into the name (review of #311, R12). Next must come room on the same
+// line ([^\n]* or [^\n]+, .* or .+) or the part's end. [\s\S]* is not room on
+// the same line.
+function partShape(src) {
+  const open = [];
+  for (let i = 0; i < src.length;) {
+    if (src[i] === '(') { open.push(i); i++; continue; }
+    if (src[i] === ')') { open.pop(); i++; continue; }
+    if (src[i] === '\\' || src[i] === '[') {
+      const len = failureWordAt(src, i);   // a \u cross mark, or a class holding one
+      if (!len) { i = atomEnd(src, i); continue; }
+    }
+    const len = failureWordAt(src, i);
+    if (!len) { i++; continue; }
+    let j = i + len;
+    let around = open.length;   // groups still open around the word
+    for (;;) {
+      if (src.startsWith('\\s', j)) j = skipQuantifier(src, j + 2);
+      else if (src[j] === ' ' || src[j] === ':') j = skipQuantifier(src, j + 1);
+      else if (src[j] === '?') j++;
+      else if (src[j] === '|' && around > 0) j = groupClose(src, j);
+      else if (src[j] === ')' && around > 0) { around--; j = skipQuantifier(src, j + 1); }
+      else break;
+    }
+    if (j >= src.length || /^(?:\[\^(?:\\n|\\r\\n|\\n\\r)\]|\.)[*+]/.test(src.slice(j))) return { shape: 'ok' };
+    return { shape: 'joined', next: src.slice(j, j + 30) };
+  }
+  return { shape: 'none' };
+}
+
+// The fix both warnings name. It shows the word first only as an example: the
+// order is the tool's, as /create-plan's "The stated failure" says.
+const WARN_FIX = "put the word the test tool prints for a failed case and the case's name on one line with room between them, "
+  + 'in the order the tool prints them, for example (?:FAIL|not ok)[^\\n]*<name>';
+
+// The warnings for one step: at most one per test target, each { line, id,
+// warning }. A target is read when its command runs a test suite and its
+// before expect is a valid match; a guard never is, as it states no failure.
+function lintWarnings(st) {
+  const warnings = [];
+  for (const t of st.targets) {
+    if (t.before.error || expectProblem(t.before)) continue;
+    const v = t.before.value;
+    if (typeof v.match !== 'string') continue;
+    const parsed = tokenize(t.check);
+    if (parsed.error || !parsed.segments.some(isTestRun)) continue;
+    const shapes = patternParts(v.match).map(partShape);
+    const joined = shapes.find((s) => s.shape === 'joined');
+    let why = null;
+    if (shapes.every((s) => s.shape === 'none')) {
+      why = 'its before pattern holds no failure word (FAIL, FAILED, not ok or a cross mark), so a passing line that carries the same name could satisfy it';
+    } else if (joined) {
+      why = 'its before pattern runs the failure word straight into ' + JSON.stringify(joined.next)
+        + ' with no room on the line, where a test tool may print a label, a number or a path';
+    }
+    if (why) warnings.push({ line: t.line, id: t.id, warning: "'" + t.id + "' guesses the failure line: " + why + '; ' + WARN_FIX });
+  }
+  return warnings;
+}
+
 // The plan, read through realpath and fenced to the project: { text, base, rel }.
 function readPlan(planArg, cwd) {
   const root = realpathOrNull(cwd);
@@ -2166,13 +2424,42 @@ function lintPlan(opts, cwd) {
   const parsed = parsePlan(plan.text);
   const env = checkEnv();
   const problems = parsed.problems.map((p) => ({ step: null, line: p.line, problem: p.problem }));
+  // Warnings (issue #311) are a list of their own: a phase run reads problems
+  // only, so a warning never stops a step.
+  const warnings = [];
   if (!parsed.steps.length) problems.push({ step: null, line: null, problem: 'no step lines found (a step line reads - [ ] 🟥 **Step N: name**)' });
   const list = parsed.steps.map((st) => {
     for (const p of lintStep(st, plan.root, env)) problems.push({ step: st.step, line: p.line, problem: p.problem });
+    for (const w of lintWarnings(st)) warnings.push({ step: st.step, line: w.line, id: w.id, warning: w.warning });
     return { step: st.step, name: st.name, targets: st.targets.map((t) => t.id), guards: st.guards.map((g) => g.id), noTarget: st.noTarget };
   });
   problems.sort((x, y) => (x.line === null ? Infinity : x.line) - (y.line === null ? Infinity : y.line));
-  return { plan: plan.rel, steps: list, problems, summary: { steps: parsed.steps.length, problems: problems.length } };
+  return { plan: plan.rel, steps: list, problems, warnings,
+    summary: { steps: parsed.steps.length, problems: problems.length, warnings: warnings.length },
+    missingPaths: missingPlanPaths(plan.text, plan.root) };
+}
+
+// The file paths a plan names that are not files in the project (issue #296),
+// as [{ path, line }] in line order, each path once at its first mention. The
+// pattern is the one /create-plan's shell loop used (a token with at least one
+// slash and a file extension), so the list matches what that loop printed; the
+// loop ran `test -e` from the project root, which a script can answer without
+// a command Claude Code would stop to approve. A path that resolves outside the
+// project counts as missing even when the file exists there: a plan's files
+// live in the project.
+const PLAN_PATH_RE = /[A-Za-z0-9_@.-]+(?:\/[A-Za-z0-9_@.-]+)+\.[A-Za-z0-9]+/g;
+function missingPlanPaths(text, root) {
+  const seen = new Set();
+  const missing = [];
+  text.split(/\r?\n/).forEach((line, i) => {
+    for (const m of line.match(PLAN_PATH_RE) || []) {
+      if (seen.has(m)) continue;
+      seen.add(m);
+      const abs = path.resolve(root, m);
+      if (!isUnder(abs, root) || !fs.existsSync(abs)) missing.push({ path: m, line: i + 1 });
+    }
+  });
+  return missing;
 }
 
 function runPlanPhase(opts, cwd) {
@@ -2189,13 +2476,131 @@ function runPlanPhase(opts, cwd) {
     throw new Error((parsed.problems.length ? 'the plan' : 'step ' + st.step) + ' has lint problems, so nothing ran (fix the plan, then run --lint): '
       + problems.map((p) => 'line ' + p.line + ': ' + p.problem).join('; '));
   }
+  // An after run its step's before record cannot prove is refused before
+  // anything runs or the after folder is cleared, and the miss is kept
+  // (issue #290). The work is still uncommitted here, so the step can still be
+  // repaired; found later by the tally, after the commit, it could not.
+  let accepted = null;
+  if (opts.phase === 'after' && (st.targets.length || st.guards.length)) {
+    const reasons = beforeRefusal(plan, st, cwd);
+    if (reasons.length && opts.ownerAccepts == null) {
+      const beforeFile = path.join(recordRel(plan.base, st.step, 'before'), 'results.json');
+      throw new Error('step ' + st.step + "'s before record cannot prove it, so its after run was refused and nothing ran: "
+        + reasons.join('; ') + ' (' + beforeFile + '). ' + recordMiss(plan, st, reasons, cwd)
+        + " Repair it at the step: set the step's work aside, take its before run, put the work back, then run after again."
+        + " Only when the work cannot be set aside does the owner decide; on their word to accept it unproved, run after again with --owner-accepts '<their words>'.");
+    }
+    if (reasons.length) {
+      // The owner accepted the step unproved: the miss is still kept, and
+      // their words ride on the after record, where the tally names them.
+      recordMiss(plan, st, reasons, cwd);
+      accepted = opts.ownerAccepts.trim();
+    } else if (opts.ownerAccepts != null) {
+      throw new Error('--owner-accepts is only for a step its before record cannot prove, and step ' + st.step + "'s before record proves it: run after without it");
+    }
+  } else if (opts.ownerAccepts != null) {
+    throw new Error('--owner-accepts is only for an after run of a step with a target or a guard, and step ' + st.step + ' has neither');
+  }
   // A before run also holds each target's output against its after expect,
   // which must not hold yet (`notYet`, see attempt).
   const checks = st.targets.map((t) => ({ id: t.id, check: t.check, expect: opts.phase === 'before' ? t.before.value : t.after.value, role: 'target',
     notYet: opts.phase === 'before' ? t.after.value : undefined }))
     .concat(st.guards.map((g) => ({ id: g.id, check: g.check, expect: g.expect.value, role: 'guard' })));
   const outDir = freshRecordDir(recordRel(plan.base, st.step, opts.phase), cwd);
-  return runAll(checks, { timeout: opts.timeout, rerunFailures: true }, cwd, outDir, { plan: plan.rel, step: st.step, phase: opts.phase });
+  const extra = { plan: plan.rel, step: st.step, phase: opts.phase };
+  if (accepted !== null) extra.ownerAccepts = accepted;
+  const result = runAll(checks, { timeout: opts.timeout, rerunFailures: true }, cwd, outDir, extra);
+  // A green after run names the next step's before command (issue #290): both
+  // of this repo's skipped before runs began right after a step's checkpoint,
+  // which is where this line is read. Green is every target passing and every
+  // guard passing or already failing before the work. It goes on the printed
+  // object only, after results.json is saved: a pointer, not evidence.
+  if (opts.phase === 'after') {
+    const broken = brokenBefore(plan, st, cwd);
+    const green = result.checks.every((c) => c.verdict === 'pass' || (c.role === 'guard' && broken.indexOf(c.id) !== -1));
+    const following = parsed.steps.slice(parsed.steps.indexOf(st) + 1).find((s) => s.targets.length || s.guards.length);
+    if (green && following) {
+      result.next = { step: following.step, name: following.name,
+        command: 'node ' + shellWord(selfPath()) + ' --plan ' + shellWord(plan.rel) + ' --step ' + following.step + ' --phase before --timeout ' + opts.timeout };
+    }
+  }
+  return result;
+}
+
+// The ids of a step's guards already failing in its before record (issue
+// #290), which a green after run may still show failing; none without a
+// before record that counts.
+function brokenBefore(plan, st, cwd) {
+  const before = readRecord(cwd, recordRel(plan.base, st.step, 'before'), { plan: plan.rel, step: st.step, phase: 'before' });
+  return before && before.rec ? judgeBefore(st, before.rec).broken : [];
+}
+
+// This runner as it was run (issue #290): relative to the folder it runs in
+// when it sits inside it, else absolute, so a printed command reruns this
+// same copy, a plugin's or a project's. A path in a printed command is quoted
+// only when the shell would split or expand it, so the common case reads the
+// way the rule shows it. Both as merge-findings.js names its scripts.
+function selfPath() {
+  const abs = path.resolve(process.argv[1]);
+  const rel = path.relative(process.cwd(), abs);
+  return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : abs;
+}
+function shellWord(p) {
+  const s = String(p);
+  return /^[A-Za-z0-9_@%+=:,.\/-]+$/.test(s) ? s : singleQuote(s);
+}
+
+// Why a step's before record cannot prove it (issue #290), read exactly as
+// --tally reads that record: none, one that cannot count, or judgeBefore's
+// reasons. An empty list means the after run may go ahead.
+function beforeRefusal(plan, st, cwd) {
+  const before = readRecord(cwd, recordRel(plan.base, st.step, 'before'), { plan: plan.rel, step: st.step, phase: 'before' });
+  if (!before) return ['no before record'];
+  if (before.why) return ['the before record cannot count: ' + before.why];
+  return judgeBefore(st, before.rec).reasons;
+}
+
+// Keep a record of a refused after run beside the step's phase folders
+// (issue #290): reports/checks/<plan>/step-<N>/missed.json holds the plan,
+// step, time and reasons, so the tally counts misses and their repairs without
+// the session having to report them. The first miss is kept: the file is made
+// only when absent ('wx', which also never follows a link planted at its
+// name), and like every record it is written only through a path with no link
+// on it. Returns the sentence the refusal adds; a miss that could not be kept
+// is named there instead of stopping the refusal.
+function recordMiss(plan, st, reasons, cwd) {
+  const rel = path.join('reports', 'checks', plan.base, 'step-' + st.step);
+  const notKept = (why) => 'The miss was not recorded: ' + why + '.';
+  const bad = linkOnRecordPath(cwd, rel);
+  if (bad) return notKept(bad + ' is a link or not a folder');
+  const abs = path.join(cwd, rel);
+  try {
+    fs.mkdirSync(abs, { recursive: true });
+    const root = realpathOrNull(cwd);
+    if (linkOnRecordPath(cwd, rel) || !root || realpathOrNull(abs) !== path.join(root, rel)) return notKept(rel + ' is a link or not a folder');
+    fs.writeFileSync(path.join(abs, 'missed.json'), JSON.stringify({ plan: plan.rel, step: st.step, at: new Date().toISOString(), reasons }) + '\n', { flag: 'wx' });
+  } catch (e) {
+    if (e.code !== 'EEXIST') return notKept(e.message);
+  }
+  return 'The miss is kept in ' + path.join(rel, 'missed.json') + '.';
+}
+
+// A step's miss record (issue #290): null when there is none, { why } when a
+// file is there but cannot count (a link on its path, not a file, not a record
+// with a valid time, or written for another plan or step), else { at }.
+function readMiss(cwd, plan, st) {
+  const rel = path.join('reports', 'checks', plan.base, 'step-' + st.step);
+  const bad = linkOnRecordPath(cwd, rel);
+  if (bad) return { why: bad + ' is a link or not a folder' };
+  const file = path.join(cwd, rel, 'missed.json');
+  let s;
+  try { s = fs.lstatSync(file); } catch (e) { return null; }
+  if (!s.isFile()) return { why: 'missed.json is a link or not a file' };
+  let m;
+  try { m = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return { why: 'missed.json is not valid JSON' }; }
+  if (m === null || typeof m !== 'object' || typeof m.at !== 'string' || isNaN(Date.parse(m.at))) return { why: 'missed.json has no valid time (at)' };
+  if (String(m.plan) !== plan.rel || String(m.step) !== st.step) return { why: 'missed.json was written for another plan or step' };
+  return { at: m.at };
 }
 
 // A phase's results.json: null when the phase never ran, { why } when a file
@@ -2233,42 +2638,79 @@ function drifted(row, check, expect, role) {
   return row.check !== check || canonical(row.expect) !== canonical(expect) || (row.role !== undefined && row.role !== role);
 }
 
+// A record's rows by id. A Map, so an id such as "constructor" or "__proto__"
+// is never read off a plain object's prototype as a result that never ran.
+const rowsById = (rec) => new Map(rec.checks.map((c) => [c.id, c]));
+const changedReason = (kind, id, phase) => kind + " '" + id + "' ran a different command, expect or role " + phase + ' than the plan names now (run the phase again)';
+const flakeNote = (c) => (c.flaky ? ', flaky' : '');
+// The note for a record whose rows name no command (an older runner wrote
+// them), or null.
+function bareNote(st, rows, phase) {
+  const bare = st.targets.concat(st.guards).filter((c) => rows.has(c.id) && rows.get(c.id).check === undefined).map((c) => c.id);
+  return bare.length ? 'the ' + phase + ' record names no command for ' + bare.join(', ') + ' (an older runner wrote it), so those are matched by id alone' : null;
+}
+
+// The before half of a step's judgment (issue #290). --tally and an after
+// run's refusal both read a before record through this one function, so a step
+// the after run refuses is always unproved in the tally for the same reason.
+// For each check, by id: `reason`, why its before row cannot count (no row, a
+// row that ran another command, expect or role than the plan names now, or a
+// target that did not show its stated failure), or null; and `broken`, a guard
+// whose row failed, an older check already failing before the work that is
+// listed and never counted against the step. `reasons` holds every reason in
+// plan order, targets first, and `broken` the ids of those guards.
+function judgeBefore(st, before) {
+  const rows = rowsById(before);
+  const out = { byId: new Map(), reasons: [], broken: [], notes: [] };
+  const note = bareNote(st, rows, 'before');
+  if (note) out.notes.push(note);
+  const judge = (kind, c, expect) => {
+    const row = rows.get(c.id);
+    let reason = null;
+    let broken = false;
+    if (!row) reason = kind + " '" + c.id + "' has no before result";
+    else if (drifted(row, c.check, expect, kind)) reason = changedReason(kind, c.id, 'before');
+    else if (row.verdict !== 'pass') {
+      if (kind === 'target') reason = "target '" + c.id + "' did not show its stated failure before (" + row.verdict + flakeNote(row) + ')';
+      else broken = true;
+    }
+    out.byId.set(c.id, { reason, broken });
+    if (reason) out.reasons.push(reason);
+    if (broken) out.broken.push(c.id);
+  };
+  for (const t of st.targets) judge('target', t, t.before.value);
+  for (const g of st.guards) judge('guard', g, g.expect.value);
+  return out;
+}
+
 // Judge one step's two records into row.reasons, row.brokenBefore and
 // row.notes: each target showed its stated failure before and passed after,
 // each guard that passed before passed after, every row ran what the plan
-// names now, and the before run is older than the after run.
+// names now, and the before run is older than the after run. The before half
+// is judgeBefore's; the reasons keep their order, each target's before reason
+// beside its after reason.
 function judgeRecords(st, before, after, row) {
   const reasons = row.reasons;
-  // A Map, so an id such as "constructor" or "__proto__" is never read off a
-  // plain object's prototype as a result that never ran.
-  const byId = (rec) => new Map(rec.checks.map((c) => [c.id, c]));
-  const recorded = { before: byId(before), after: byId(after) };
-  for (const phase of ['before', 'after']) {
-    const bare = st.targets.concat(st.guards).filter((c) => recorded[phase].has(c.id) && recorded[phase].get(c.id).check === undefined).map((c) => c.id);
-    if (bare.length) row.notes.push('the ' + phase + ' record names no command for ' + bare.join(', ') + ' (an older runner wrote it), so those are matched by id alone');
-  }
-  const b = recorded.before;
-  const a = recorded.after;
-  const changed = (kind, id, phase) => kind + " '" + id + "' ran a different command, expect or role " + phase + ' than the plan names now (run the phase again)';
-  const flake = (c) => (c.flaky ? ', flaky' : '');
+  const b = judgeBefore(st, before);
+  const a = rowsById(after);
+  row.notes.push(...b.notes);
+  const afterNote = bareNote(st, a, 'after');
+  if (afterNote) row.notes.push(afterNote);
   for (const t of st.targets) {
-    const bt = b.get(t.id);
+    const bt = b.byId.get(t.id);
     const at = a.get(t.id);
-    if (!bt) reasons.push("target '" + t.id + "' has no before result");
-    else if (drifted(bt, t.check, t.before.value, 'target')) reasons.push(changed('target', t.id, 'before'));
-    else if (bt.verdict !== 'pass') reasons.push("target '" + t.id + "' did not show its stated failure before (" + bt.verdict + flake(bt) + ')');
+    if (bt.reason) reasons.push(bt.reason);
     if (!at) reasons.push("target '" + t.id + "' has no after result");
-    else if (drifted(at, t.check, t.after.value, 'target')) reasons.push(changed('target', t.id, 'after'));
-    else if (at.verdict !== 'pass') reasons.push("target '" + t.id + "' did not pass after (" + at.verdict + flake(at) + ')');
+    else if (drifted(at, t.check, t.after.value, 'target')) reasons.push(changedReason('target', t.id, 'after'));
+    else if (at.verdict !== 'pass') reasons.push("target '" + t.id + "' did not pass after (" + at.verdict + flakeNote(at) + ')');
   }
   for (const g of st.guards) {
-    const bg = b.get(g.id);
+    const bg = b.byId.get(g.id);
     const ag = a.get(g.id);
-    if (!bg) { reasons.push("guard '" + g.id + "' has no before result"); continue; }
-    if (drifted(bg, g.check, g.expect.value, 'guard')) { reasons.push(changed('guard', g.id, 'before')); continue; }
-    if (bg.verdict !== 'pass') { row.brokenBefore.push(g.id); continue; }
+    if (bg.reason) { reasons.push(bg.reason); continue; }
+    if (bg.broken) { row.brokenBefore.push(g.id); continue; }
     if (!ag) reasons.push("guard '" + g.id + "' has no after result");
-    else if (drifted(ag, g.check, g.expect.value, 'guard')) reasons.push(changed('guard', g.id, 'after'));
+    else if (drifted(ag, g.check, g.expect.value, 'guard')) reasons.push(changedReason('guard', g.id, 'after'));
     else if (ag.verdict !== 'pass' && !ag.flaky) reasons.push("guard '" + g.id + "' failed after");
   }
   if (!(Date.parse(before.at) < Date.parse(after.at))) reasons.push('the before record is not older than the after record');
@@ -2282,12 +2724,13 @@ function tallyPlan(opts, cwd) {
   // the summary too: a caller that reads only the counts still sees them.
   const problems = parsed.problems.map((p) => ({ step: null, line: p.line, problem: p.problem }));
   if (!parsed.steps.length) problems.push({ step: null, line: null, problem: 'no step lines found (a step line reads - [ ] 🟥 **Step N: name**)' });
-  const summary = { steps: parsed.steps.length, proved: 0, unproved: 0, noTarget: 0, missing: 0, problem: 0, flaky: 0, slow: 0, problems: problems.length };
+  const summary = { steps: parsed.steps.length, proved: 0, unproved: 0, noTarget: 0, missing: 0, problem: 0, flaky: 0, slow: 0, problems: problems.length, missed: 0, repaired: 0 };
   const out = parsed.steps.map((st) => {
     const row = { step: st.step, name: st.name, status: '', reasons: [], notes: [], flaky: [], slow: [], brokenBefore: [] };
     const want = (phase) => ({ plan: plan.rel, step: st.step, phase });
     const before = readRecord(cwd, recordRel(plan.base, st.step, 'before'), want('before'));
     const after = readRecord(cwd, recordRel(plan.base, st.step, 'after'), want('after'));
+    const miss = readMiss(cwd, plan, st);
     for (const r of [before, after]) {
       for (const c of (r && r.rec ? r.rec.checks : [])) {
         if (c.flaky && row.flaky.indexOf(c.id) === -1) row.flaky.push(c.id);
@@ -2309,12 +2752,36 @@ function tallyPlan(opts, cwd) {
           else if (r.why) row.reasons.push('the ' + phase + ' record cannot count: ' + r.why);
         }
         if (before && before.rec && after && after.rec) judgeRecords(st, before.rec, after.rec, row);
+        else if (before && before.rec) {
+          // No after record that counts: an after run its before record could
+          // not prove writes none (#290), so the before record's own reasons
+          // say why the step is unproved.
+          const b = judgeBefore(st, before.rec);
+          row.reasons.push(...b.reasons);
+          row.brokenBefore.push(...b.broken);
+          row.notes.push(...b.notes);
+        }
+        // The owner accepted the step unproved at the step (#290): their words
+        // ride on its after record and are named here, and it stays unproved.
+        if (after && after.rec && typeof after.rec.ownerAccepts === 'string') row.reasons.push('the owner accepted it unproved at the step: ' + after.rec.ownerAccepts);
       }
       if (st.noTarget !== null) {
         row.reason = st.noTarget;
         row.status = row.reasons.length ? 'unproved' : 'noTarget';
       } else {
         row.status = row.reasons.length ? 'unproved' : 'proved';
+      }
+    }
+    // A refused after run left a miss record (#290): the row names its time,
+    // and the miss counts as repaired once a before record newer than it
+    // proves the step.
+    if (miss && miss.why) row.notes.push('the miss record cannot count: ' + miss.why);
+    else if (miss) {
+      row.missed = miss.at;
+      summary.missed++;
+      if ((row.status === 'proved' || row.status === 'noTarget') && before && before.rec && Date.parse(before.rec.at) > Date.parse(miss.at)) {
+        row.repaired = true;
+        summary.repaired++;
       }
     }
     summary[row.status]++;
@@ -2332,7 +2799,7 @@ function main(argv) {
   if (opts.help) { process.stdout.write(USAGE); return; }
   const cwd = process.cwd();
   if (opts.history) {
-    if (opts.checks || opts.out || opts.plan || opts.full || opts.lint || opts.tally || opts.step || opts.phase || opts.rerunFailures) {
+    if (opts.checks || opts.out || opts.plan || opts.full || opts.lint || opts.tally || opts.step || opts.phase || opts.rerunFailures || opts.ownerAccepts !== null) {
       fail('--history takes only --since');
     }
     let since = null;
@@ -2356,11 +2823,18 @@ function main(argv) {
     if (phaseRun && (!STEP_ARG_RE.test(opts.step) || (opts.phase !== 'before' && opts.phase !== 'after'))) {
       fail('--step takes a step number such as 3 or 5a, and --phase takes before or after');
     }
+    // --owner-accepts carries the owner's words onto an after run its step's
+    // before record cannot prove (issue #290): only there, and only with words.
+    if (opts.ownerAccepts !== null) {
+      if (!phaseRun || opts.phase !== 'after') fail("--owner-accepts goes only with --step <N> --phase after, on the owner's word");
+      if (opts.ownerAccepts.trim() === '') fail("--owner-accepts needs the owner's words, single-quoted");
+    }
     let result;
     try { result = opts.lint ? lintPlan(opts, cwd) : opts.tally ? tallyPlan(opts, cwd) : runPlanPhase(opts, cwd); } catch (e) { fail(e.message); }
     process.stdout.write(JSON.stringify(result) + '\n');
     return;
   }
+  if (opts.ownerAccepts !== null) fail('--owner-accepts goes only with --plan <plan.md> --step <N> --phase after');
   if (!opts.checks || !opts.out) fail('--checks and --out are both required\n' + USAGE.trimEnd());
   let checks;
   try { checks = loadChecks(opts.checks); } catch (e) { fail(e.message); }
@@ -2376,5 +2850,8 @@ function main(argv) {
 
 // fingerprint is also the toolkit repo's release gate's (issue #249): one
 // definition of "the same files" for a skipped test run and a reused pass.
-module.exports = { tokenize, guardCheck, rebuildCommand, decide, ALLOW, main, parsePlan, fingerprint };
+// readPlan, judgeBefore, beforeRefusal and tallyPlan let a replay judge real
+// records with nothing run and nothing written (issue #290).
+module.exports = { tokenize, guardCheck, rebuildCommand, decide, canonical, drifted, ALLOW, main, parsePlan, fingerprint,
+  readPlan, judgeBefore, beforeRefusal, tallyPlan };
 if (require.main === module) main(process.argv.slice(2));

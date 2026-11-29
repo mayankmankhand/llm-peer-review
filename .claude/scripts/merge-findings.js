@@ -18,11 +18,13 @@
 //   node merge-findings.js --verdicts --tier <2|3|verify> --ids R1,R2 <return file>...
 //                                     checks what the judges sent back (below)
 //   node merge-findings.js --verify <file or folder> --receipts <dir> --scope <scope.json> --out <dir>
-//                          [--mechanical R1,R5] [--judgment R2,R3] [--browser R7] [--end <sha>] [--root <dir>]
+//                          [--mechanical R1,R5] [--judgment R2,R3] [--browser R7] [--owner-try R6] [--end <sha>] [--root <dir>]
 //                                     writes the fix loop's recheck rows, verifier
 //                                     shards and ledger (issue #267; below); at
 //                                     least one ID flag, and `next` in its output
-//                                     says what consumes each file (issue #272)
+//                                     says what consumes each file (issue #272);
+//                                     --owner-try opens the one extra round the
+//                                     owner approved after two failed (issue #294)
 //   node merge-findings.js --verdicts <verify shard> <return file> --ledger <ledger.json>
 //   node merge-findings.js --verdicts --ledger <ledger.json> --recheck <results.json>
 //                                     records a verifier's return, or the checks
@@ -37,6 +39,13 @@
 // rows of its own while a file argument runs under the script's own row. A
 // `NO FINDINGS` line and a `NOT CHECKED: ...` disclosure line are skipped and
 // counted; blank lines are ignored; a leading byte order mark is dropped.
+// In this merge mode only (issue 310), a line that cannot be a finding is set
+// aside rather than refused: one that does not start with { (after trimming)
+// and holds no "severity", in a text that also holds a finding or a
+// NO FINDINGS line. A reviewer's closing sentence or a code fence is such a
+// line. Each is printed on stderr as `set aside (line N): <text>` and counted
+// in the summary line. --shards and --verify read a file the runner wrote, so
+// they stay strict.
 //
 // Output, on stdout: one JSON object per line, the merged findings sorted
 // block, warn, suggest (stable within one severity, so input order holds) and
@@ -69,8 +78,10 @@
 //
 // stderr: one summary line,
 //   merge-findings: N raw, M merged (K merges), B block / W warn / S suggest, D non-finding line(s) skipped
-// and before it, one warning line per finding that breaks a countable rule of
-// the finding contract (.claude/skills/shared/finding-contract.md; issue #221):
+// which ends `, A line(s) set aside` when any line was set aside (above).
+// Before it come one `set aside` line per such line and one warning line per
+// finding that breaks a countable rule of the finding contract
+// (.claude/skills/shared/finding-contract.md; issue #221):
 //   merge-findings: line N (<key>): what 24/18 words; hedge "it appears"
 // The rules checked are the word caps (what 18, context 22, fix 20, and 40 of
 // open prose before the fix line), the eleven banned hedges, and a `what` that
@@ -120,14 +131,17 @@
 // and a colon at the start of a line (markdown marks and indentation aside),
 // followed by one word of that tier's closed set: REFUTED or STANDS; tier 3 adds
 // DOWNGRADE Warn and DOWNGRADE Suggest; the verifier says FIXED or NOT FIXED. A
-// split: line belongs to the verdict above it. A line of prose after an ID and
+// split: line belongs to the verdict above it, and so does a masked: line, the
+// note M2 asks a skeptic for when another defect hides a true finding (issue
+// #295); neither decides anything. A line of prose after an ID and
 // a colon (an evidence list, say) is not a verdict and decides nothing; an
 // all-capitals word there (KEEP, KILL) is a verdict outside the set. stdout is one JSON object,
 // {tier, ids, ok, returns: [{file, problems}]}; a problem is a missing ID, an
 // extra ID, an unknown word (KEEP, KILL) or two lines that disagree for one ID,
 // and any problem makes ok false and the exit code 1, with nothing decided,
 // because M2 redispatches a malformed return rather than reading around it. When
-// ok, it adds verdicts (one per ID, in M2's words), splits, and for tier 3 the
+// ok, it adds verdicts (one per ID, in M2's words), splits and masked (each the
+// notes per ID, in the order the returns were given), and for tier 3 the
 // ballots per ID, the tally (two or more REFUTED kill as "REFUTED 2/3" or "3/3",
 // else two or more STANDS, else the higher DOWNGRADE; with two ballots, kill or
 // downgrade only when both agree; with one, the ID is listed as unaudited) and
@@ -137,7 +151,11 @@
 //
 // A line that is not a JSON object, or carries an unknown severity, stops the
 // run: exit 1, nothing on stdout, and on stderr one JSON object
-// {"error":"bad_line","line":<n>,"reason":"..."}. A missing argument, an extra
+// {"error":"bad_line","line":<n>,"reason":"..."}. In the merge mode that holds
+// for every line the rule above does not set aside: one that starts with {,
+// one that holds "severity" after other text, and any non-finding text in a
+// reply with no finding and no NO FINDINGS line, since each could be a finding
+// that was lost. A missing argument, an extra
 // one, or a file that cannot be read exits 1 the same way with "usage" or
 // "not_found". Dependency-free, like every script here, and it names no
 // command: the plugin build rewrites command names in prompts, never in
@@ -181,18 +199,26 @@ function badInput(error, line, reason) {
 // `findings[i]` (kept beside the finding, never on it: `sources` carries each
 // line as written), `texts[i]` its line as written (trimmed; what --shards
 // copies), plus the count of non-finding lines (NO FINDINGS, NOT CHECKED)
-// skipped on the way.
-function parseLines(text) {
+// skipped on the way. With `options.setAside` (the merge mode only, issue
+// 310), a line that cannot be a finding is collected in `setAside` as
+// { line, text } instead of refused, under the rule in the header; without it
+// `setAside` is always empty and every such line is a bad_line, as before.
+function parseLines(text, options) {
+  const lenient = !!(options && options.setAside);
   const findings = [];
   const lineNumbers = [];
   const texts = [];
+  const setAside = [];
   let skipped = 0;
+  let noFindingsLine = false;
   const lines = text.replace(/^﻿/, '').split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
     const n = i + 1;
     if (line === '') continue;
-    if (line === 'NO FINDINGS' || line.startsWith('NOT CHECKED:')) { skipped++; continue; }
+    if (line === 'NO FINDINGS' || line.startsWith('NOT CHECKED:')) { skipped++; noFindingsLine = noFindingsLine || line === 'NO FINDINGS'; continue; }
+    // Neither the start of a finding nor one carried later in the line.
+    if (lenient && !line.startsWith('{') && line.indexOf('"severity"') === -1) { setAside.push({ line: n, text: line }); continue; }
     let obj;
     try { obj = JSON.parse(line); } catch (e) { throw badInput('bad_line', n, 'line ' + n + ' is not JSON: ' + e.message); }
     if (obj === null || typeof obj !== 'object' || Array.isArray(obj)) throw badInput('bad_line', n, 'line ' + n + ' is not a JSON object');
@@ -204,7 +230,13 @@ function parseLines(text) {
     lineNumbers.push(n);
     texts.push(line);
   }
-  return { findings, skipped, lines: lineNumbers, texts };
+  // Text alone, with no finding and no NO FINDINGS line, may be a reply that
+  // lost its findings: refused at its first line, as the strict modes do.
+  if (setAside.length && findings.length === 0 && !noFindingsLine) {
+    const first = setAside[0].line;
+    throw badInput('bad_line', first, 'line ' + first + ' is not JSON, and the text holds no finding and no NO FINDINGS line, so it may be a reply whose findings were lost');
+  }
+  return { findings, skipped, lines: lineNumbers, texts, setAside };
 }
 
 const rankOf = (f) => SEVERITY_RANK[String(f.severity).toLowerCase()];
@@ -259,9 +291,12 @@ function mergeFindings(findings) {
     out.key = g.key;
     out.receipts = g.members.filter((m) => m.receipt !== undefined).map((m) => m.receipt);
     out.sources = g.members.slice();
-    merged.push({ out, rank: rankOf(primary), order: g.order });
+    merged.push({ out, rank: rankOf(primary), order: g.order, late: g.members.every((m) => m.followup === true) });
   }
-  merged.sort((a, b) => a.rank - b.rank || a.order - b.order);
+  // A line marked `followup` came after the run's verdicts (M5's one generation, or
+  // a split note): it takes the next free number in file order, so nothing already
+  // keyed to an older ID moves.
+  merged.sort((a, b) => (a.late - b.late) || (a.late ? 0 : a.rank - b.rank) || a.order - b.order);
   return merged.map((m, i) => Object.assign({ id: 'R' + (i + 1) }, m.out));
 }
 
@@ -516,7 +551,7 @@ const NEAR_LINES = 3;
 // M2's two skeptic instructions, word for word as `.claude/skills/shared/hitl-loop.md`
 // and the audit-skeptic agent quote them. A test compares all three, so a change
 // to M2 that is not carried here fails the suite rather than drifting.
-const TIER2_INSTRUCTION = 'Try to refute each finding using its receipt output. The default prior is rejection: when in doubt, refute. Return exactly one line per ID - `RN: REFUTED` or `RN: STANDS` - plus one line of reasoning each. If you refute a finding that contains a true sub-claim, add one more line, `split: <the sub-claim in one line>`, so the true part is not lost with the false one.';
+const TIER2_INSTRUCTION = 'Try to refute each finding using its receipt output. The default prior is rejection: when in doubt, refute. Return exactly one line per ID - `RN: REFUTED` or `RN: STANDS` - plus one line of reasoning each. If you refute a finding that contains a true sub-claim, add one more line, `split: <the sub-claim in one line>`, so the true part is not lost with the false one. Do not refute a true claim only because another defect stops its code from running today: it stands, with one more line, `masked: <the defect that stops it, by its R-ID when it is a finding you were given>`.';
 const TIER3_INSTRUCTION = 'Try to refute each finding using its receipt output. The default prior is rejection: when in doubt, refute. Return exactly one line per ID - `RN: REFUTED`, `RN: STANDS`, `RN: DOWNGRADE Warn`, or `RN: DOWNGRADE Suggest` - plus one line of reasoning each. `DOWNGRADE` means the claim is real but not a Block, and its reasoning line must name which Block condition fails: not reachable through a normal user action, harms only the user who triggers it, or a workaround exists. If you refute a finding that contains a true sub-claim, add one more line, `split: <the sub-claim in one line>`.';
 // One skeptic per 7 findings, ceiling (M2 tier 2).
 const SHARD_SIZE = 7;
@@ -532,8 +567,8 @@ const VERIFY_HEADER = /^M3 verify shard: call (\d+), shard \d+ of \d+, ids ((?:R
 const byNumber = (a, b) => Number(a.slice(1)) - Number(b.slice(1));
 
 // The receipt file stem of each finding line, in input order: `<lens>-<n>`, where
-// <lens> is the finder that wrote the line (`inline` for a line with no
-// specialist, the orchestrator's own path) and <n> counts that lens's lines from
+// <lens> is the line's `specialist` (`inline` for a line with none) and <n> counts
+// that lens's lines from
 // 1. That is the id the runner gave each check when tier 1 ran it
 // (`.claude/skills/shared/report-format.md`, "Where the report is written").
 function receiptStems(findings) {
@@ -648,6 +683,7 @@ function readReturn(text, ids, tier) {
   const problems = [];
   const decided = {};
   const splits = {};
+  const masked = {};
   const unknownIds = new Set();
   const proseIds = new Set();
   let last = null;
@@ -658,6 +694,16 @@ function readReturn(text, ids, tier) {
     const split = s.match(/^split:\s*(.*)$/i);
     if (split) {
       if (last) (splits[last] = splits[last] || []).push(split[1].trim());
+      waiting = null;
+      continue;
+    }
+    // A masked: line names the defect that hides the finding above it (M2). It
+    // is kept with that finding and decides nothing; one before any verdict has
+    // no finding to belong to. A label written in bold leaves its closing marks
+    // in front of the note, so those go.
+    const mask = s.match(/^masked:\s*(.*)$/i);
+    if (mask) {
+      if (last) (masked[last] = masked[last] || []).push(mask[1].replace(/^(?:\*\*|__|`|\*|_)+\s*/, '').trim());
       waiting = null;
       continue;
     }
@@ -699,7 +745,7 @@ function readReturn(text, ids, tier) {
     problems.push(proseIds.has(id) ? { kind: 'missing', id, note: 'named only in prose lines, never with a verdict word' } : { kind: 'missing', id });
   }
   problems.sort((a, b) => (a.line || Infinity) - (b.line || Infinity));
-  return { problems, decided, splits };
+  return { problems, decided, splits, masked };
 }
 
 // M2 tier 3's tally over the valid ballots, in M2's order. Three ballots: two or
@@ -732,8 +778,13 @@ function checkVerdicts(tier, ids, returns) {
   if (!out.ok) return out;
   const splits = {};
   for (const r of read) for (const [id, list] of Object.entries(r.splits)) splits[id] = (splits[id] || []).concat(list);
+  // The hidden-defect notes, per finding like the split notes: M2 has the runner
+  // copy each into the digest, and this is where it reads them (issue #295).
+  const masked = {};
+  for (const r of read) for (const [id, list] of Object.entries(r.masked)) masked[id] = (masked[id] || []).concat(list);
   out.verdicts = {};
   out.splits = splits;
+  out.masked = masked;
   if (String(tier) !== '3') {
     for (const id of ids) out.verdicts[id] = read[0].decided[id].verdict;
     return out;
@@ -756,12 +807,15 @@ function checkVerdicts(tier, ids, returns) {
   return out;
 }
 
-function summaryLine(raw, merged, skipped) {
+// The set-aside count is added only when a line was set aside, so the line an
+// ordinary run prints is unchanged.
+function summaryLine(raw, merged, skipped, asideCount) {
   const count = (sev) => merged.filter((m) => m.severity === sev).length;
   const merges = raw - merged.length;
   return 'merge-findings: ' + raw + ' raw, ' + merged.length + ' merged (' + merges + ' merge' + (merges === 1 ? '' : 's') + '), '
     + count('block') + ' block / ' + count('warn') + ' warn / ' + count('suggest') + ' suggest, '
-    + skipped + ' non-finding line(s) skipped';
+    + skipped + ' non-finding line(s) skipped'
+    + (asideCount ? ', ' + asideCount + ' line(s) set aside' : '');
 }
 
 function main(argv) {
@@ -800,7 +854,8 @@ function main(argv) {
   let text;
   try { text = fs.readFileSync(file, 'utf8'); } catch (e) { fail('not_found', null, file + ' could not be read: ' + e.message); }
   let parsed;
-  try { parsed = parseLines(text); } catch (e) { fail(e.error || 'bad_line', e.line, e.message); }
+  try { parsed = parseLines(text, { setAside: true }); } catch (e) { fail(e.error || 'bad_line', e.line, e.message); }
+  for (const a of parsed.setAside) process.stderr.write('set aside (line ' + a.line + '): ' + a.text + '\n');
   parsed.findings.forEach((f, i) => {
     const warning = contractWarning(f, parsed.lines[i]);
     if (warning) process.stderr.write(warning + '\n');
@@ -808,7 +863,7 @@ function main(argv) {
   const merged = mergeFindings(parsed.findings);
   for (const w of citationWarnings(merged, opts)) process.stderr.write(w + '\n');
   if (merged.length) process.stdout.write(merged.map((m) => JSON.stringify(m)).join('\n') + '\n');
-  process.stderr.write(summaryLine(parsed.findings.length, merged, parsed.skipped) + '\n');
+  process.stderr.write(summaryLine(parsed.findings.length, merged, parsed.skipped, parsed.setAside.length) + '\n');
 }
 
 // --shards <findings.jsonl or folder> --receipts <dir> --out <dir> [--drop R3,R7] [--root/--rev/--base]
@@ -869,7 +924,9 @@ function shardsMain(argv, fail) {
 
 const PLACEHOLDER_EXPECT = 'write the expect the fix must now satisfy';
 // Max 2 fix rounds per finding (M5). A third call for an ID is refused before
-// anything is written, naming the last green checkpoint to revert to.
+// anything is written, naming the last green checkpoint to revert to. The one
+// way past it is the owner's: --owner-try opens a single round 3 for a finding
+// whose two rounds read NOT FIXED, and marks it in the ledger (issue #294).
 const MAX_ROUNDS = 2;
 
 // The recheck expect, by M3's own inversion: a match becomes noMatch, a noMatch
@@ -921,6 +978,17 @@ function toolOf(words) {
   return git ? { tool: 'git ' + git.sub, args: git.args } : { tool: words[0], args: words.slice(1) };
 }
 const SEARCHES = ['grep', 'egrep', 'fgrep', 'rg', 'git grep'];
+// Whether everything a check prints starts as file text a search found: each
+// command fed by no pipe (the first of a pipe, and each one after &&, ; or ||)
+// is a search, so what follows it in its pipe (wc, head, cut) only reshapes
+// that text. A search fed by another command reads that command's output, not
+// a file of its own, and a check the runner's reader refuses is no search
+// (issue #288).
+function searchesFiles(check) {
+  const cmds = commandsOf(check);
+  if (!cmds) return false;
+  return cmds.filter((c) => c.from < 0).every((c) => SEARCHES.includes(toolOf(c.words).tool));
+}
 // A search's options, read the way the tool reads them: a long option by its
 // name, and a word with one dash as a run of letters, where a letter that
 // takes a value (-e, -f, -m, -A, -B, -C, and rg's -t, -g, -r) ends the run,
@@ -1141,6 +1209,15 @@ function latestVerdict(f) {
   return inRound.length ? inRound[inRound.length - 1].verdict : null;
 }
 
+// Whether the record step left this finding's fix to one fresh verifier and that
+// call has not run yet: the round's latest verdict says so, and the call that runs
+// sets `judged` to the round, so each round has at most one.
+function judgeOpen(f) {
+  const inRound = (f.verdicts || []).filter((v) => v.round === f.round);
+  const latest = inRound[inRound.length - 1];
+  return Boolean(latest && latest.judge) && f.judged !== f.round;
+}
+
 // The scope session-init.js --scope saved: the starting snapshot, the pinned
 // end, and the untracked files as they stood, with their line counts.
 function readScope(file) {
@@ -1150,7 +1227,11 @@ function readScope(file) {
   const untracked = u.untracked && Array.isArray(u.untracked.files) ? u.untracked.files.filter((f) => f && typeof f.path === 'string') : [];
   const baseline = typeof u.baseline === 'string' && /^[0-9a-f]{7,40}$/.test(u.baseline) ? u.baseline : null;
   const end = parsed && parsed.range && typeof parsed.range.end === 'string' && parsed.range.end !== '' ? parsed.range.end : null;
-  return { baseline, end, untracked };
+  // When the review started (#302 item 2): session-init stamps every scope it
+  // writes with generatedAt, and a file git ignores counts as part of the fixes
+  // only when it changed after that. No stamp, no start time: none counts.
+  const started = parsed && typeof parsed.generatedAt === 'string' ? Date.parse(parsed.generatedAt) : NaN;
+  return { baseline, end, untracked, startedAt: Number.isFinite(started) ? started : null };
 }
 
 // An untracked file now, counted the way session-init counts one for the
@@ -1183,6 +1264,72 @@ function untrackedNow(root, outDir) {
   }
   return files;
 }
+// The tripwire's never-push names (.claude/scripts/pre-push-check.js), copied
+// because that script runs when it is required; scripts/test-merge-findings.js
+// holds this copy to the tripwire's source text. A file under one of these
+// names may hold secrets, so the verify mode never copies it into a shard.
+const NEVER_PUSH_PATHS = ['.claude/settings.local.json'];
+const NEVER_PUSH_BASENAMES = [
+  '.env', '.env.local',
+  'correction-ledger.jsonl', 'correction-heartbeat.jsonl',
+  'correction-rollup.json', 'correction-axial-map.json',
+  'correction-fixes.jsonl', 'correction-backfill.jsonl',
+  'correction-rows.json', 'correction-backfill-rows.json',
+  '.netrc', '_netrc',
+];
+// The files git ignores that the judgment findings cite (#302 item 2). git diff
+// and the untracked list never show such a file, so a fix to one (the plan
+// file, in the v8.0.19 practice run) reached no verifier and the mode refused
+// it with empty_diff. Each cited path is judged in this order:
+//   - a path whose text leaves the project is never read, and is listed;
+//   - a missing file, and one git does not ignore, adds no entry: the diff or
+//     the untracked list already shows a tracked or untracked file;
+//   - a link is never followed; a file whose real location leaves the project,
+//     a file in the mode's own output folder, a never-push name and a binary
+//     are never read into a shard; each is listed with its reason;
+//   - a file not changed since the review started (the scope's generatedAt),
+//     or with no start time to compare, is listed too, and never counts as a fix.
+// What is left is shown whole, since its starting content was never captured.
+// Returns null when no cited path is ignored or outside the project, so a call
+// that cites none writes exactly what it wrote before.
+function ignoredCited(root, outDir, ids, byId, startedAt) {
+  const inside = (p, dir) => p === dir || p.startsWith(dir + path.sep);
+  const rootAbs = path.resolve(root);
+  const rootReal = fs.realpathSync(rootAbs);
+  let outReal = path.resolve(outDir);
+  try { outReal = fs.realpathSync(outReal); } catch (e) { /* not made yet: its own path */ }
+  const citedBy = new Map();
+  for (const id of ids) {
+    const m = byId.get(id);
+    const rel = m && m.file && typeof m.file.relPath === 'string' ? m.file.relPath.trim() : '';
+    if (!rel) continue;
+    if (!citedBy.has(rel)) citedBy.set(rel, []);
+    citedBy.get(rel).push(id);
+  }
+  const shown = [];
+  const notShown = [];
+  for (const [rel, citing] of citedBy) {
+    const abs = path.resolve(rootAbs, rel);
+    if (!inside(abs, rootAbs)) { notShown.push({ path: rel, why: 'outside the project, never read' }); continue; }
+    let st;
+    try { st = fs.lstatSync(abs); } catch (e) { continue; }
+    if (git(rootAbs, ['check-ignore', '-q', '--', path.relative(rootAbs, abs)]).status !== 0) continue;
+    if (st.isSymbolicLink()) { notShown.push({ path: rel, why: 'a link, never followed' }); continue; }
+    if (!st.isFile()) continue;
+    let real;
+    try { real = fs.realpathSync(abs); } catch (e) { continue; }
+    if (!inside(real, rootReal)) { notShown.push({ path: rel, why: 'outside the project, never read' }); continue; }
+    if (inside(real, outReal)) { notShown.push({ path: rel, why: "in the verify mode's own output folder" }); continue; }
+    const relReal = path.relative(rootReal, real).split(path.sep).join('/');
+    if (NEVER_PUSH_PATHS.includes(relReal) || NEVER_PUSH_BASENAMES.includes(path.basename(real))) { notShown.push({ path: rel, why: 'a never-push file, which may hold secrets' }); continue; }
+    const buf = fs.readFileSync(real);
+    if (buf.subarray(0, 8000).includes(0)) { notShown.push({ path: rel, why: 'binary' }); continue; }
+    if (startedAt === null) { notShown.push({ path: rel, why: 'the scope has no review start time to compare with' }); continue; }
+    if (st.mtimeMs <= startedAt) { notShown.push({ path: rel, why: 'not changed since the review started' }); continue; }
+    shown.push({ path: rel, ids: citing, content: buf.toString('utf8') });
+  }
+  return shown.length || notShown.length ? { shown, notShown } : null;
+}
 function fixesDiff(root, sha) {
   const r = git(root, ['diff', '--no-color', '--no-ext-diff', sha]);
   if (r.status !== 0) throw badInput('git', null, 'git diff ' + sha + ' failed in ' + root + '; is it a commit this repository has?');
@@ -1208,6 +1355,11 @@ function buildVerify(parsed, scope, opts) {
   }
   const named = Object.keys(pathOf).sort(byNumber);
   if (!named.length) throw badInput('usage', null, 'name at least one ID under --mechanical, --judgment or --browser');
+  // The owner's extra try (issue #294) says how many rounds a finding may have,
+  // never how its fix is verified, so each ID it names takes a path flag too.
+  const ownerTry = Array.from(new Set(opts.ownerTry || [])).sort(byNumber);
+  const pathless = ownerTry.filter((id) => !pathOf[id]);
+  if (pathless.length) throw badInput('usage', null, '--owner-try names ' + pathless.join(', ') + ', which no path flag names in this call: name ' + (pathless.length === 1 ? 'it' : 'them') + ' under --mechanical, --judgment or --browser too');
   // A receipt that reads lines by number gives no recheck that follows its
   // text (issue #283): the mechanical path refuses the finding before anything
   // is written, and the error carries its IDs, which verifyMain turns into the
@@ -1223,9 +1375,9 @@ function buildVerify(parsed, scope, opts) {
 
   const ledgerFile = path.join(opts.out, 'ledger.json');
   const ledger = readLedger(ledgerFile);
-  // A ledger entry follows its finding's key, not its position: a follow-up
-  // finding appended to the file (M5's one generation) sorts into the merge and
-  // shifts every ID after it, so each entry moves to the ID its key holds now.
+  // A ledger entry follows its finding's key, not its position: a line appended
+  // without the `followup` mark sorts into the merge and shifts every ID after it,
+  // so each entry moves to the ID its key holds now.
   // An entry whose key the merge no longer has is kept under `retired`, so no
   // record is lost; an entry from before keys were recorded stays where it is.
   const keyOf = new Map(merged.map((m) => [m.id, m.key]));
@@ -1246,23 +1398,51 @@ function buildVerify(parsed, scope, opts) {
   }
   ledger.findings = kept;
   if (Object.keys(retired).length) ledger.retired = retired;
-  const exhausted = named.filter((id) => ledger.findings[id] && ledger.findings[id].round >= MAX_ROUNDS);
+  // The call the record step prints when a recheck could not settle a fix: a fresh
+  // verifier on that same fix. It spends no fix round, so M5's two stand in either
+  // round, and it runs once (judgeOpen).
+  const judgingAgain = new Set(lists.judgment.filter((id) => ledger.findings[id] && judgeOpen(ledger.findings[id])));
+  // M5's bound, and the one way past it (issue #294): a finding at the bound whose
+  // latest verdict is NOT FIXED gets one more round when the owner says so, named
+  // under --owner-try. The try is marked on the finding, so it opens once: a marked
+  // finding is refused whenever a call would open a round for it, with the flag or
+  // without. A call that opens no round (the fresh verifier call above) is no try:
+  // there the flag changes nothing on a marked finding, and is refused on an
+  // unmarked one, whose round is not decided yet.
+  const markedTry = (id) => Boolean(ledger.findings[id] && ledger.findings[id].ownerTry);
+  const failedAtBound = (id) => { const f = ledger.findings[id]; return Boolean(f) && f.round === MAX_ROUNDS && !judgingAgain.has(id) && latestVerdict(f) === 'NOT FIXED'; };
+  const early = ownerTry.filter((id) => !markedTry(id) && !failedAtBound(id));
+  if (early.length) {
+    const where = (id) => { const f = ledger.findings[id]; return id + ' is at round ' + (f ? f.round : 0) + ' of ' + MAX_ROUNDS + (f && latestVerdict(f) ? ', ' + latestVerdict(f) : ''); };
+    const e = badInput('owner_try_early', null, early.map(where).join('; ') + ': the owner\'s extra try opens only for a finding whose ' + MAX_ROUNDS + ' rounds both read NOT FIXED, so leave --owner-try out of this call; nothing was written');
+    e.ids = early;
+    throw e;
+  }
+  const opening = new Set(ownerTry.filter((id) => !markedTry(id)));
+  const exhausted = named.filter((id) => ledger.findings[id] && ledger.findings[id].round >= MAX_ROUNDS && !judgingAgain.has(id) && !opening.has(id));
   if (exhausted.length) {
-    const e = badInput('rounds_exhausted', null, exhausted.join(', ') + ' already had ' + MAX_ROUNDS + ' rounds (M5): revert to the last green checkpoint' + (ledger.lastGreen ? ', ' + ledger.lastGreen + ',' : ' (none recorded)') + ' and page; nothing was written');
+    const said = [];
+    const plain = exhausted.filter((id) => !markedTry(id));
+    const used = exhausted.filter(markedTry);
+    if (plain.length) said.push(plain.join(', ') + ' already had ' + MAX_ROUNDS + ' rounds (M5)');
+    if (used.length) said.push(used.join(', ') + ' already had the owner\'s one extra try after ' + MAX_ROUNDS + ' rounds (M5)');
+    const e = badInput('rounds_exhausted', null, said.join('; ') + ': revert to the last green checkpoint' + (ledger.lastGreen ? ', ' + ledger.lastGreen + ',' : ' (none recorded)') + ' and page; nothing was written');
     e.ids = exhausted;
     e.lastGreen = ledger.lastGreen;
     throw e;
   }
   const call = ledger.calls + 1;
-  const roundOf = (id) => (ledger.findings[id] ? ledger.findings[id].round : 0) + 1;
+  const roundOf = (id) => (ledger.findings[id] ? ledger.findings[id].round : 0) + (judgingAgain.has(id) ? 0 : 1);
 
   // Recheck rows: one per source receipt, the id the page's receipt slot reads.
   const rechecks = [];
   const needsExpect = [];
   const recheckRows = {};
+  const keptRows = {};
   for (const id of lists.mechanical.slice().sort(byNumber)) {
     const m = byId.get(id);
     const rows = [];
+    const kept = [];
     let anySaved = false;
     let firstFile = null;
     for (const src of m.sources) {
@@ -1280,13 +1460,16 @@ function buildVerify(parsed, scope, opts) {
       // writes this row's expect instead (issue #283).
       if (expect !== PLACEHOLDER_EXPECT && typeof expect.noMatch === 'string' && expect.noMatch !== src.receipt.expect.match
         && fs.existsSync(saved) && linesFound(fs.readFileSync(saved, 'utf8'), expect.noMatch) > 1) expect = PLACEHOLDER_EXPECT;
-      rows.push({ id: stem + '-recheck-r' + roundOf(id), check: src.receipt.check, expect });
+      const row = { id: stem + '-recheck-r' + roundOf(id), check: src.receipt.check, expect };
+      rows.push(row);
+      kept.push(Object.assign({ saved }, row));
     }
     if (!rows.length) throw badInput('usage', null, id + ' is named under --mechanical but carries no receipt check to run again');
     if (!anySaved) throw badInput('missing_receipt', null, 'no saved tier 1 output for ' + id + ' at ' + firstFile + '; a finding whose check never ran cannot be rechecked');
     if (rows.some((r) => r.expect === PLACEHOLDER_EXPECT)) needsExpect.push(id);
     for (const r of rows) rechecks.push(r);
     recheckRows[id] = rows.map((r) => r.id);
+    keptRows[id] = kept;
   }
 
   // Verifier shards: the finding bytes, then the diff of the fixes and the
@@ -1294,6 +1477,7 @@ function buildVerify(parsed, scope, opts) {
   const files = [];
   let diffFrom = null;
   let untracked = null;
+  let ignored = null;
   const judgment = lists.judgment.slice().sort(byNumber);
   if (judgment.length) {
     if (scope.baseline) diffFrom = { kind: 'baseline', sha: scope.baseline };
@@ -1309,7 +1493,10 @@ function buildVerify(parsed, scope, opts) {
     const unchanged = known.filter((f) => !changed.includes(f));
     const binaries = now.filter((f) => f.binary);
     untracked = { new: fresh.map((f) => f.path), changed: changed.map((f) => f.path), unchanged: unchanged.map((f) => f.path), binary: binaries.map((f) => f.path) };
-    if (diff.trim() === '' && fresh.length === 0 && changed.length === 0) {
+    const cited = ignoredCited(opts.root, opts.out, judgment, byId, scope.startedAt);
+    const ignoredShown = cited ? cited.shown : [];
+    if (cited) ignored = { shown: ignoredShown.map((f) => f.path), notShown: cited.notShown };
+    if (diff.trim() === '' && fresh.length === 0 && changed.length === 0 && ignoredShown.length === 0) {
       const e = badInput('empty_diff', null, 'nothing after the starting point (' + diffFrom.kind + ' ' + diffFrom.sha + ') changed in the tree, so there is no fix to verify; check that the fix landed in this repository, and that the snapshot was not taken after it');
       e.from = diffFrom;
       throw e;
@@ -1329,8 +1516,14 @@ function buildVerify(parsed, scope, opts) {
       trailer.push(f.content.endsWith('\n') ? f.content.slice(0, -1) : f.content);
       trailer.push('===== end untracked file: ' + f.path + ' =====');
     }
+    for (const f of ignoredShown) {
+      trailer.push('===== file git ignores, cited by ' + f.ids.join(', ') + ': ' + f.path + ' (changed since the review started; git does not track it, so its starting content was not captured: judge it whole) =====');
+      trailer.push(f.content.endsWith('\n') ? f.content.slice(0, -1) : f.content);
+      trailer.push('===== end ignored file: ' + f.path + ' =====');
+    }
     trailer.push('Untracked when the review started, line count unchanged, not shown: ' + (unchanged.length ? unchanged.map((f) => f.path).join(', ') : 'none') + '.');
     trailer.push('Binary untracked files, not shown: ' + (binaries.length ? binaries.map((f) => f.path).join(', ') : 'none') + '.');
+    if (cited && cited.notShown.length) trailer.push('Files git ignores that a finding cites, not shown: ' + cited.notShown.map((x) => x.path + ' (' + x.why + ')').join(', ') + '.');
     const section = (m) => {
       const parts = ['===== ' + m.id + ' (round ' + roundOf(m.id) + ') ====='];
       for (const src of m.sources) {
@@ -1364,12 +1557,20 @@ function buildVerify(parsed, scope, opts) {
     const f = ledger.findings[id] || (ledger.findings[id] = { key: keyOf.get(id), path: pathOf[id], round: 0, verdicts: [], rechecks: {} });
     f.key = keyOf.get(id);
     f.path = pathOf[id];
-    f.round += 1;
+    if (judgingAgain.has(id)) f.judged = f.round; else f.round += 1;
+    // The owner's try, marked where it opened: its round and this call's number.
+    if (opening.has(id)) f.ownerTry = { round: f.round, call };
     if (!f.rechecks) f.rechecks = {};
-    if (recheckRows[id]) f.rechecks[String(f.round)] = recheckRows[id];
+    if (recheckRows[id]) {
+      f.rechecks[String(f.round)] = recheckRows[id];
+      // The row as written here. The recheck file is the runner's to run and can be
+      // edited; this copy is what --verdicts --recheck holds the results to.
+      if (!f.kept) f.kept = {};
+      f.kept[String(f.round)] = keptRows[id];
+    }
     rounds[id] = f.round;
   }
-  return { call, files, ledger, ledgerFile, needsExpect, browser: lists.browser.slice().sort(byNumber), diffFrom, untracked, rounds, renumbered };
+  return { call, files, ledger, ledgerFile, needsExpect, browser: lists.browser.slice().sort(byNumber), ownerTry: Array.from(opening).sort(byNumber), diffFrom, untracked, ignored, rounds, renumbered };
 }
 
 // The script's own path and its sibling the checks runner, as the printed `next`
@@ -1428,7 +1629,10 @@ function verifyNext(built, opts) {
 
 // The same --verify call with the given IDs moved from --mechanical to
 // --judgment, printed as `retry` with a line_addressed refusal so the runner
-// runs it the way it runs the mode's next list (issue #283).
+// runs it the way it runs the mode's next list (issue #283). That refusal wrote
+// nothing, so an --owner-try the call carried is kept: its mark is not in the
+// ledger yet. The record step's retry is built from the saved call, which keeps
+// no --owner-try, because a fresh verifier call opens no round (issue #294).
 function retryCommand(file, opts, ids) {
   const moved = new Set(ids);
   const mechanical = opts.mechanical.filter((id) => !moved.has(id));
@@ -1436,19 +1640,20 @@ function retryCommand(file, opts, ids) {
   if (mechanical.length) words.push('--mechanical', mechanical.join(','));
   words.push('--judgment', opts.judgment.concat(ids).sort(byNumber).join(','));
   if (opts.browser.length) words.push('--browser', opts.browser.join(','));
+  if (opts.ownerTry && opts.ownerTry.length) words.push('--owner-try', opts.ownerTry.join(','));
   if (opts.end !== undefined) words.push('--end', opts.end);
   if (opts.rootGiven) words.push('--root', shellWord(opts.root));
   return words.join(' ');
 }
 
-// --verify <findings.jsonl or folder> --receipts <dir> --scope <scope.json> --out <dir> [--mechanical <ids>] [--judgment <ids>] [--browser <ids>] [--end <sha>] [--root <dir>]
+// --verify <findings.jsonl or folder> --receipts <dir> --scope <scope.json> --out <dir> [--mechanical <ids>] [--judgment <ids>] [--browser <ids>] [--owner-try <ids>] [--end <sha>] [--root <dir>]
 function verifyMain(argv, fail) {
-  const usage = 'usage: node merge-findings.js --verify <findings.jsonl, or its folder> --receipts <receipts folder> --scope <scope.json> --out <folder> [--mechanical <R-ids>] [--judgment <R-ids>] [--browser <R-ids>] [--end <sha>] [--root <dir>]; at least one ID flag';
+  const usage = 'usage: node merge-findings.js --verify <findings.jsonl, or its folder> --receipts <receipts folder> --scope <scope.json> --out <folder> [--mechanical <R-ids>] [--judgment <R-ids>] [--browser <R-ids>] [--owner-try <R-ids>] [--end <sha>] [--root <dir>]; at least one of the three path flags, and --owner-try only for IDs one of them names';
   const opts = {};
   const positional = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (['--receipts', '--scope', '--out', '--mechanical', '--judgment', '--browser', '--end', '--root'].includes(a)) {
+    if (['--receipts', '--scope', '--out', '--mechanical', '--judgment', '--browser', '--owner-try', '--end', '--root'].includes(a)) {
       const v = argv[i + 1];
       if (v === undefined || v.startsWith('--')) fail('usage', null, usage);
       opts[a.slice(2)] = v;
@@ -1461,6 +1666,8 @@ function verifyMain(argv, fail) {
     opts[k] = opts[k] === undefined ? [] : opts[k].split(',').map((s) => s.trim()).filter(Boolean);
     if (!opts[k].every((id) => /^R\d+$/.test(id))) fail('usage', null, '--' + k + ' takes R-ids, comma separated. ' + usage);
   }
+  opts.ownerTry = opts['owner-try'] === undefined ? [] : opts['owner-try'].split(',').map((s) => s.trim()).filter(Boolean);
+  if (!opts.ownerTry.every((id) => /^R\d+$/.test(id))) fail('usage', null, '--owner-try takes R-ids, comma separated. ' + usage);
   if (opts.end !== undefined && !/^[0-9a-f]{7,40}$/.test(opts.end)) fail('usage', null, '--end takes a commit id. ' + usage);
   opts.rootGiven = opts.root !== undefined;
   opts.root = opts.root || process.cwd();
@@ -1489,6 +1696,8 @@ function verifyMain(argv, fail) {
   }
   try { fs.mkdirSync(opts.out, { recursive: true }); } catch (e) { fail('not_found', null, opts.out + ' could not be made: ' + e.message); }
   for (const f of built.files) fs.writeFileSync(path.join(opts.out, f.name), f.text, { flag: 'wx' });
+  // The call itself, so a recheck record can print the judgment retry.
+  built.ledger.lastVerify = { file: positional[0], receipts: opts.receipts, scope: opts.scope, out: opts.out, end: opts.end, root: opts.root, rootGiven: opts.rootGiven };
   writeLedger(built.ledgerFile, built.ledger);
   const recheck = built.files.find((f) => f.kind === 'recheck');
   process.stdout.write(JSON.stringify({
@@ -1497,8 +1706,12 @@ function verifyMain(argv, fail) {
     needsExpect: built.needsExpect,
     shards: built.files.filter((f) => f.kind === 'shard').map((f) => ({ file: path.join(opts.out, f.name), ids: f.ids })),
     browser: built.browser,
+    ownerTry: built.ownerTry,
     diffFrom: built.diffFrom,
     untracked: built.untracked,
+    // Only when a judgment finding cites a file git ignores (#302 item 2), so a
+    // call that cites none prints exactly what it printed before.
+    ...(built.ignored ? { ignored: built.ignored } : {}),
     ledger: { file: built.ledgerFile, rounds: built.rounds },
     renumbered: built.renumbered,
     next: verifyNext(built, opts),
@@ -1544,6 +1757,31 @@ function recordVerdicts(file, verdicts, source, from, fail) {
 // finding none of whose rows are in this results file was not rechecked by it
 // (an earlier round's finding, when a later round's file is recorded): it keeps
 // its verdicts and is listed under notInResults.
+//
+// The row that ran is held to the row --verify kept, because the runner that wrote
+// the fix can reach the file that judges it (review 2026-10-26-183019 did: a recheck
+// failed, its row was edited, and the edited row passed). A row that ran another
+// command or expect records NOT VERIFIED with a check_changed reason naming both:
+// the kept row goes back into the recheck file and is run again in the same round,
+// so a pass there is FIXED, and only a fail prints the judgment retry. A placeholder
+// row has no expect to hold it to, since writing one is the runner's job, so only
+// its command is held until its first honest run, which pins the expect it ran; an
+// expect that the proof's saved output from before the fix already meets proves
+// nothing and records NOT VERIFIED with a vacuous_expect reason. A pass on a filled-in
+// row records NOT VERIFIED with a filled_expect reason and prints the judgment retry,
+// because the fixer wrote what judged the fix (review 2026-11-04-080648 passed one that
+// really did fail before the fix, on a problem still there). Once that call has run,
+// its verifier has the round and the rows are skipped.
+//
+// A fail on a row the mode itself flipped from a file search (a match that became
+// a noMatch) settles nothing either: the searched text is still there, and a correct
+// fix can leave it in place (issue #288: a button that keeps its label while its
+// handler changes, a message that gained a sentence). When every failing row of a
+// finding is such a row, it records NOT VERIFIED with a text_kept reason and prints
+// the judgment retry, so a verifier reads the diff; a fix that truly failed reads NOT
+// FIXED there and the round is spent as before. Any other failing row (an exit code,
+// a row the runner filled in, text no search read from a file) keeps the finding NOT
+// FIXED outright.
 function recordRechecks(opts, read, fail) {
   let ledger;
   try { ledger = readLedger(opts.ledger, true); } catch (e) { fail(e.error || 'bad_ledger', null, e.message); }
@@ -1553,36 +1791,137 @@ function recordRechecks(opts, read, fail) {
   const recorded = {};
   const unverified = [];
   const notInResults = [];
+  const rewritten = [];
+  const changedIds = [];
+  const hollowIds = [];
+  const filledIds = [];
+  const keptTextIds = [];
+  const retryIds = [];
   const at = new Date().toISOString();
   for (const id of Object.keys(ledger.findings).sort(byNumber)) {
     const f = ledger.findings[id];
     const rowIds = f.rechecks && f.rechecks[String(f.round)];
-    if (!rowIds || !rowIds.length) continue;
+    if (!rowIds || !rowIds.length || f.judged === f.round) continue;
     const found = rowIds.map((r) => rows.get(r) || null);
     if (found.every((c) => c === null)) { notInResults.push(id); continue; }
     const missing = rowIds.filter((r, k) => found[k] === null);
     const refused = found.filter((c) => c && c.verdict === 'error');
+    const { changed, hollow } = missing.length || refused.length ? { changed: [], hollow: [] } : compareKept(f, rows);
     let verdict;
     let reason = null;
     if (missing.length) { verdict = 'NOT VERIFIED'; reason = 'no row for ' + missing.join(', ') + ' in ' + opts.recheck; }
     else if (refused.length) { verdict = 'NOT VERIFIED'; reason = 'the runner refused ' + refused.map((c) => c.id + ' (' + (c.detail || 'no detail') + ')').join('; '); }
-    else verdict = found.every((c) => c.verdict === 'pass') ? 'FIXED' : 'NOT FIXED';
+    else if (changed.length) { verdict = 'NOT VERIFIED'; reason = 'check_changed: ' + changed.map((c) => c.kept.id + ' ran ' + rowText(c.ran) + ' where the verify step kept ' + rowText(c.kept)).join('; '); }
+    else if (hollow.length) { verdict = 'NOT VERIFIED'; reason = 'vacuous_expect: ' + hollow.map((k) => k.id + ' passes on the saved output from before the fix (' + k.saved + ')').join('; '); }
+    else {
+      verdict = found.every((c) => c.verdict === 'pass') ? 'FIXED' : 'NOT FIXED';
+      const filled = pinFilled(f, rows);
+      if (verdict === 'FIXED' && filled.length) { verdict = 'NOT VERIFIED'; reason = 'filled_expect: ' + filled.join(', ') + ' passed an expect the fixer wrote, so a fresh verifier decides'; filledIds.push(id); }
+      const textKept = verdict === 'NOT FIXED' ? keptText(f, rows) : [];
+      if (textKept.length) { verdict = 'NOT VERIFIED'; reason = 'text_kept: ' + textKept.join(', ') + ' still find' + (textKept.length === 1 ? 's' : '') + ' the text the search matched before the fix, so a fresh verifier decides'; keptTextIds.push(id); }
+    }
+    if (changed.length) { rewritten.push(...changed); changedIds.push(id); }
+    if (hollow.length) hollowIds.push(id);
+    const judge = filledIds.includes(id) || keptTextIds.includes(id) || (verdict === 'NOT FIXED' && f.verdicts.some((v) => v.round === f.round && /^check_changed/.test(v.reason || '')));
+    if (judge) retryIds.push(id);
     const entry = { round: f.round, verdict, source: 'recheck', from: opts.recheck, at };
     if (reason) entry.reason = reason;
+    if (judge) entry.judge = true;
     f.verdicts.push(entry);
     if (verdict === 'NOT VERIFIED') unverified.push(id); else recorded[id] = verdict;
   }
   writeLedger(opts.ledger, ledger);
   // An unverified finding keeps its round, and what to do next is printed the
   // way --verify prints it (issue #272): fill the expect of each refused or
-  // missing row, run the recheck file again, record again.
+  // missing row, run the recheck file again, record again. A rewritten row needs
+  // no write: its kept row goes back into the file here. A filled-in pass needs no
+  // rerun either, and neither does a search row whose text is still there: the
+  // next step for both is the verifier.
   const next = [];
-  const again = unverified.length ? recheckFileFor(opts.ledger, ledger, unverified) : null;
+  const stuck = unverified.filter((id) => !filledIds.includes(id) && !keptTextIds.includes(id));
+  const again = stuck.length ? recheckFileFor(opts.ledger, ledger, stuck) : null;
   if (again) {
-    next.push({ do: 'write', ids: unverified, file: again, what: 'the expect each listed row must now satisfy, in place of its placeholder' });
+    if (rewritten.length) restoreKept(again, rewritten.map((c) => c.kept));
+    const toFill = stuck.filter((id) => !changedIds.includes(id) && !hollowIds.includes(id));
+    if (toFill.length) next.push({ do: 'write', ids: toFill, file: again, what: 'the expect each listed row must now satisfy, in place of its placeholder' });
+    if (hollowIds.length) next.push({ do: 'write', ids: hollowIds, file: again, what: 'an expect the fix must satisfy and the saved output from before the fix does not already meet' });
     next.push({ do: 'run', command: 'node ' + shellWord(besideSelf('run-checks.js')) + ' --checks ' + shellWord(again) + ' --out ' + shellWord(path.dirname(opts.recheck)), record: 'node ' + shellWord(selfPath()) + ' --verdicts --ledger ' + shellWord(opts.ledger) + ' --recheck ' + shellWord(opts.recheck) });
   }
+  if (retryIds.length && ledger.lastVerify) {
+    const l = ledger.lastVerify;
+    next.push({ do: 'run', ids: retryIds, what: 'the recheck could not settle this fix (the fixer rewrote or filled in its check, or a search still finds the text it matched before the fix), so a fresh verifier judges it', command: retryCommand(l.file, Object.assign({}, l, { mechanical: [], judgment: [], browser: [] }), retryIds) });
+  }
   process.stdout.write(JSON.stringify({ recorded, unverified, notInResults, ledger: opts.ledger, next }) + '\n');
+}
+
+// A row as a reason quotes it: its command and its expect.
+function rowText(r) { return JSON.stringify(r.check) + ' expecting ' + require(path.join(__dirname, 'run-checks.js')).canonical(r.expect); }
+
+// Whether an expect passes on a saved receipt output (its body, then `exit N`).
+function metBeforeFix(expect, savedFile) {
+  let text;
+  try { text = fs.readFileSync(savedFile, 'utf8'); } catch (e) { return false; }
+  const tail = /(^|\n)exit (\d+)\n?$/.exec(text);
+  if (!tail) return false;
+  const body = text.slice(0, tail.index + tail[1].length);
+  return require(path.join(__dirname, 'run-checks.js')).decide(expect, Number(tail[2]), body).verdict === 'pass';
+}
+
+// The results rows of one finding held to its kept rows: { changed, hollow }. A
+// ledger written before rows were kept has none, so it is held to nothing.
+function compareKept(f, rows) {
+  const { drifted } = require(path.join(__dirname, 'run-checks.js'));
+  const changed = [];
+  const hollow = [];
+  for (const kept of (f.kept && f.kept[String(f.round)]) || []) {
+    const ran = rows.get(kept.id);
+    if (!ran) continue;
+    const filled = kept.expect === PLACEHOLDER_EXPECT;
+    if (filled ? ran.check !== undefined && ran.check !== kept.check : drifted(ran, kept.check, kept.expect, ran.role)) changed.push({ kept, ran });
+    else if (filled && ran.verdict === 'pass' && metBeforeFix(ran.expect, kept.saved)) hollow.push(kept);
+  }
+  return { changed, hollow };
+}
+
+// The failing rows of one finding, when every one of them is a row the mode flipped
+// from a file search and the runner left as written: the text that search matched
+// before the fix is still there, which a correct fix can leave (issue #288). Empty
+// when any failing row is of another kind, or when the ledger kept no rows.
+function keptText(f, rows) {
+  const kept = new Map(((f.kept && f.kept[String(f.round)]) || []).map((k) => [k.id, k]));
+  const failing = ((f.rechecks && f.rechecks[String(f.round)]) || []).filter((r) => rows.get(r) && rows.get(r).verdict !== 'pass');
+  const flippedSearch = (r) => {
+    const k = kept.get(r);
+    return Boolean(k) && !k.filled && Boolean(k.expect) && typeof k.expect === 'object' && typeof k.expect.noMatch === 'string' && searchesFiles(k.check);
+  };
+  return failing.length && failing.every(flippedSearch) ? failing : [];
+}
+
+// A placeholder row's first honest run sets what the round holds it to, so a later
+// rerun can only change it as a rewrite. Returns the ids of the finding's filled-in
+// rows, pinned now or earlier.
+function pinFilled(f, rows) {
+  const filled = [];
+  for (const kept of (f.kept && f.kept[String(f.round)]) || []) {
+    const ran = rows.get(kept.id);
+    if (kept.expect === PLACEHOLDER_EXPECT && ran && ran.expect !== undefined) { kept.expect = ran.expect; kept.filled = true; }
+    if (kept.filled) filled.push(kept.id);
+  }
+  return filled;
+}
+
+// The kept rows back into the recheck file, so what runs next is what --verify
+// wrote. A filled-in expect stays: the placeholder it replaced cannot be run.
+function restoreKept(file, keptRows) {
+  const byId = new Map(keptRows.map((k) => [k.id, k]));
+  const rows = JSON.parse(fs.readFileSync(file, 'utf8'));
+  for (const r of rows) {
+    const k = byId.get(r.id);
+    if (!k) continue;
+    r.check = k.check;
+    if (k.expect !== PLACEHOLDER_EXPECT) r.expect = k.expect;
+  }
+  fs.writeFileSync(file, JSON.stringify(rows, null, 2) + '\n');
 }
 
 // --checkpoint --ledger <ledger.json> [--root <dir>]: HEAD as the last green (M4),
@@ -1667,5 +2006,5 @@ function verdictsMain(argv, fail) {
   if (!out.ok) process.exitCode = 1;
 }
 
-module.exports = { stableFindingKey, parseLines, mergeFindings, contractWarning, citationCheck, citationWarnings, locusLabel, parsePatch, receiptStems, buildShards, readReturn, tallyBlock, checkVerdicts, TIER2_INSTRUCTION, TIER3_INSTRUCTION, M3_INSTRUCTION, VERIFY_HEADER, invertExpect, readsLinesByNumber, readScope, readLedger, buildVerify, main };
+module.exports = { NEVER_PUSH_PATHS, NEVER_PUSH_BASENAMES, stableFindingKey, parseLines, mergeFindings, contractWarning, citationCheck, citationWarnings, locusLabel, parsePatch, receiptStems, buildShards, readReturn, tallyBlock, checkVerdicts, TIER2_INSTRUCTION, TIER3_INSTRUCTION, M3_INSTRUCTION, VERIFY_HEADER, invertExpect, readsLinesByNumber, readScope, readLedger, buildVerify, main };
 if (require.main === module) main(process.argv.slice(2));

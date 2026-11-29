@@ -1191,21 +1191,98 @@ const RECEIPT_MAX_BYTES = 64 * 1024;
 // secrets will naturally grep for one; its receipt would then carry the key
 // onto a page that may be published. The pre-push tripwire never sees a
 // publish, so the same shapes it scans for are masked here before a line is
-// kept (review of the #162 cycle, R12). Mirrors PATTERNS in pre-push-check.js;
-// update both together. Global flags, so a second secret on one line is not
-// left readable beside the first. One deliberate difference: the URL pattern
-// below has no mailto:/tel: skip (issue #168). The tripwire skips those to stop
-// blocking pushes on mangled mail links; here over-masking one costs nothing.
+// kept (review of the #162 cycle, R12). The list mirrors PATTERNS in
+// pre-push-check.js, by the same 15 names in the same order, and
+// scripts/test-render-html.js holds the two together: a pattern added to either
+// fails that test until the other catches up. (It had drifted to 8 of 15 while
+// this comment only asked for both to be updated together.) Global flags, so a
+// second secret on one line is not left readable beside the first. Two
+// deliberate differences, both toward masking more:
+//   - url-with-credentials has no mailto:/tel: skip (issue #168). The tripwire
+//     skips those to stop blocking pushes on mangled mail links; here
+//     over-masking one costs nothing.
+//   - netrc-record masks everywhere. The tripwire steps aside in markdown
+//     files, where documentation shows such records; a receipt is a check's
+//     output, not a document, so there is no prose to spare.
+// secret-assignment carries the tripwire's hide rule, so only the value is
+// masked and the key name, the operator and both quotes stay readable.
 const RECEIPT_SECRET_PATTERNS = [
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----/g,
-  /\bAKIA[0-9A-Z]{16}\b/g,
-  /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g,
-  /\bsk-[A-Za-z0-9_-]{20,}\b/g,
-  /\bAIza[0-9A-Za-z\-_]{35}\b/g,
-  /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[0-9a-f]{32}\b/gi,
-  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g,
-  /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@'"]+:[^\s/:@'"]+@[^\s/]+/gi
+  { name: 'private-key-block', re: /-----BEGIN [A-Z ]*PRIVATE KEY-----/g },
+  { name: 'aws-access-key', re: /\bAKIA[0-9A-Z]{16}\b/g },
+  { name: 'github-token', re: /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g },
+  { name: 'openai-key', re: /\bsk-[A-Za-z0-9_-]{20,}\b/g },
+  { name: 'google-api-key', re: /\bAIza[0-9A-Za-z\-_]{35}\b/g },
+  { name: 'fal-key', re: /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[0-9a-f]{32}\b/gi },
+  { name: 'slack-token', re: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g },
+  { name: 'gitlab-pat', re: /\bglpat-[A-Za-z0-9_-]{20,}\b/g },
+  { name: 'gitlab-token', re: /\b(?:gldt|glrt|glsoat|glptt|glcbt)-[A-Za-z0-9_-]{20,}\b/g },
+  { name: 'npm-token', re: /\bnpm_[A-Za-z0-9]{36}\b/g },
+  { name: 'pypi-token', re: /\bpypi-[A-Za-z0-9_-]{16,}\b/g },
+  { name: 'jwt', re: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g },
+  { name: 'netrc-record', re: /\b(?:machine\s+[\w.-]+\s+(?:login\s+\S+\s+)?|login\s+\S+\s+)password\s+(?=\S*[0-9])\S{8,}/gi },
+  { name: 'url-with-credentials', re: /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@'"]+:[^\s/:@'"]+@[^\s/]+/gi },
+  {
+    name: 'secret-assignment',
+    re: /((?:password|passwd|pwd|secret|token|api[_-]?key)["']?\s*[:=]\s*(["']))(?!(?:\$\{[a-z_]\w*\}|\$\{\{\s*[a-z_]\w*(?:\.[a-z_]\w*)*\s*\}\}|(?:[a-z]+[-_])*your(?:[-_][a-z]+)*)\2)(?=[^"']{8,}["']|(?:\\[\s\S]|(?!\2)[^\\]){8,}\2)(?:\\[\s\S]|(?!\2)[^\\])*(\2?)/gi,
+    // The value only: group 1 is the key through the opening quote and group 3
+    // the closing quote (empty when the line ends first).
+    hide: function (m) { return [m.index + m[1].length, m.index + m[0].length - m[3].length]; }
+  }
 ];
+
+// What the page hides and a push never blocks on, kept apart so the list above
+// stays the push checker's. A blocked push stops someone and a hidden value costs
+// little, so these reach further: a key held on one line, as a service account file
+// does, and a PGP block, which the shared pattern never named; and any value after a
+// name holding a secret-sounding word (pass, password, pwd, secret, token, a word
+// ending in _key, credentials, cookie), in any case, quoted or not, with or without
+// spaces around = or :. An unquoted value that reads as code stays readable, so a
+// receipt showing `token = getToken();` still proves its point: one that starts with
+// $ or <, holds a bracket, or has a dot and no digit. The shell's PWD and OLDPWD
+// hold folders, not secrets. A value under 8 characters stays, as in the shared list.
+const RECEIPT_ONLY_PATTERNS = [
+  { name: 'private-key-line', re: /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----.*/g },
+  {
+    name: 'secret-named-value',
+    re: /((?<![\w.-])([\w.-]*?(?:pass(?:word|wd)?|pwd|secret|token|api[_-]?key|[_-]key|credentials?|cookie)[\w.-]*)["']?\s*[:=]\s*)(?:(["'`])(?=(?:\\[\s\S]|(?!\3)[^\\]){8,})((?:\\[\s\S]|(?!\3)[^\\])*)\3?|(?![$<])(?!\S*[()[\]{}])(?=\S*[0-9]|[^\s.]*(?:\s|$))\S{8,})/gi,
+    // The value only: after the operator and any opening quote, up to the closing
+    // quote. Group 2 is the name, group 3 the quote, group 4 a quoted value.
+    hide: function (m) {
+      if (/^(?:old)?pwd$/i.test(m[2])) return [0, 0];
+      const start = m.index + m[1].length + (m[3] ? 1 : 0);
+      return [start, m[3] ? start + m[4].length : m.index + m[0].length];
+    }
+  }
+];
+// A private key's body is plain base64 no pattern can tell from other text, so
+// loadReceipt hides each line from a BEGIN line through its END line.
+const KEY_BEGIN = /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----/;
+const KEY_END = /-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----/;
+
+// Masks one receipt line the way mask() in pre-push-check.js does: every
+// pattern reads the ORIGINAL line and marks the characters it hides (all but a
+// match's first 4 or, under a hide rule, the value alone), so one pattern's
+// rewrite never changes what the next one sees. Each hidden run prints as
+// [redacted]. Returns the masked line and how many matches it hid.
+function maskReceiptLine(line) {
+  const hidden = new Array(line.length).fill(false);
+  let count = 0;
+  RECEIPT_SECRET_PATTERNS.concat(RECEIPT_ONLY_PATTERNS).forEach(function (p) {
+    for (const m of line.matchAll(p.re)) {
+      const span = p.hide ? p.hide(m) : [m.index + 4, m.index + m[0].length];
+      if (span[1] <= span[0]) continue;
+      count += 1;
+      for (let i = span[0]; i < span[1]; i++) hidden[i] = true;
+    }
+  });
+  if (!count) return { line: line, count: 0 };
+  let out = '';
+  for (let i = 0; i < line.length; i++) {
+    if (!hidden[i]) out += line[i];
+    else if (i === 0 || !hidden[i - 1]) out += '[redacted]';
+  }
+  return { line: out, count: count };
+}
 
 // Returns null when the file may be read, else one short reason. The folder is
 // judged through realpath on both sides (underRoot), so a symlink inside it
@@ -1237,6 +1314,15 @@ function receiptFileProblem(p) {
 function loadReceipt(f) {
   const r = f.receipt;
   if (!r || typeof r !== 'object') return;
+
+  // The page prints the check above its output, and a check for a hardcoded key
+  // often names that key, so the command is masked like its output, carried or not.
+  const typedCmd = r.cmd;
+  if (typeof r.cmd === 'string') {
+    const masked = maskReceiptLine(r.cmd);
+    r.cmd = masked.line;
+    if (masked.count) reviewNotes.push('receipt for ' + (f.id || '?') + ': ' + masked.count + ' secret-shaped token(s) redacted from its command before rendering');
+  }
 
   // A finding carried forward from the previous page arrives in rendered form:
   // its stdout is what the run that produced it read off disk, and there is no
@@ -1277,7 +1363,7 @@ function loadReceipt(f) {
     // The runner saves raw stdout, but a wrapped capture may already carry the
     // command line. Rendering ours on top of theirs echoes it twice, which is
     // exactly what an unedited terminal dump looks like. Drop the duplicate.
-    if (lines.length && r.cmd && lines[0].replace(/^\$\s*/, '').trim() === String(r.cmd).trim()) {
+    if (lines.length && typedCmd && lines[0].replace(/^\$\s*/, '').trim() === String(typedCmd).trim()) {
       lines = lines.slice(1);
     }
     // The runner appends "exit N" as the file's last line. It is the machine's
@@ -1296,11 +1382,18 @@ function loadReceipt(f) {
       if (exitLine[1].trim()) lines[lines.length - 1] = exitLine[1]; else lines.pop();
     }
     let redacted = 0;
+    let inKey = false;
     const kept = lines.slice(0, REVIEW_CAPS.receiptLines)
       .map(function (l) {
-        RECEIPT_SECRET_PATTERNS.forEach(function (re) {
-          l = l.replace(re, function (m) { redacted += 1; return m.slice(0, 4) + '[redacted]'; });
-        });
+        if (inKey) {
+          inKey = !KEY_END.test(l);
+          redacted += 1;
+          return '[redacted]';
+        }
+        inKey = KEY_BEGIN.test(l) && !KEY_END.test(l);
+        const masked = maskReceiptLine(l);
+        redacted += masked.count;
+        l = masked.line;
         return l.length > REVIEW_CAPS.receiptCols ? l.slice(0, REVIEW_CAPS.receiptCols - 1) + '…' : l;
       });
     if (redacted) {
@@ -1680,9 +1773,84 @@ function markCycleChanged(data, prior, branch) {
 // the same way. Hyphenated tokens are otherwise matched whole on purpose:
 // `security-audit` must never be resolved by a `security` run
 // (security-audit/SKILL.md).
+//
+// A plan run re-reads only its own plan, though (issue #310): the #300 review
+// would have closed three findings the #293 plan still owed by listing the
+// plan lens. So the payload names the plan it seeded from in `mustCheckPlan`,
+// the renderer stamps that path on each must-check finding the payload brings
+// (`seededFrom`, set here and never taken from a payload), and carryForward
+// closes a carried must-check finding only for the plan it belongs to.
 const SEEDED_SPECIALISTS = ['plan-critic', 'design-critic', 'interaction-pass', 'check-first'];
 function isSeeded(specs) {
   return specs.some(function (sp) { return SEEDED_SPECIALISTS.indexOf(sp) !== -1; });
+}
+
+// The payload's `mustCheckPlan` as { rel, text }: its path from the copy that
+// holds it, with forward slashes (the stamp), and the plan's text (the Source
+// line test). Null, with a note, when it is absent, outside the project or
+// unreadable: a plan the renderer cannot read closes nothing, so every
+// must-check finding is carried as still open. The key on the page is
+// rewritten to `rel`, or dropped when it cannot be used.
+function mustCheckPlanOf(data) {
+  if (data.mustCheckPlan === undefined || data.mustCheckPlan === null) return null;
+  const raw = typeof data.mustCheckPlan === 'string' ? data.mustCheckPlan.trim() : '';
+  delete data.mustCheckPlan;
+  const abs = raw ? path.resolve(WORK_ROOT, raw) : '';
+  let why = null;
+  let text = null;
+  if (!raw) why = 'is not a path';
+  else if (!underRepoRoot(abs)) why = 'names a file outside the project';
+  else {
+    try { text = fs.readFileSync(abs, 'utf-8').replace(/\r\n/g, '\n'); } catch (e) { why = 'names a file that could not be read'; }
+  }
+  if (why) {
+    reviewNotes.push('mustCheckPlan ' + why + ', so it is treated as absent: no must-check finding is stamped or closed by this run');
+    return null;
+  }
+  const root = underRoot(abs, WORK_ROOT) ? WORK_ROOT : REPO_ROOT;
+  const rel = path.relative(path.resolve(root), abs).split(path.sep).join('/');
+  data.mustCheckPlan = rel;
+  return { rel: rel, text: text };
+}
+
+// The finding's Source row, the must-check line as the plan holds it, or ''.
+function sourceLineOf(f) {
+  const row = (Array.isArray(f.fields) ? f.fields : []).find(function (r) {
+    return r && typeof r.label === 'string' && /^source$/i.test(r.label.trim()) && typeof r.value === 'string';
+  });
+  return row ? row.value.trim() : '';
+}
+
+// Why a carried must-check finding stays open, or null when this run closes
+// it: only when the plan lens ran, the run names its plan, and the finding
+// belongs to that plan (its stamp names it, or the plan holds its Source line
+// word for word, which is how a follow-up plan takes over an older plan's
+// open lines). No other lens closes one, merged or not.
+function mustCheckReason(f, planRan, plan) {
+  if (!planRan) return 'mcLens';
+  if (!plan) return 'mcNoPlan';
+  if (f.seededFrom === plan.rel) return null;
+  const source = sourceLineOf(f);
+  if (source && plan.text.indexOf(source) !== -1) return null;
+  return 'mcOther';
+}
+
+// The row a carried must-check finding shows on the page, saying in plain
+// words why it stayed open (review of #310, R15): the reason used to reach
+// only the terminal. The renderer owns the row; carryForward replaces it on
+// every carry, and a payload's own copy is stripped.
+const MUST_CHECK_OPEN_LABEL = 'Still open because';
+function mustCheckOpenRow(f, reason) {
+  let value = 'the plan check did not run this time, and only it can close a must-check item.';
+  if (reason === 'mcNoPlan') value = 'this review named no plan, and only a review that names the plan this item came from can close it.';
+  if (reason === 'mcOther') {
+    value = 'it came from another plan (' + (f.seededFrom ? '<code>' + escapeHtmlText(f.seededFrom) + '</code>' : 'an earlier one') +
+      '), and only a review of that plan, or of a later plan that copies this item, can close it.';
+  }
+  return { label: MUST_CHECK_OPEN_LABEL, value: value };
+}
+function withoutOpenRow(fields) {
+  return (Array.isArray(fields) ? fields : []).filter(function (r) { return !(r && r.label === MUST_CHECK_OPEN_LABEL); });
 }
 
 // Which lenses a finding belongs to: its `specialist` ("code", "code, ux",
@@ -1710,6 +1878,41 @@ function openFindingsWithLabels(data) {
   return out;
 }
 
+// The highest R<n> a payload holds, in any string at any depth: a finding's id,
+// and every number the run's own text names. A split note that says "seeded as
+// R12", or a line of the fixed list, can name a finding that has since left the
+// payload, and a carried finding given that number makes the text point at it.
+// That happened in four reviews, the last on 2026-11-18, so a number the run
+// wrote counts as taken, the same as an id it used. Reading too much only
+// leaves a gap in the carried numbers; reading too little puts a finding under
+// a number that means something else.
+//   - Tags are dropped first, so an image's address or its embedded bytes are
+//     never read as text the page prints. A tag opens only where a letter, a
+//     slash, an exclamation mark or a question mark follows the bracket, as it
+//     does in a browser: "5 < 10, see R7 > 3" is printed as written, and the
+//     wider pattern proseWords() counts with would drop that R7 with the signs
+//     (review of this change, R10).
+//   - A number is a capital R at the start of a word, one to four digits, then
+//     the end of the word: PR223, r40, R12a and R12345 are not finding numbers.
+function highestNamedId(value) {
+  let max = 0;
+  (function walk(v) {
+    if (typeof v === 'string') {
+      const text = v.replace(/<[A-Za-z\/!?][^>]*>/g, ' ');
+      const re = /\bR(\d{1,4})\b/g;
+      let m;
+      while ((m = re.exec(text)) !== null) {
+        if (Number(m[1]) > max) max = Number(m[1]);
+      }
+    } else if (Array.isArray(v)) {
+      v.forEach(walk);
+    } else if (v && typeof v === 'object') {
+      Object.keys(v).forEach(function (k) { walk(v[k]); });
+    }
+  })(value);
+  return max;
+}
+
 // Merge by lens (issue #162, R18). The standing page is the repository's open
 // findings, and a direct single-lens run (/review-code) sees only its own
 // lens. Replacing the page with that would report every other lens's open
@@ -1726,14 +1929,21 @@ function openFindingsWithLabels(data) {
 // `reviewedFiles`, and a finding from a lens that ran is resolved only when its
 // file is in that list. One on an unreviewed file, or with no file to match,
 // is carried like one from a lens that did not run. Seeded must-check findings
-// are the exception while the plan lens runs: they are re-read from the plan
-// every orchestrated run, file or no file. A payload with `lenses` and no
+// follow their own rule, file or no file (mustCheckReason above, issue #310):
+// they close only when the plan lens runs and the run names (`plan`, from
+// mustCheckPlanOf) the plan they belong to; any other run carries them. A
+// finding with no file on a full check is the other exception: it looks at the
+// project rather than a list of files and raises the finding again if it still
+// holds, so nothing else would ever end it. `completeness` and `operations` are
+// the rows only a full check sets. A payload with `lenses` and no
 // `reviewedFiles` (a project's own command written before the key) resolves by
 // lens alone, as before, and says so on stderr.
-function carryForward(data, prior) {
+function carryForward(data, prior, plan) {
   if (!Array.isArray(data.lenses) || !data.lenses.length) return;
   const lenses = data.lenses.map(function (l) { return String(l).toLowerCase().trim(); }).filter(Boolean);
   const scoped = Array.isArray(data.reviewedFiles);
+  const fullCheck = lenses.indexOf('completeness') !== -1 || lenses.indexOf('operations') !== -1;
+  const planRan = lenses.indexOf('plan') !== -1;
   // Said whenever the list is missing, before the previous page is even read:
   // this note is how a caller's missing list shows, so it cannot wait for a
   // finding that happens to resolve (review of the #219 cycle, R4).
@@ -1752,24 +1962,33 @@ function carryForward(data, prior) {
   openFindings(data).forEach(function (f) { present[stableFindingKey(f)] = true; });
 
   const carried = [];
-  const why = { lens: 0, file: 0, nofile: 0 };
+  const why = { lens: 0, file: 0, nofile: 0, mcLens: 0, mcNoPlan: 0, mcOther: 0 };
   openFindingsWithLabels(prior.data).forEach(function (item) {
     const specs = specialistsOf(item.f, item.label);
     const key = stableFindingKey(item.f);
     // A finding no lens can be read from is carried rather than resolved: the
     // page never reports as done what it cannot attribute to a lens that ran.
-    const ran = specs.some(function (sp) { return lenses.indexOf(sp) !== -1; });
-    let reason = ran ? null : 'lens';
-    if (ran && scoped && !(isSeeded(specs) && lenses.indexOf('plan') !== -1)) {
-      const rel = item.f.file && typeof item.f.file.relPath === 'string' ? normRelPath(item.f.file.relPath) : '';
-      if (!rel) reason = 'nofile';
-      else if (!reviewed[rel]) reason = 'file';
+    // The copy below keeps the finding's own seededFrom, older stamp or none:
+    // a run that carries a finding never stamps it.
+    let reason = null;
+    if (isSeeded(specs)) reason = mustCheckReason(item.f, planRan, plan);
+    else {
+      const ran = specs.some(function (sp) { return lenses.indexOf(sp) !== -1; });
+      reason = ran ? null : 'lens';
+      if (ran && scoped) {
+        const rel = item.f.file && typeof item.f.file.relPath === 'string' ? normRelPath(item.f.file.relPath) : '';
+        if (!rel) { if (!fullCheck) reason = 'nofile'; }
+        else if (!reviewed[rel]) reason = 'file';
+      }
     }
     if (!reason) return;
     if (present[key]) return;
     const copy = JSON.parse(JSON.stringify(item.f));
     delete copy.isNew; delete copy.demoted; delete copy._key;
     copy.carried = true;
+    if (reason === 'mcLens' || reason === 'mcNoPlan' || reason === 'mcOther') {
+      copy.fields = withoutOpenRow(copy.fields).concat(mustCheckOpenRow(copy, reason));
+    }
     present[key] = true;
     why[reason] += 1;
     carried.push(copy);
@@ -1780,11 +1999,9 @@ function carryForward(data, prior) {
   // "fix R1" would point at two things. Carried findings continue the sequence
   // after this run's last number (review of the #162 cycle, R9). The key, not
   // the id, is a finding's identity across runs, so renumbering loses nothing.
-  let maxId = 0;
-  openFindings(data).concat(auditedFindings(data)).forEach(function (f) {
-    const m = /^R(\d+)$/.exec(String(f.id || ''));
-    if (m && Number(m[1]) > maxId) maxId = Number(m[1]);
-  });
+  // "Last number" is the highest one anywhere in the payload, not only among
+  // its ids: highestNamedId() says why.
+  const maxId = highestNamedId(data);
   carried.forEach(function (f, i) { f.id = 'R' + (maxId + 1 + i); });
 
   if (Array.isArray(data.groups)) data.groups.push({ label: '', findings: carried });
@@ -1810,6 +2027,9 @@ function carryForward(data, prior) {
   if (why.lens) reasons.push(why.lens + ' from lenses this run did not check (' + lenses.join(', ') + ' ran)');
   if (why.file) reasons.push(why.file + ' on files it did not review');
   if (why.nofile) reasons.push(why.nofile + ' with no file to match against reviewedFiles');
+  if (why.mcLens) reasons.push(why.mcLens + ' must-check finding(s), which only the plan check closes, and it did not run');
+  if (why.mcNoPlan) reasons.push(why.mcNoPlan + ' must-check finding(s), because the payload names no mustCheckPlan, and only a run that names the plan a finding came from closes it');
+  if (why.mcOther) reasons.push(why.mcOther + ' must-check finding(s) from another plan than ' + plan.rel);
   reviewNotes.push('carried ' + carried.length + ' open finding(s) forward: ' + reasons.join(', '));
 }
 
@@ -1884,9 +2104,11 @@ if (opts.shell === 'review') {
   // Three flags are the renderer's to set and never the payload's. A payload
   // that arrives carrying them is stripped before anything reads them, or
   // `carried: true` beside an inline stdout would walk straight past the
-  // receipt guard.
+  // receipt guard. The must-check stamp `seededFrom` (issue #310) is the
+  // renderer's too, set below from mustCheckPlan alone.
   openFindings(parsed).concat(auditedFindings(parsed)).forEach(function (f) {
-    delete f.carried; delete f.isNew; delete f.demoted;
+    delete f.carried; delete f.isNew; delete f.demoted; delete f.seededFrom;
+    if (Array.isArray(f.fields)) f.fields = withoutOpenRow(f.fields);
   });
   // The shell lets `specialist` default to the group label, but the contract
   // pass collapses the groups into one unlabeled list before the page is
@@ -1899,6 +2121,15 @@ if (opts.shell === 'review') {
       if (f && typeof f === 'object' && !f.specialist) f.specialist = g.label.trim();
     });
   });
+  // Stamp this run's plan on each must-check finding the payload itself
+  // brings (issue #310), after the labels above so a group label counts. A
+  // finding carried from the previous page is added later and keeps its own.
+  const mustCheckPlan = mustCheckPlanOf(parsed);
+  if (mustCheckPlan) {
+    openFindings(parsed).forEach(function (f) {
+      if (isSeeded(specialistsOf(f, ''))) f.seededFrom = mustCheckPlan.rel;
+    });
+  }
   // In stable mode the output path is deterministic, so the page this run is
   // about to replace can be read before it is overwritten. That is the whole
   // memory mechanism: the previous page IS the record of what the reader last
@@ -1908,7 +2139,7 @@ if (opts.shell === 'review') {
   let prior = { state: 'none' };
   if (opts.stable) {
     prior = priorPayload(path.join(pageDir, safeName + '.html'));
-    carryForward(parsed, prior);
+    carryForward(parsed, prior, mustCheckPlan);
   }
   applyReviewContract(parsed);
   if (opts.stable) {

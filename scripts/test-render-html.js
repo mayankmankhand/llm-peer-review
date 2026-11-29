@@ -1639,22 +1639,128 @@ function issue162Tests() {
     finds(island(sd2.html)).length === 1 && finds(island(sd2.html))[0].carried === true &&
     /with no file/.test(sd2.stderr), sd2.stderr.trim());
 
+  // A full check looks at the project, not a list of files, and raises a finding
+  // again if it still holds, so one with no file ends there or nowhere (review
+  // 2026-11-07-133045, R12). The two rows only a full check sets mark it.
+  ['operations', 'completeness'].forEach(function (row) {
+    run('full-' + row, page([finding('R1', { specialist: row }), finding('R2', { specialist: 'security' })]));
+    const full = island(run('full-' + row, page([], { lenses: [row, 'security'], reviewedFiles: ['a.js'] })).html);
+    check('a full check resolves a file-less finding in a row that ran (' + row + ')',
+      finds(full).length === 0 && /2 resolved/.test(full.sinceLast || ''), full.sinceLast);
+  });
+  run('full-carried', page([finding('R1', { specialist: 'plan' })]));
+  const fullOther = island(run('full-carried', page([], { lenses: ['operations'], reviewedFiles: ['a.js'] })).html);
+  check('a full check still carries a file-less finding from a row that did not run',
+    finds(fullOther).length === 1 && finds(fullOther)[0].carried === true, JSON.stringify(finds(fullOther)).slice(0, 200));
+
   // The seeded must-check items (review.md Phase 3) are re-read from the plan
   // on every orchestrated run, so the plan lens running is the evidence, file
-  // or no file. Before #219 their tokens never matched any lens.
+  // or no file. Before #219 their tokens never matched any lens. Since #310
+  // that holds only for the plan the run names in mustCheckPlan: the renderer
+  // stamps each must-check finding a payload brings with it (seededFrom), and
+  // a carried one closes only when it belongs to the plan the run names.
+  const plansDir = path.join(dir, 'plans');
+  fs.mkdirSync(plansDir, { recursive: true });
+  const LINE_A = '- [check] a-1 (step 2): passes, but its record shows the A gap still open.';
+  fs.writeFileSync(path.join(plansDir, 'own.md'), '# Own\n\n## Must-check for review\n- [plan] Step: the own plan line.\n', 'utf-8');
+  fs.writeFileSync(path.join(plansDir, 'A.md'), '# A\n\n## Must-check for review\n' + LINE_A + '\n', 'utf-8');
+  fs.writeFileSync(path.join(plansDir, 'B.md'), '# B\n\n## Must-check for review\n- [plan] Step: a B line only.\n', 'utf-8');
+  fs.writeFileSync(path.join(plansDir, 'C.md'), '# C, the follow-up to A\n\n## Must-check for review\n' + LINE_A + '\n', 'utf-8');
+  function mustCheck(id, specialist, extra) {
+    return finding(id, Object.assign({ specialist: specialist, fields: [{ label: 'Source', value: LINE_A }] }, extra || {}));
+  }
+  const planRun = function (plan, extra) { return Object.assign({ lenses: ['plan'], reviewedFiles: [] }, plan ? { mustCheckPlan: plan } : {}, extra || {}); };
   ['plan-critic', 'design-critic', 'interaction-pass'].forEach(function (tok) {
-    run('seeded-' + tok, page([finding('R1', { specialist: tok })]));
-    const sp = island(run('seeded-' + tok, page([], { lenses: ['plan'], reviewedFiles: [] })).html);
-    check('a ' + tok + ' finding resolves when the plan lens runs (#219)',
+    run('seeded-' + tok, page([finding('R1', { specialist: tok })], { mustCheckPlan: 'plans/own.md' }));
+    const sp = island(run('seeded-' + tok, page([], planRun('plans/own.md'))).html);
+    check('a ' + tok + ' finding resolves when the plan lens runs on its own plan (#219, #310)',
       finds(sp).length === 0 && /1 resolved/.test(sp.sinceLast || ''), sp.sinceLast);
   });
   // The findings /review seeds from a plan's tally and its [check] lines
   // (#231) carry `check-first` and are re-read from the plan the same way, so
-  // the plan lens running resolves them too; without it they were carried forever.
-  run('seeded-check-first', page([finding('R1', { specialist: 'check-first' })]));
-  const cf = island(run('seeded-check-first', page([], { lenses: ['plan'], reviewedFiles: [] })).html);
-  check('a check-first finding resolves when the plan lens runs (#231)',
+  // the plan lens running on their own plan resolves them too.
+  run('seeded-check-first', page([finding('R1', { specialist: 'check-first' })], { mustCheckPlan: 'plans/own.md' }));
+  const cf = island(run('seeded-check-first', page([], planRun('plans/own.md'))).html);
+  check('a check-first finding resolves when the plan lens runs on its own plan (#231, #310)',
     finds(cf).length === 0 && /1 resolved/.test(cf.sinceLast || ''), cf.sinceLast);
+
+  // 310: the #300 review nearly closed three findings from the #293 plan by
+  // listing the plan lens for a run that read only the #300 plan.
+  const stamped = island(run('mc-other', page([mustCheck('R1', 'check-first')], planRun('plans/A.md'))).html);
+  const other = run('mc-other', page([], planRun('plans/B.md')));
+  const otherD = island(other.html);
+  check('310: a must-check finding from another plan stays open when the plan check runs',
+    finds(stamped)[0] && finds(stamped)[0].seededFrom === 'plans/A.md' &&
+    finds(otherD).length === 1 && finds(otherD)[0].carried === true && finds(otherD)[0].seededFrom === 'plans/A.md' &&
+    /still open/.test(otherD.sinceLast || '') && !/resolved/.test(otherD.sinceLast || '') && /another plan/.test(other.stderr),
+    JSON.stringify([finds(stamped)[0] && finds(stamped)[0].seededFrom, otherD.sinceLast, other.stderr.trim()]));
+
+  run('mc-noplan', page([mustCheck('R1', 'plan-critic')], planRun('plans/A.md')));
+  const noplan = run('mc-noplan', page([], planRun(null)));
+  const noplanD = island(noplan.html);
+  check('310: with no plan named a must-check finding stays open and a note says why',
+    finds(noplanD).length === 1 && finds(noplanD)[0].carried === true && !/resolved/.test(noplanD.sinceLast || '') &&
+    /mustCheckPlan/.test(noplan.stderr), JSON.stringify([noplanD.sinceLast, noplan.stderr.trim()]));
+
+  // An unstamped finding (seeded before #310, or by a run that named no plan)
+  // belongs to whichever plan still holds its Source line word for word.
+  run('mc-unstamped', page([mustCheck('R1', 'check-first')]));
+  const underB = island(run('mc-unstamped', page([], planRun('plans/B.md'))).html);
+  const underA = island(run('mc-unstamped', page([], planRun('plans/A.md'))).html);
+  check('310: an older finding with no stamp belongs to the plan that holds its source line',
+    finds(underB).length === 1 && finds(underB)[0].carried === true && !finds(underB)[0].seededFrom &&
+    finds(underA).length === 0 && /1 resolved/.test(underA.sinceLast || ''),
+    JSON.stringify([underB.sinceLast, underA.sinceLast]));
+
+  run('mc-merged', page([mustCheck('R1', 'security, check-first', { file: { relPath: 'a.js' } })], planRun('plans/A.md')));
+  const merged = island(run('mc-merged', page([], { lenses: ['security'], reviewedFiles: ['a.js'], mustCheckPlan: 'plans/B.md' })).html);
+  check('310: a merged finding with a must-check source is not closed by its other lens',
+    finds(merged).length === 1 && finds(merged)[0].carried === true, merged.sinceLast);
+
+  run('mc-twice', page([finding('R1', { specialist: 'check-first', fields: [{ label: 'Source', value: '- [check] z-9 (step 1): a line no plan here holds.' }] })]));
+  run('mc-twice', page([], planRun('plans/A.md')));
+  const twice = island(run('mc-twice', page([], planRun('plans/A.md'))).html);
+  check('310: a run that carries a finding never stamps it',
+    finds(twice).length === 1 && finds(twice)[0].carried === true && finds(twice)[0].seededFrom === undefined,
+    JSON.stringify(finds(twice)).slice(0, 300));
+
+  run('mc-followup', page([mustCheck('R1', 'check-first')], planRun('plans/A.md')));
+  const followup = island(run('mc-followup', page([], planRun('plans/C.md'))).html);
+  check('310: a stamped finding closes under a follow-up plan that copied its source line',
+    finds(followup).length === 0 && /1 resolved/.test(followup.sinceLast || ''), followup.sinceLast);
+
+  const smuggledStamp = island(run('mc-smuggle', page([mustCheck('R1', 'check-first', { seededFrom: 'plans/B.md' })], planRun('plans/A.md'))).html);
+  const bare = island(run('mc-smuggle-bare', page([mustCheck('R1', 'check-first', { seededFrom: 'plans/B.md' })])).html);
+  check('310: the stamp is the renderer\'s: a payload\'s own seededFrom is replaced, or dropped with no plan named',
+    finds(smuggledStamp)[0].seededFrom === 'plans/A.md' && finds(bare)[0].seededFrom === undefined,
+    JSON.stringify([finds(smuggledStamp)[0].seededFrom, finds(bare)[0].seededFrom]));
+
+  // Review of #310, R7: a named plan the renderer cannot use (outside the
+  // project, or unreadable) is treated as absent: it stamps nothing, closes
+  // nothing, leaves no key on the page, and says so on stderr.
+  const mcOutside = run('mc-outside', page([mustCheck('R1', 'check-first')], planRun('../outside-plan.md')));
+  const outsideD = island(mcOutside.html);
+  check('310 review: a named plan outside the project is treated as absent',
+    finds(outsideD)[0] && finds(outsideD)[0].seededFrom === undefined && outsideD.mustCheckPlan === undefined &&
+    /mustCheckPlan names a file outside the project, so it is treated as absent/.test(mcOutside.stderr),
+    JSON.stringify([finds(outsideD)[0] && finds(outsideD)[0].seededFrom, outsideD.mustCheckPlan, mcOutside.stderr.trim()]));
+  run('mc-unreadable', page([mustCheck('R1', 'check-first')], planRun('plans/A.md')));
+  const unreadable = run('mc-unreadable', page([], planRun('plans/no-such-plan.md')));
+  const unreadableD = island(unreadable.html);
+  check('310 review: an unreadable named plan is treated as absent, so a carried finding stays open',
+    finds(unreadableD).length === 1 && finds(unreadableD)[0].carried === true && unreadableD.mustCheckPlan === undefined &&
+    /mustCheckPlan names a file that could not be read, so it is treated as absent/.test(unreadable.stderr),
+    JSON.stringify([unreadableD.sinceLast, unreadable.stderr.trim()]));
+
+  // Review of #310, R15: the reason a must-check finding stayed open reached
+  // only the terminal; the page now says it on the finding, once per carry.
+  const whyRow = function (f) { return (f && Array.isArray(f.fields) ? f.fields : []).filter(function (r) { return r && r.label === 'Still open because'; }); };
+  const otherRows = whyRow(finds(otherD)[0]);
+  const twiceRows = whyRow(finds(twice)[0]);
+  check('310 review: a carried must-check finding says on the page why it stayed open',
+    otherRows.length === 1 && /another plan/.test(otherRows[0].value) && otherRows[0].value.indexOf('plans/A.md') !== -1 &&
+    twiceRows.length === 1 && whyRow(finds(noplanD)[0]).length === 1,
+    JSON.stringify([otherRows, twiceRows, whyRow(finds(noplanD)[0])]));
 
   // security-audit has its own token on purpose (security-audit/SKILL.md): a
   // small security pass must never resolve a whole-repo audit finding.
@@ -1729,6 +1835,77 @@ function cycle162ReviewTests() {
     new Set(cbFinds.map(function (f) { return f.id; })).size === cbFinds.length,
     cbFinds.map(function (f) { return f.id + (f.carried ? '(carried)' : ''); }).join(' '));
 
+  // --- Named numbers: a carried finding never takes a number this run's payload names ---
+  // Four reviews, the last on 2026-11-18, published or nearly published a page
+  // whose text pointed at the wrong finding: a split note ending "(seeded as
+  // R12)", or a line of the fixed list, named a finding that had since left
+  // the payload, the carried findings were numbered from the highest id still
+  // in it, and one of them landed on the named number. Each case below renders
+  // a first page with one finding from another lens, then a second page from
+  // the code lens alone, and reads the number the carried finding was given.
+  const carriedIdOf = function (name, second) {
+    run(name, { title: 'T', groups: [{ label: 'ux', findings: [finding('R1', { specialist: 'ux', file: { relPath: 'b.css' } })] }] });
+    const c = finds(island(run(name, Object.assign({ title: 'T', lenses: ['code'] }, second)).html))
+      .filter(function (f) { return f.carried; });
+    return c.length === 1 ? c[0].id : 'carried ' + c.length;
+  };
+  const ownFinding = function (extra) {
+    return finding('R1', Object.assign({ specialist: 'code', file: { relPath: 'a.js' } }, extra || {}));
+  };
+  const ownGroup = function (extra) { return [{ label: 'code', findings: [ownFinding(extra)] }]; };
+
+  const afterSplit = carriedIdOf('named-split', { groups: ownGroup().concat([{ label: 'Audited out', findings: [
+    finding('R2', { specialist: 'code', fields: [
+      { label: 'Double-check verdict', value: 'REFUTED' },
+      { label: 'Split note', value: 'a narrower claim holds (seeded as R3)' }] })] }]) });
+  check('named numbers: a carried finding never takes the number a split note names',
+    afterSplit === 'R4', 'the carried finding is ' + afterSplit + '; the note names R3, so R4 is the first free number');
+
+  // One render per slot, the slot alone naming R7: a slot the walk skipped
+  // would leave its carried finding at R2, and the detail names that slot.
+  const slots = {
+    bottomLine: { bottomLine: ['R7 was the one that mattered.'], groups: ownGroup() },
+    disposition: { disposition: '1 raised, R7 fixed.', groups: ownGroup() },
+    alreadyFixed: { alreadyFixed: ['R7: the stale link was fixed.'], groups: ownGroup() },
+    couldNotCheck: { couldNotCheck: ['R7 could not be checked again.'], groups: ownGroup() },
+    looksGood: { looksGood: ['The fix for R7 reads well.'], groups: ownGroup() },
+    topIssues: { topIssues: { block: [], warn: ['R7 (a.js:1 - a thing)'], suggest: [] }, groups: ownGroup() },
+    subtitle: { subtitle: 'Covers R7.', groups: ownGroup() },
+    summary: { summary: [{ label: 'Fixed', value: 'R7' }], groups: ownGroup() },
+    what: { groups: ownGroup({ what: 'Should fix. This breaks what R7 fixed.' }) },
+    context: { groups: ownGroup({ context: 'It fires where R7 did.' }) },
+    fix: { groups: ownGroup({ fix: 'One line, the same as R7.' }) },
+    fields: { groups: ownGroup({ fields: [{ label: 'Proof', value: 'the check for R7 printed 0' }] }) }
+  };
+  const missed = Object.keys(slots).map(function (slot) {
+    const id = carriedIdOf('named-' + slot.toLowerCase(), slots[slot]);
+    return id === 'R8' ? '' : slot + ' gave ' + id;
+  }).filter(Boolean);
+  check('named numbers: every text slot of the payload counts',
+    missed.length === 0, missed.join(', '));
+
+  // What does not count: a number inside a tag (an image address is not text
+  // the page prints), a run of more than four digits, a letter before the R,
+  // and a lowercase r. Beside them the same payload names R7 in plain text, so
+  // a walk that reads nothing fails here too, not only one that reads too much.
+  const afterNoise = carriedIdOf('named-noise', {
+    bottomLine: ['R7 is the one to read.', 'Also PR223, r40 and R12345 came up.'],
+    groups: ownGroup({ fields: [{ label: 'Screenshot', value: '<img src="shots/R99.png" alt="R98">' }] }) });
+  check('named numbers: text inside a tag and a long digit run do not count',
+    afterNoise === 'R8', 'the carried finding is ' + afterNoise + '; R8 means only the plain R7 was read');
+
+  // A less-than sign in a sentence is not a tag. A browser prints
+  // "5 < 10, see R7 > 3" as it is written, so that R7 is a number the reader
+  // sees and a carried finding has to stay clear of it. A tag opens only where
+  // a letter, a slash, an exclamation mark or a question mark follows the
+  // bracket. The image beside it is a real tag, so a reader that stopped
+  // dropping tags altogether fails here too (review of this change, R10).
+  const afterPlainSign = carriedIdOf('named-plain-sign', {
+    bottomLine: ['It holds when 5 < 10, see R7 > 3 for the rest.'],
+    groups: ownGroup({ fields: [{ label: 'Screenshot', value: '<img src="shots/R99.png" alt="R98">' }] }) });
+  check('named numbers: a plain less-than sign does not hide a number',
+    afterPlainSign === 'R8', 'the carried finding is ' + afterPlainSign + '; R8 means the R7 between the two signs was read and the image tag was not');
+
   // --- R13: an exit line glued to output that ended without a newline ---
   const glued = path.join(rdir, 'glued.txt');
   fs.writeFileSync(glued, 'xexit 3\n', 'utf-8');
@@ -1757,6 +1934,166 @@ function cycle162ReviewTests() {
   check('a secret-shaped token in a receipt is redacted before it reaches the page',
     lk.html.indexOf(fakeKey) === -1 && /redacted/.test(finds(island(lk.html))[0].receipt.stdout.join('\n')) && /redacted/.test(lk.stderr),
     lk.stderr.trim());
+
+  // --- harness report check: the page masker carries all 15 push-checker patterns ---
+  // The masker had fallen to 8 of the push checker's 15 patterns, though its
+  // comment said to update both together. The names are pinned here as literals,
+  // never read from the code checked, so a pattern added to either list fails
+  // this until the other list and the samples below catch up.
+  const SECRET_NAMES = ['private-key-block', 'aws-access-key', 'github-token', 'openai-key',
+    'google-api-key', 'fal-key', 'slack-token', 'gitlab-pat', 'gitlab-token', 'npm-token',
+    'pypi-token', 'jwt', 'netrc-record', 'url-with-credentials', 'secret-assignment'];
+  const listNames = function (rel, decl) {
+    const src = fs.readFileSync(path.join(REPO, rel), 'utf-8');
+    const start = src.indexOf(decl);
+    const end = start === -1 ? -1 : src.indexOf('\n];', start);
+    if (end === -1) return [];
+    return (src.slice(start, end).match(/name: ["'][a-z-]+["']/g) || []).map(function (s) { return s.slice(7, -1); });
+  };
+  const maskerNames = listNames('.claude/scripts/render-html.js', 'const RECEIPT_SECRET_PATTERNS = [');
+  const checkerNames = listNames('.claude/scripts/pre-push-check.js', 'const PATTERNS = [');
+  check('masker: the page masker and the push checker name the same 15 patterns',
+    maskerNames.join() === SECRET_NAMES.join() && checkerNames.join() === SECRET_NAMES.join(),
+    'page masker: ' + (maskerNames.join(', ') || 'no names') + ' | push checker: ' + checkerNames.join(', '));
+
+  // One sample per pattern, each assembled at run time from pieces, so this file
+  // carries nothing the push checker would flag (a fixture has to dodge every
+  // pattern in the scanner, not just its own). `hide` is the part of each sample
+  // that must not reach the page.
+  const SECRET_SAMPLES = {
+    'private-key-block': { text: ['-----BEGIN RSA', 'PRIVATE KEY-----'].join(' '), hide: 'RSA PRIVATE KEY' },
+    'aws-access-key': { text: ['AK', 'IAQWERTYUIOPASDFGH'].join(''), hide: 'QWERTYUIOPASDFGH' },
+    'github-token': { text: ['gh', 'p_', 'GithubBody', 'x'.repeat(26)].join(''), hide: 'GithubBody' },
+    'openai-key': { text: ['sk', 'OpenaiBody' + 'y'.repeat(20)].join('-'), hide: 'OpenaiBody' },
+    'google-api-key': { text: ['AI', 'za', 'GoogleBody', 'z'.repeat(25)].join(''), hide: 'GoogleBody' },
+    'fal-key': { text: ['0123abcd-4567-89ab-cdef-0123456789ab', 'fa1'.repeat(10) + 'fa'].join(':'), hide: 'fa1fa1fa1fa1' },
+    'slack-token': { text: ['xo', 'xb-', 'SlackBody', '1'.repeat(10)].join(''), hide: 'SlackBody' },
+    'gitlab-pat': { text: ['gl', 'pat-', 'GitlabPatBody', '2'.repeat(10)].join(''), hide: 'GitlabPatBody' },
+    'gitlab-token': { text: ['gl', 'dt-', 'GitlabDeployBody', '3'.repeat(8)].join(''), hide: 'GitlabDeployBody' },
+    'npm-token': { text: ['np', 'm_', 'NpmBody', '4'.repeat(29)].join(''), hide: 'NpmBody' },
+    'pypi-token': { text: ['py', 'pi-', 'PypiBody', '5'.repeat(10)].join(''), hide: 'PypiBody' },
+    'jwt': { text: ['ey' + 'JhJwtHeader00', 'ey' + 'JpJwtPayload00', 'JwtSignature00'].join('.'), hide: 'JwtPayload00' },
+    'netrc-record': { text: ['machine', 'example.com', 'login', 'alice', 'pass' + 'word', 'NetrcPass9'].join(' '), hide: 'NetrcPass9' },
+    'url-with-credentials': { text: ['https', '//alice:UrlPass77@example.com/x'].join(':'), hide: 'UrlPass77' },
+    'secret-assignment': { text: ['pass', 'word="AssignValue99"'].join(''), hide: 'AssignValue99' }
+  };
+  // A page keeps only the first 6 lines of a receipt, so the 15 samples travel
+  // three to a line: 5 lines, every one of them on the page, and each line also
+  // proves a second and third secret on one line are masked beside the first.
+  // The private key goes last, because everything after a BEGIN line is hidden.
+  const sampleOrder = SECRET_NAMES.slice(1).concat(SECRET_NAMES[0]);
+  const sampleLines = [];
+  for (let i = 0; i < sampleOrder.length; i += 3) {
+    sampleLines.push(sampleOrder.slice(i, i + 3).map(function (n) {
+      return SECRET_SAMPLES[n] ? SECRET_SAMPLES[n].text : 'no-sample-for-' + n;
+    }).join('  '));
+  }
+  const allSecrets = path.join(rdir, 'all-secrets.txt');
+  fs.writeFileSync(allSecrets, sampleLines.join('\n') + '\nexit 0\n', 'utf-8');
+  const as = run('allsecrets', { title: 'T', groups: [{ label: 'code', findings: [
+    finding('R1', { receipt: { cmd: 'grep -r KEY .', stdoutFile: allSecrets } })] }] });
+  const asFound = finds(island(as.html))[0];
+  const asOut = asFound && asFound.receipt ? asFound.receipt.stdout.join('\n') : '';
+  const leaked = SECRET_NAMES.filter(function (n) { return !SECRET_SAMPLES[n] || as.html.indexOf(SECRET_SAMPLES[n].hide) !== -1; });
+  check('masker: all 15 push-checker patterns are hidden on the page',
+    leaked.length === 0 && (asOut.match(/\[redacted\]/g) || []).length >= SECRET_NAMES.length,
+    'left readable, or with no sample: ' + (leaked.join(', ') || 'none') + ' | redacted runs: ' + (asOut.match(/\[redacted\]/g) || []).length);
+
+  // The names alone let a pattern change in one list and not the other (review
+  // 2026-11-07-133045, R27), so the two sources are held together too. The one
+  // difference is the masker's broader url-with-credentials, on purpose.
+  const listSources = function (rel, decl) {
+    const src = fs.readFileSync(path.join(REPO, rel), 'utf-8');
+    const start = src.indexOf(decl);
+    const out = {};
+    src.slice(start, src.indexOf('\n];', start)).split(/\bname: ["']/).slice(1).forEach(function (chunk) {
+      const m = /^([a-z-]+)["'][\s\S]*?\bre: \/(.*)\/[a-z]*[, ]/.exec(chunk);
+      if (m) out[m[1]] = m[2];
+    });
+    return out;
+  };
+  const maskerSources = listSources('.claude/scripts/render-html.js', 'const RECEIPT_SECRET_PATTERNS = [');
+  const checkerSources = listSources('.claude/scripts/pre-push-check.js', 'const PATTERNS = [');
+  const sourcesDiffer = SECRET_NAMES.filter(function (n) { return !maskerSources[n] || maskerSources[n] !== checkerSources[n]; });
+  check('masker: the two lists hold the same patterns, the broader url-with-credentials apart',
+    sourcesDiffer.join() === 'url-with-credentials', 'differ: ' + sourcesDiffer.join(', '));
+
+  // The page prints the check above its output, and a check for a hardcoded key
+  // often names that key (review 2026-11-07-133045, R5).
+  const plainOut = path.join(rdir, 'plain.txt');
+  fs.writeFileSync(plainOut, 'src/a.js:3\nexit 0\n', 'utf-8');
+  const cmdKey = run('cmdkey', { title: 'T', groups: [{ label: 'code', findings: [
+    finding('R1', { receipt: { cmd: 'grep -n ' + fakeKey + ' src/a.js', stdoutFile: plainOut } })] }] });
+  const cmdShown = finds(island(cmdKey.html))[0].receipt.cmd || '';
+  check('masker: a secret in the check command is hidden too',
+    cmdKey.html.indexOf(fakeKey) === -1 && /^grep -n .*\[redacted\] src\/a\.js$/.test(cmdShown) && /redacted/.test(cmdKey.stderr), cmdShown);
+
+  // An environment file has no quotes, and only known key shapes were hidden
+  // (review 2026-11-07-133045, R6). Two tries each failed a fresh check on shapes
+  // it listed, so the owner asked for a third, judged on exactly those shapes.
+  // Code that only names a secret stays readable. A page keeps six lines.
+  const envFile = path.join(rdir, 'env.txt');
+  const envRun = function (lines) {
+    fs.writeFileSync(envFile, lines.join('\n') + '\nexit 0\n', 'utf-8');
+    const found = finds(island(run('env', { title: 'T', groups: [{ label: 'code', findings: [
+      finding('R1', { receipt: { cmd: 'grep KEY .env', stdoutFile: envFile } })] }] }).html))[0];
+    return found && found.receipt ? found.receipt.stdout : [];
+  };
+  const envCases = [
+    ['API_KEY=abcd1234efgh5678', 'API_KEY=[redacted]'],
+    ['DB_PASSWORD=hunter2hunter2', 'DB_PASSWORD=[redacted]'],
+    ['token: abcd1234efgh5678', 'token: [redacted]'],
+    ['SESSION_SECRET=onlylettershere', 'SESSION_SECRET=[redacted]'],
+    ['DB_PASSWORD=pa$$w0rd123456', 'DB_PASSWORD=[redacted]'],
+    ['SECRET=abc$defghijkl9', 'SECRET=[redacted]'],
+    ['DB_PASSWORD=ab<cdefgh12345', 'DB_PASSWORD=[redacted]'],
+    ['password=letmeinplease', 'password=[redacted]'],
+    ['api_key=abcdefghijkl', 'api_key=[redacted]'],
+    ['PRIVATE_KEY=abcdefghijkl', 'PRIVATE_KEY=[redacted]'],
+    ['SECRET_KEY = abcd1234efgh5678', 'SECRET_KEY = [redacted]'],
+    ["DB_PASSWORD=ab'cdefghijklmnop", 'DB_PASSWORD=[redacted]'],
+    ['DB_PASSWORD=ab"cdefghijklmnop', 'DB_PASSWORD=[redacted]'],
+    ['API_KEY=abc`defghijklmnop', 'API_KEY=[redacted]'],
+    ["DB_PASSWORD=abcdefghij'klmnop", 'DB_PASSWORD=[redacted]'],
+    ['secret_key=abcd1234efgh5678', 'secret_key=[redacted]'],
+    ['aws_secret_access_key = wJalrXUtnFEMI/K7MDENG', 'aws_secret_access_key = [redacted]'],
+    ['db_password_prod=hunter2hunter2', 'db_password_prod=[redacted]'],
+    ['SECRET_KEY="abcd1234efgh5678"', 'SECRET_KEY="[redacted]"'],
+    ["AWS_SECRET_ACCESS_KEY='abcd1234efgh'", "AWS_SECRET_ACCESS_KEY='[redacted]'"],
+    ['MY_TOKEN_V2="abcd1234efgh"', 'MY_TOKEN_V2="[redacted]"'],
+    ['PWD=/home/mayank/Projects', 'PWD=/home/mayank/Projects']
+  ];
+  const envMissed = [];
+  for (let i = 0; i < envCases.length; i += 6) {
+    const chunk = envCases.slice(i, i + 6);
+    const shown = envRun(chunk.map(function (c) { return c[0]; }));
+    chunk.forEach(function (c, k) { if (shown[k] !== c[1]) envMissed.push(c[0] + ' -> ' + shown[k]); });
+  }
+  check('masker: a value after a secret-sounding name is hidden in every listed shape, its name kept',
+    envMissed.length === 0, envMissed.join(' | '));
+  const codeLines = ['const token = getToken();', 'password: formData.password,', 'token = tokens[0];', 'MAX_TOKENS=4096', 'token=$API_TOKEN_2'];
+  check('masker: code that only names a secret stays readable', envRun(codeLines).join('|') === codeLines.join('|'), envRun(codeLines).join('|'));
+
+  // A key's body is plain base64 no pattern can tell from other text, and a page
+  // keeps six lines, enough for a short key whole (review 2026-11-07-133045, R7).
+  const begin = ['-----BEGIN EC', 'PRIVATE KEY-----'].join(' ');
+  const finish = ['-----END EC', 'PRIVATE KEY-----'].join(' ');
+  const keyFile = path.join(rdir, 'key.txt');
+  fs.writeFileSync(keyFile, [begin, 'KeyBodyLineOne', 'KeyBodyLineTwo', finish, 'after the key'].join('\n') + '\nexit 0\n', 'utf-8');
+  const keyShown = finds(island(run('keybody', { title: 'T', groups: [{ label: 'code', findings: [
+    finding('R1', { receipt: { cmd: 'cat key.pem', stdoutFile: keyFile } })] }] }).html))[0].receipt.stdout.join('\n');
+  check('masker: every line of a private key goes, and the line after it stays',
+    keyShown.indexOf('KeyBody') === -1 && keyShown.indexOf('after the key') !== -1, keyShown);
+  fs.writeFileSync(keyFile, '"private_key": "' + begin + '\\nKeyBodyInJson\\n' + finish + '\\n",\nexit 0\n', 'utf-8');
+  const jsonKey = finds(island(run('keyjson', { title: 'T', groups: [{ label: 'code', findings: [
+    finding('R1', { receipt: { cmd: 'cat sa.json', stdoutFile: keyFile } })] }] }).html))[0].receipt.stdout.join('\n');
+  check('masker: a key held on one line goes whole', jsonKey.indexOf('KeyBodyInJson') === -1, jsonKey);
+  const pgpBegin = ['-----BEGIN PGP', 'PRIVATE KEY BLOCK-----'].join(' ');
+  const pgpFinish = ['-----END PGP', 'PRIVATE KEY BLOCK-----'].join(' ');
+  fs.writeFileSync(keyFile, [pgpBegin, 'PgpBodyLine', pgpFinish, 'after the key'].join('\n') + '\nexit 0\n', 'utf-8');
+  const pgpKey = finds(island(run('keypgp', { title: 'T', groups: [{ label: 'code', findings: [
+    finding('R1', { receipt: { cmd: 'cat key.asc', stdoutFile: keyFile } })] }] }).html))[0].receipt.stdout.join('\n');
+  check('masker: a PGP private key block goes the same way', pgpKey.indexOf('PgpBodyLine') === -1 && pgpKey.indexOf('PGP PRIVATE') === -1 && pgpKey.indexOf('after the key') !== -1, pgpKey);
 
   fs.rmSync(dir, { recursive: true, force: true });
 }

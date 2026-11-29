@@ -164,6 +164,40 @@ console.log('\n4. bad input is refused with nothing on stdout');
   const r = run([jsonl(['[1,2,3]'])]);
   check('a JSON line that is not an object is a bad line too', r.status === 1 && r.stdout === '' && /bad_line/.test(r.stderr), r.stdout + ' ' + r.stderr);
 }
+// 310: a reviewer that writes a sentence or a code fence beside its findings
+// has not lost a finding, so the merge sets those lines aside and names them
+// instead of stopping the review. Only a line that cannot be a finding goes:
+// it does not start with { and holds no "severity", and the same reply holds a
+// finding or a NO FINDINGS line.
+{
+  const r = run([jsonl([CODE, UX, 'That is everything I found in the login flow.', '```'])]);
+  const rows = r.rows || [];
+  const named = /^set aside \(line 3\): That is everything I found in the login flow\.$/m.test(r.stderr) && /^set aside \(line 4\): ```$/m.test(r.stderr);
+  const counted = /^merge-findings: 2 raw, 2 merged .*, 0 non-finding line\(s\) skipped, 2 line\(s\) set aside$/m.test(r.stderr);
+  const r2 = run([jsonl(['NO FINDINGS', 'I read every file in the diff and found nothing to flag.'])]);
+  const named2 = /^set aside \(line 2\): I read every file in the diff and found nothing to flag\.$/m.test(r2.stderr) && /1 non-finding line\(s\) skipped, 1 line\(s\) set aside$/m.test(r2.stderr);
+  check('310: text beside the findings is set aside and named on stderr',
+    r.status === 0 && rows.length === 2 && rows[0].id === 'R1' && named && counted && r2.status === 0 && r2.stdout === '' && named2,
+    JSON.stringify([r.status, r.stderr, r2.status, r2.stderr]));
+}
+{
+  // Each of these could hide a lost finding, so each still stops the run.
+  const broken = run([jsonl([CODE, '{"severity": "warn", "what": "Should fix. cut off'])]);
+  check('310: a line that starts like a finding and cannot be read is still a bad line', broken.status === 1 && broken.stdout === '' && /"bad_line"/.test(broken.stderr) && /"line":2/.test(broken.stderr), broken.stdout + ' ' + broken.stderr);
+  const after = run([jsonl([CODE, 'Here is one more: ' + JSON.stringify(UX)])]);
+  check('310: a line holding a finding after other text is a bad line', after.status === 1 && after.stdout === '' && /"bad_line"/.test(after.stderr) && /"line":2/.test(after.stderr), after.stdout + ' ' + after.stderr);
+  const prose = run([jsonl(['I looked at the login flow.', 'Nothing in it seems wrong to me.'])]);
+  check('310: text with no finding and no NO FINDINGS line is still a bad line', prose.status === 1 && prose.stdout === '' && /"bad_line"/.test(prose.stderr) && /"line":1/.test(prose.stderr), prose.stdout + ' ' + prose.stderr);
+  // --shards and --verify read a file the runner wrote from merged findings,
+  // so a stray line there is a fault, never a reviewer's aside. Both parse the
+  // file before reading their other inputs, so no receipts or scope are needed.
+  const stray = jsonl([CODE, 'That is everything I found.']);
+  const shards = run(['--shards', stray, '--receipts', path.join(sandbox, 'no-receipts'), '--out', path.join(sandbox, 'no-shards')]);
+  const verify = run(['--verify', stray, '--receipts', path.join(sandbox, 'no-receipts'), '--scope', path.join(sandbox, 'no-scope.json'), '--out', path.join(sandbox, 'no-verify'), '--mechanical', 'R1']);
+  check('310: shards and verify still refuse any stray line',
+    shards.status === 1 && /"bad_line"/.test(shards.stderr) && /"line":2/.test(shards.stderr) && verify.status === 1 && /"bad_line"/.test(verify.stderr) && /"line":2/.test(verify.stderr),
+    shards.stderr + ' | ' + verify.stderr);
+}
 {
   const r = run([jsonl([Object.assign({}, CODE, { severity: 'critical' })])]);
   check('an unknown severity is a bad line', r.status === 1 && r.stdout === '' && /bad_line/.test(r.stderr) && /severity/.test(r.stderr), r.stdout + ' ' + r.stderr);
@@ -448,6 +482,33 @@ console.log('\n9. --verdicts checks each return against its IDs and the closed s
   check('an all-capitals word outside the set is a problem even beside a valid verdict', keepBeside.status === 1 && /"word":"KEEP"/.test(keepBeside.stdout), keepBeside.stdout);
   const t2down = run(['--verdicts', shard, ret('R2: DOWNGRADE Warn\nR3: STANDS\nR4: STANDS\nR5: STANDS\nR6: STANDS\n')]);
   check('DOWNGRADE is not a tier 2 word', t2down.status === 1 && /"word":"DOWNGRADE"/.test(t2down.stdout), t2down.stdout);
+  // A judge keeps a true finding that another defect hides with one more line,
+  // `masked: <the defect>`. The reader takes it as prose: it decides nothing and
+  // stays in the saved return, so it can never turn into a verdict or a problem.
+  const masked = run(['--verdicts', shard, ret('R2: STANDS\nThe claim holds in the code.\nmasked: R6, the crash at app.js line 7 stops this handler\nR3: REFUTED\nR4: STANDS\nmasked: a null lookup stops the script\nR5: STANDS\nR6: STANDS\n')]);
+  const maskedRead = parse(masked) || {};
+  const maskedVerdicts = maskedRead.verdicts || {};
+  check('masked: a tier-2 return with a masked line keeps every verdict and reports no problem',
+    masked.status === 0 && maskedVerdicts.R2 === 'STANDS' && maskedVerdicts.R3 === 'REFUTED' && maskedVerdicts.R4 === 'STANDS' && maskedVerdicts.R5 === 'STANDS' && maskedVerdicts.R6 === 'STANDS'
+      && (maskedRead.returns || [{ problems: ['no returns'] }])[0].problems.length === 0, masked.stdout);
+  // Issue #295: the line still decides nothing, and it no longer stays behind in
+  // the saved return. The output lists each one under the finding whose verdict it
+  // follows, the way it lists split notes, so the runner copies them into the digest
+  // from the script's output instead of reading every return.
+  check('295: masked lines are listed under their findings',
+    JSON.stringify(maskedRead.masked) === JSON.stringify({ R2: ['R6, the crash at app.js line 7 stops this handler'], R4: ['a null lookup stops the script'] }) && JSON.stringify(maskedRead.splits) === '{}',
+    JSON.stringify(maskedRead.masked));
+  // M2 asks only a tier 2 skeptic for the line, but a tier 3 voter may write one,
+  // with markdown around the label; each voter's note is kept, in ballot order.
+  const masked3 = run(['--verdicts', '--tier', '3', '--ids', 'R1', ret('R1: STANDS\nthe claim holds\nmasked: R2, the guard above returns early\n'), ret('R1: STANDS\nreal\n- **masked:** the feature flag is off\n'), ret('R1: REFUTED\nnot shown\n')]);
+  const masked3Read = parse(masked3) || {};
+  check('295: a three-voter reply\'s masked line is listed too',
+    masked3.status === 0 && (masked3Read.verdicts || {}).R1 === 'STANDS' && JSON.stringify(masked3Read.masked) === JSON.stringify({ R1: ['R2, the guard above returns early', 'the feature flag is off'] }),
+    masked3.stdout);
+  const maskedFirst = run(['--verdicts', '--tier', 'verify', '--ids', 'R1', ret('masked: nothing stands above this line\nR1: FIXED\nthe line is gone\n')]);
+  const maskedFirstRead = parse(maskedFirst) || {};
+  check('295: a masked line before any verdict is left out',
+    maskedFirst.status === 0 && (maskedFirstRead.verdicts || {}).R1 === 'FIXED' && JSON.stringify(maskedFirstRead.masked) === '{}', maskedFirst.stdout);
 
   // Tier 3: the tally in M2's order, the condition rule, and the two-ballot rule.
   const T3 = ['--verdicts', '--tier', '3', '--ids', 'R1,R2,R3,R4'];
@@ -668,6 +729,10 @@ console.log('\n11. --verify writes the recheck rows, the verify shards and the l
       && /keep\.txt/.test(s1) && !s1.includes('keep me') && /img\.bin/.test(s1)
       && (m1.untracked || {}).new && m1.untracked.new.join() === 'img.bin,new.txt,src/a.test.js' && m1.untracked.changed.join() === 'notes.txt' && m1.untracked.unchanged.join() === 'keep.txt' && m1.untracked.binary.join() === 'img.bin',
     JSON.stringify(m1.untracked) + s1.slice(-500));
+  // #302 item 2 added ignored files to the shards; a call whose findings cite
+  // only tracked files must write exactly what it wrote before.
+  check11('a verify call that cites no ignored file writes no ignored-file section and no ignored field',
+    r1.status === 0 && !('ignored' in m1) && !/file git ignores/.test(s1) && !/file git ignores/.test(s2), JSON.stringify(Object.keys(m1)));
 
   // Verdicts: a verifier's return against the first shard, recorded under round 1,
   // then the checks runner's results recorded for the mechanical findings.
@@ -794,6 +859,121 @@ console.log('\n11. --verify writes the recheck rows, the verify shards and the l
   check11('an empty diff with a judgment ID refuses with empty_diff and writes nothing; a mechanical-only call proceeds',
     empty.status === 1 && /"error":"empty_diff"/.test(empty.stderr) && writtenByEmpty === 0 && mechOnly.status === 0 && fs.existsSync(path.join(out2, 'recheck-1.json')), 'mechanical only: ' + mechOnly.stderr + mechOnly.stdout.slice(0, 200) + ' | empty: ' + empty.stderr);
 
+  // #302 item 2: a fix to a file git ignores (the plan file, in the v8.0.19
+  // practice run) reached no verifier, because git diff and the untracked list
+  // never show such a file, so the mode refused with empty_diff and the review
+  // asked the user. A cited ignored file that changed after the review started is
+  // now shown whole. Every file time below is set explicitly against the scope's
+  // generatedAt, so no case depends on how fast the test runs.
+  {
+    const repo3 = path.join(sandbox, 'verify-11-ignored');
+    fs.mkdirSync(repo3);
+    const g3 = (args) => spawnSync('git', ['-C', repo3, '-c', 'user.email=t@example.invalid', '-c', 'user.name=t', '-c', 'commit.gpgsign=false'].concat(args), { encoding: 'utf8' });
+    const w3 = (rel, text) => { fs.mkdirSync(path.dirname(path.join(repo3, rel)), { recursive: true }); fs.writeFileSync(path.join(repo3, rel), text); };
+    g3(['init', '-q']);
+    w3('.gitignore', 'plans/\nreports/\n.env*.local\n');
+    w3('src/app.js', 'run();\n');
+    g3(['add', '-A']); g3(['commit', '-q', '-m', 'reviewed tree']);
+    const head3 = g3(['rev-parse', 'HEAD']).stdout.trim();
+    const STARTED = Date.parse('2026-11-10T12:00:00.000Z');
+    const touch3 = (rel, offsetSeconds) => { const t = new Date(STARTED + offsetSeconds * 1000); fs.utimesSync(path.join(repo3, rel), t, t); };
+    const scopeIgnored = (name, withStart) => scopeFile(name, Object.assign(withStart ? { generatedAt: new Date(STARTED).toISOString() } : {},
+      { range: { base: head3, end: head3 }, uncommitted: { baseline: null, untracked: { files: [], added: 0, deleted: 0 } } }));
+    const scopeStart = scopeIgnored('scope-11-ignored.json', true);
+    const scopeNoStart = scopeIgnored('scope-11-ignored-nostart.json', false);
+    const receipts3 = path.join(sandbox, 'receipts-11-ignored');
+    fs.mkdirSync(receipts3);
+    for (let i = 1; i <= 5; i++) fs.writeFileSync(path.join(receipts3, 'plan-' + i + '.txt'), 'saved output of plan-' + i + '\nexit 0\n');
+    const outIg = (name) => { const d = path.join(sandbox, 'verify-out-11-' + name); fs.mkdirSync(d); return d; };
+    const shardIn = (dir) => { const p = path.join(dir, 'verify-1-1.txt'); return fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : ''; };
+    const fileIg = jsonl([f('plan', 'plans/PLAN-x.md', 3, 'plans/PLAN-x.md:ticked', 'Should fix. The plan ticks the skipped browser check as done.', { check: "grep -n 'x] Browser check' plans/PLAN-x.md", expect: { match: 'Browser' } })]);
+    const VI = (scopePath, outDir) => ['--verify', fileIg, '--receipts', receipts3, '--scope', scopePath, '--out', outDir, '--root', repo3, '--judgment', 'R1'];
+
+    // The fix lands in the ignored plan a minute after the review started.
+    w3('plans/PLAN-x.md', '# Plan\n\n- [ ] Browser check (skipped: no browser in this run)\n');
+    touch3('plans/PLAN-x.md', 60);
+    const oFix = outIg('ignored-fix');
+    const rFix = run(VI(scopeStart, oFix));
+    const mFix = parse(rFix) || {};
+    const sFix = shardIn(oFix);
+    check11('a judgment fix to a file git ignores reaches the verifier whole and is not refused as empty_diff',
+      rFix.status === 0 && /===== file git ignores, cited by R1: plans\/PLAN-x\.md \(/.test(sFix) && sFix.includes('- [ ] Browser check (skipped: no browser in this run)') && /starting content was not captured/.test(sFix)
+        && sFix.includes('===== end ignored file: plans/PLAN-x.md =====')
+        && mFix.ignored && JSON.stringify(mFix.ignored.shown) === '["plans/PLAN-x.md"]' && JSON.stringify(mFix.ignored.notShown) === '[]',
+      rFix.stderr + rFix.stdout.slice(0, 300));
+
+    // Not changed since the review started, or no start time in the scope: an
+    // ignored file is no fix on its own, exactly as before.
+    touch3('plans/PLAN-x.md', -60);
+    const rSame = run(VI(scopeStart, outIg('ignored-same')));
+    touch3('plans/PLAN-x.md', 60);
+    const rNoStart = run(VI(scopeNoStart, outIg('ignored-nostart')));
+    touch3('plans/PLAN-x.md', -60);
+    w3('src/app.js', 'run();\nstop();\n');
+    const oSameTracked = outIg('ignored-same-tracked');
+    const rSameTracked = run(VI(scopeStart, oSameTracked));
+    const mSameTracked = parse(rSameTracked) || {};
+    const oNoStartTracked = outIg('ignored-nostart-tracked');
+    touch3('plans/PLAN-x.md', 60);
+    const rNoStartTracked = run(VI(scopeNoStart, oNoStartTracked));
+    const mNoStartTracked = parse(rNoStartTracked) || {};
+    check11('a cited ignored file not changed since the review started does not lift the empty_diff refusal',
+      rSame.status === 1 && /"error":"empty_diff"/.test(rSame.stderr) && rNoStart.status === 1 && /"error":"empty_diff"/.test(rNoStart.stderr)
+        && rSameTracked.status === 0 && !shardIn(oSameTracked).includes('Browser check (skipped') && rNoStartTracked.status === 0 && !shardIn(oNoStartTracked).includes('Browser check (skipped'),
+      rSame.stderr + ' | ' + rNoStart.stderr + ' | ' + rSameTracked.stderr + ' | ' + rNoStartTracked.stderr);
+    check11('an unchanged cited ignored file, or one with no review start to compare, is listed as not shown with its reason',
+      (mSameTracked.ignored || {}).shown && mSameTracked.ignored.shown.length === 0 && JSON.stringify(mSameTracked.ignored.notShown) === JSON.stringify([{ path: 'plans/PLAN-x.md', why: 'not changed since the review started' }])
+        && (mNoStartTracked.ignored || {}).notShown && JSON.stringify(mNoStartTracked.ignored.notShown) === JSON.stringify([{ path: 'plans/PLAN-x.md', why: 'the scope has no review start time to compare with' }]),
+      JSON.stringify(mSameTracked.ignored || null) + JSON.stringify(mNoStartTracked.ignored || null));
+    w3('src/app.js', 'run();\n');
+
+    // Never shown, whatever their time: a path outside the project, a link (never
+    // followed), a binary, a file in the mode's own output folder, a never-push file.
+    fs.writeFileSync(path.join(sandbox, 'outside.md'), 'outside the project\n');
+    fs.symlinkSync(path.join(sandbox, 'outside.md'), path.join(repo3, 'plans', 'link.md'));
+    fs.writeFileSync(path.join(repo3, 'plans', 'blob.bin'), Buffer.from([0x89, 0x50, 0x00, 0x47, 0x0a]));
+    w3('reports/receipts/run/own.md', 'a record the mode wrote itself\n');
+    w3('.env.local', 'API_KEY=never-shown-value\n');
+    for (const rel of ['plans/blob.bin', 'reports/receipts/run/own.md', '.env.local']) touch3(rel, 60);
+    touch3('plans/PLAN-x.md', -60);
+    const cite = (rel, n) => f('plan', rel, 1, rel + ':k' + n, 'Should fix. Finding ' + n + ' about ' + rel + '.', { check: 'test -e src/app.js', expect: { exit: 0 } });
+    const fileNever = jsonl([cite('../outside.md', 1), cite('plans/link.md', 2), cite('plans/blob.bin', 3), cite('reports/receipts/run/own.md', 4), cite('.env.local', 5)]);
+    const outOwn = path.join(repo3, 'reports', 'receipts', 'run');
+    const VN = ['--verify', fileNever, '--receipts', receipts3, '--scope', scopeStart, '--out', outOwn, '--root', repo3, '--judgment', 'R1,R2,R3,R4,R5'];
+    const rNeverOnly = run(VN);
+    w3('src/app.js', 'run();\nstop();\n');
+    const rNever = run(VN);
+    const mNever = parse(rNever) || {};
+    const sNever = shardIn(outOwn);
+    const whyOf = (p) => ((((mNever.ignored || {}).notShown) || []).find((x) => x.path === p) || {}).why || '';
+    check11('a cited ignored file outside the project, behind a link, binary, inside the output folder or on the never-push list is never shown',
+      rNeverOnly.status === 1 && /"error":"empty_diff"/.test(rNeverOnly.stderr) && rNever.status === 0 && mNever.ignored && mNever.ignored.shown.length === 0
+        && /outside the project/.test(whyOf('../outside.md')) && /link/.test(whyOf('plans/link.md')) && /binary/.test(whyOf('plans/blob.bin'))
+        && /output folder/.test(whyOf('reports/receipts/run/own.md')) && /never-push/.test(whyOf('.env.local'))
+        && !sNever.includes('outside the project\n') && !sNever.includes('never-shown-value') && !sNever.includes('a record the mode wrote itself'),
+      rNeverOnly.stderr + ' | ' + rNever.stderr + JSON.stringify(mNever.ignored || null));
+    w3('src/app.js', 'run();\n');
+
+    // The never-push names are a copy of the tripwire's lists, because
+    // pre-push-check.js runs when it is required. Each list is read from its own
+    // `const NAME = [` to the next `];`, with // comments stripped first (a comment
+    // in the list quotes "push anyway"), and the parser must find names it knows
+    // are there, so a broken parser fails rather than comparing two empty lists.
+    const tripwire = fs.readFileSync(path.resolve(__dirname, '..', '.claude', 'scripts', 'pre-push-check.js'), 'utf8');
+    const listIn = (name) => {
+      const m = new RegExp('const ' + name + ' = \\[([\\s\\S]*?)\\];').exec(tripwire);
+      if (!m) return null;
+      const code = m[1].split('\n').map((l) => l.replace(/\/\/.*$/, '')).join('\n');
+      return Array.from(code.matchAll(/"([^"]+)"/g), (x) => x[1]);
+    };
+    const tripPaths = listIn('NEVER_PUSH_PATHS');
+    const tripNames = listIn('NEVER_PUSH_BASENAMES');
+    check11('the never-push names match the tripwire lists',
+      Array.isArray(tripPaths) && Array.isArray(tripNames) && tripPaths.includes('.claude/settings.local.json') && tripNames.includes('.env.local') && tripNames.includes('_netrc') && !tripNames.includes('push anyway')
+        && JSON.stringify(mod.NEVER_PUSH_PATHS) === JSON.stringify(tripPaths) && JSON.stringify(mod.NEVER_PUSH_BASENAMES) === JSON.stringify(tripNames),
+      JSON.stringify({ tripPaths, tripNames, copyPaths: mod.NEVER_PUSH_PATHS, copyNames: mod.NEVER_PUSH_BASENAMES }));
+  }
+
   // The guards --shards already keeps: an existing file, a missing receipt, a bare call.
   const out3 = path.join(sandbox, 'verify-out-11-taken');
   fs.mkdirSync(out3);
@@ -887,6 +1067,428 @@ console.log('\n11. --verify writes the recheck rows, the verify shards and the l
       && nr[1].do === 'run' && nr[1].command === 'node ' + RUN_CHECKS + ' --checks ' + path.join(outWrite, 'recheck-1.json') + ' --out ' + rcOutWrite
       && nr[1].record === 'node ' + SCRIPT + ' --verdicts --ledger ' + path.join(outWrite, 'ledger.json') + ' --recheck ' + path.join(rcOutWrite, 'results.json'),
     recWrite.stderr + JSON.stringify(mRec).slice(0, 500));
+  // The fixer could rewrite the row that judges its fix. Review 2026-10-26-183019
+  // did: its recheck failed, the row was edited, and the edited row passed. The
+  // mode now keeps each row it writes, so a results row that ran something else
+  // proves nothing: the kept row runs again in the same round, and only its
+  // verdict counts. The finding here is a TODO the fix has not removed.
+  const c0 = '// TODO: tidy\nmodule.exports = 1;\n';
+  w('src/c.js', c0);
+  const rwFile = jsonl([f('code', 'src/c.js', 1, 'src/c.js:todo-rw', 'Should fix. A TODO ships.', { check: 'grep -n TODO src/c.js', expect: { match: 'TODO' } })]);
+  const rwReceipts = path.join(sandbox, 'receipts-rw');
+  fs.mkdirSync(rwReceipts);
+  fs.writeFileSync(path.join(rwReceipts, 'code-1.txt'), '1:// TODO: tidy\nexit 0\n');
+  // One fresh mode call, and a helper that runs the recheck file and records it.
+  const rwStart = (name, mode, file, receipts) => {
+    const dir = path.join(sandbox, name);
+    fs.mkdirSync(dir);
+    const started = run(['--verify', file || rwFile, '--receipts', receipts || rwReceipts, '--scope', scope, '--out', dir, '--root', repo, mode || '--mechanical', 'R1']);
+    const results = path.join(dir, 'rc');
+    const go = () => {
+      spawnSync(process.execPath, [RUN_CHECKS, '--checks', path.join(dir, 'recheck-1.json'), '--out', results], { cwd: repo, encoding: 'utf8' });
+      return run(['--verdicts', '--ledger', path.join(dir, 'ledger.json'), '--recheck', path.join(results, 'results.json')]);
+    };
+    const rowFile = path.join(dir, 'recheck-1.json');
+    return { dir, started, go, rowFile, rows: () => readJson(rowFile) || [], set: (row) => fs.writeFileSync(rowFile, JSON.stringify([Object.assign((readJson(rowFile) || [])[0], row)], null, 2) + '\n'), ledger: () => readJson(path.join(dir, 'ledger.json')) || { findings: {} } };
+  };
+  const rw = rwStart('verify-rw');
+  const keptCheck = 'grep -n TODO src/c.js';
+  const firstRun = parse(rw.go()) || {};
+  // A plain fail of a row the mode flipped from a file search settles nothing
+  // (issue #288): the text is still there, which a correct fix can leave, so the
+  // finding goes to a fresh verifier. The 288 cases below hold the whole path.
+  const plainFail = (firstRun.unverified || []).join() === 'R1' && !(firstRun.recorded || {}).R1 && (firstRun.next || []).some((n) => /--judgment R1\b/.test(n.command || ''));
+  const rewound = rw.ledger();
+  rewound.findings.R1.verdicts = [];
+  fs.writeFileSync(path.join(rw.dir, 'ledger.json'), JSON.stringify(rewound));
+  rw.set({ check: 'grep -n FIXME src/c.js', expect: { noMatch: 'FIXME' } });
+  const edited = parse(rw.go()) || {};
+  const lastVerdict = (l) => { const v = l.findings.R1.verdicts; return v[v.length - 1] || {}; };
+  const editedVerdict = lastVerdict(rw.ledger());
+  const restored = rw.rows()[0] || {};
+  w('src/c.js', 'module.exports = 1;\n');
+  const kept = parse(rw.go()) || {};
+  const keptVerdict = lastVerdict(rw.ledger());
+  check11('fixer-rewrite: a rewritten recheck row records NOT VERIFIED and reruns the kept row',
+    plainFail && (edited.unverified || []).join() === 'R1' && editedVerdict.verdict === 'NOT VERIFIED' && /^check_changed/.test(editedVerdict.reason || '')
+      && editedVerdict.reason.includes('grep -n FIXME src/c.js') && editedVerdict.reason.includes(keptCheck)
+      && restored.check === keptCheck && JSON.stringify(restored.expect) === JSON.stringify({ noMatch: 'TODO' })
+      && (edited.next || []).some((n) => n.do === 'run' && /--checks/.test(n.command || '') && /--recheck/.test(n.record || ''))
+      && kept.recorded && kept.recorded.R1 === 'FIXED' && keptVerdict.verdict === 'FIXED' && rw.ledger().findings.R1.round === 1,
+    JSON.stringify({ plainFail, edited, editedVerdict, restored, kept, keptVerdict }));
+  w('src/c.js', c0);
+  const rw2 = rwStart('verify-rw-2');
+  rw2.set({ check: 'grep -n FIXME src/c.js', expect: { noMatch: 'FIXME' } });
+  rw2.go();
+  const stillFails = parse(rw2.go()) || {};
+  const retry = (stillFails.next || []).find((n) => /--verify/.test(n.command || ''));
+  check11('fixer-rewrite: a kept row that fails after a rewrite prints the judgment retry, for that finding only',
+    (stillFails.unverified || []).join() === 'R1' && retry && retry.do === 'run' && /--judgment R1\b/.test(retry.command) && !/--mechanical/.test(retry.command) && retry.command.includes(rw2.dir),
+    JSON.stringify(stillFails).slice(0, 400));
+  // Every rewrite case above uses a file search, which the kept-text path (#288)
+  // now sends to a verifier before the older branch can run. A receipt that reads
+  // the file whole is no search, so nothing catches its kept text: when its row
+  // was rewritten and the kept row then fails, the round's check_changed record
+  // is what still has to print the judgment retry.
+  const rdFile = jsonl([f('code', 'src/c.js', 1, 'src/c.js:todo-read', 'Should fix. A TODO ships.', { check: 'cat src/c.js', expect: { match: 'TODO' } })]);
+  const rdReceipts = path.join(sandbox, 'receipts-rd');
+  fs.mkdirSync(rdReceipts);
+  fs.writeFileSync(path.join(rdReceipts, 'code-1.txt'), c0 + 'exit 0\n');
+  const rd = rwStart('verify-rd', null, rdFile, rdReceipts);
+  rd.set({ expect: { noMatch: 'FIXME' } });
+  rd.go();
+  const rdEdited = lastVerdict(rd.ledger());
+  const rdFails = parse(rd.go()) || {};
+  const rdLast = lastVerdict(rd.ledger());
+  const rdRetry = (rdFails.next || []).find((n) => /--verify/.test(n.command || ''));
+  check11('fixer-rewrite: a kept row that is no file search and fails after a rewrite records NOT FIXED and prints the judgment retry',
+    /^check_changed/.test(rdEdited.reason || '') && (rdFails.recorded || {}).R1 === 'NOT FIXED' && rdLast.verdict === 'NOT FIXED' && rdLast.judge === true && !rdLast.reason
+      && rdRetry && rdRetry.do === 'run' && /--judgment R1\b/.test(rdRetry.command) && !/--mechanical/.test(rdRetry.command) && rdRetry.command.includes(rd.dir),
+    JSON.stringify({ rdEdited, rdLast, rdFails }).slice(0, 500));
+  // A filled-in expect: the mode writes a placeholder because it cannot invert the
+  // proof, so the runner writes the expect. That is its job and no rewrite, but an
+  // expect the saved output from before the fix already meets proves nothing.
+  const fillFile = jsonl([f('code', 'src/c.js', 1, 'src/c.js:todo-fill', 'Should fix. A TODO ships.', { check: 'grep -n TODO src/c.js', expect: { lines: { min: 1 } } })]);
+  const fillStart = (name) => { const dir = path.join(sandbox, name); fs.mkdirSync(dir); run(['--verify', fillFile, '--receipts', rwReceipts, '--scope', scope, '--out', dir, '--root', repo, '--mechanical', 'R1']); return dir; };
+  const fillRun = (dir, expect) => {
+    const rowFile = path.join(dir, 'recheck-1.json');
+    const row = (readJson(rowFile) || [])[0];
+    fs.writeFileSync(rowFile, JSON.stringify([Object.assign(row, { expect })], null, 2) + '\n');
+    spawnSync(process.execPath, [RUN_CHECKS, '--checks', rowFile, '--out', path.join(dir, 'rc')], { cwd: repo, encoding: 'utf8' });
+    const r = parse(run(['--verdicts', '--ledger', path.join(dir, 'ledger.json'), '--recheck', path.join(dir, 'rc', 'results.json')])) || {};
+    const l = readJson(path.join(dir, 'ledger.json')) || { findings: {} };
+    return { r, last: lastVerdict(l) };
+  };
+  w('src/c.js', 'module.exports = 1;\n');
+  const hollow = fillRun(fillStart('verify-fill-hollow'), { noMatch: 'NOT-IN-THE-FILE' });
+  check11('vacuous: a filled-in expect that the saved output already meets records NOT VERIFIED',
+    (hollow.r.unverified || []).join() === 'R1' && hollow.last.verdict === 'NOT VERIFIED' && /^vacuous_expect/.test(hollow.last.reason || ''), JSON.stringify(hollow).slice(0, 400));
+  // The fixer wrote that expect, so its pass settles nothing: review 2026-11-04-080648
+  // R12 passed one that really did fail before the fix, and only a fresh check found
+  // the problem still there. The finding goes to one fresh verifier in the same round.
+  const honestDir = fillStart('verify-fill-honest');
+  const honest = fillRun(honestDir, { noMatch: 'TODO' });
+  const honestRetry = (honest.r.next || []).find((n) => /--verify/.test(n.command || ''));
+  check11('filled: a filled-in expect that passes leaves the verdict to a fresh verifier',
+    (honest.r.unverified || []).join() === 'R1' && honest.last.verdict === 'NOT VERIFIED' && /^filled_expect/.test(honest.last.reason || '')
+      && (honest.r.next || []).length === 1 && honestRetry && /--judgment R1\b/.test(honestRetry.command) && !/--mechanical/.test(honestRetry.command),
+    JSON.stringify(honest).slice(0, 400));
+  const verifierSays = (dir, name, shard, text) => {
+    const said = path.join(dir, name);
+    fs.writeFileSync(said, text);
+    return fs.existsSync(shard) ? run(['--verdicts', shard, said, '--ledger', path.join(dir, 'ledger.json')]) : { status: null };
+  };
+  const honestJudged = honestRetry ? spawnSync('sh', ['-c', honestRetry.command], { cwd: repo, encoding: 'utf8' }) : { status: null };
+  const honestRecorded = verifierSays(honestDir, 'said.txt', path.join(honestDir, 'verify-2-1.txt'), 'R1: FIXED\nthe TODO is gone\n');
+  const honestAgain = parse(run(['--verdicts', '--ledger', path.join(honestDir, 'ledger.json'), '--recheck', path.join(honestDir, 'rc', 'results.json')])) || {};
+  const honestLedger = readJson(path.join(honestDir, 'ledger.json')) || { findings: { R1: { verdicts: [] } } };
+  check11('filled: the fresh verifier decides in the same round, and the rows cannot speak after it',
+    honestJudged.status === 0 && honestRecorded.status === 0 && honestLedger.findings.R1.round === 1 && lastVerdict(honestLedger).verdict === 'FIXED' && !(honestAgain.next || []).length,
+    JSON.stringify(honestLedger.findings.R1).slice(0, 300));
+  // The first filled-in expect to run is the one the round answers to: after a failed
+  // recheck, a weaker one could otherwise replace it (review 2026-11-07-133045, R2).
+  w('src/c.js', c0);
+  const pinDir = fillStart('verify-fill-pin');
+  const pinFailed = fillRun(pinDir, { noMatch: 'TODO' });
+  const pinWeaker = fillRun(pinDir, { noMatch: 'ALSO-NOT-IN-THE-FILE' });
+  const pinRow = (readJson(path.join(pinDir, 'recheck-1.json')) || [])[0] || {};
+  check11('filled: the first filled-in expect to run is held, so a weaker one after a fail settles nothing',
+    pinFailed.last.verdict === 'NOT FIXED' && pinWeaker.last.verdict === 'NOT VERIFIED' && /^check_changed/.test(pinWeaker.last.reason || '') && JSON.stringify(pinRow.expect) === JSON.stringify({ noMatch: 'TODO' }),
+    JSON.stringify({ pinFailed: pinFailed.last, pinWeaker: pinWeaker.last, pinRow }).slice(0, 400));
+  // The bound of two fix rounds meets a rewritten check: in round 2 the kept row
+  // fails, a correct fix that keeps the old wording would have no round left, so the
+  // retry the mode prints must run, once, and never open a third fix.
+  w('src/c.js', c0);
+  const rw3 = rwStart('verify-rw-3');
+  rw3.go();
+  run(['--verify', rwFile, '--receipts', rwReceipts, '--scope', scope, '--out', rw3.dir, '--root', repo, '--mechanical', 'R1']);
+  const row2File = path.join(rw3.dir, 'recheck-2.json');
+  const go2 = () => {
+    spawnSync(process.execPath, [RUN_CHECKS, '--checks', row2File, '--out', path.join(rw3.dir, 'rc2')], { cwd: repo, encoding: 'utf8' });
+    return parse(run(['--verdicts', '--ledger', path.join(rw3.dir, 'ledger.json'), '--recheck', path.join(rw3.dir, 'rc2', 'results.json')])) || {};
+  };
+  fs.writeFileSync(row2File, JSON.stringify([Object.assign((readJson(row2File) || [])[0], { check: 'grep -n FIXME src/c.js', expect: { noMatch: 'FIXME' } })], null, 2) + '\n');
+  go2();
+  const round2 = go2();
+  const retry2 = (round2.next || []).find((n) => /--verify/.test(n.command || ''));
+  const judged2 = retry2 ? spawnSync('sh', ['-c', retry2.command], { cwd: repo, encoding: 'utf8' }) : { status: null, stderr: 'no retry printed' };
+  const third = run(['--verify', rwFile, '--receipts', rwReceipts, '--scope', scope, '--out', rw3.dir, '--root', repo, '--judgment', 'R1']);
+  check11('fixer-rewrite: in round 2 the printed retry runs once and the next call is refused',
+    (round2.unverified || []).join() === 'R1' && judged2.status === 0 && fs.existsSync(path.join(rw3.dir, 'verify-3-1.txt')) && third.status === 1 && /"error":"rounds_exhausted"/.test(third.stderr),
+    JSON.stringify({ round2, judged2: [judged2.status, String(judged2.stderr).slice(0, 200)], third: [third.status, third.stderr.slice(0, 160)] }));
+  // A filled-in pass in round 2 still reaches its verifier, once (same review, a fresh
+  // check's note on R23: round 1 was the only round tested end to end).
+  w('src/c.js', c0);
+  const fill2 = fillStart('verify-fill-round2');
+  const fill2First = fillRun(fill2, { noMatch: 'TODO' });
+  run(['--verify', fillFile, '--receipts', rwReceipts, '--scope', scope, '--out', fill2, '--root', repo, '--mechanical', 'R1']);
+  w('src/c.js', 'module.exports = 1;\n');
+  const fill2Row = path.join(fill2, 'recheck-2.json');
+  fs.writeFileSync(fill2Row, JSON.stringify([Object.assign((readJson(fill2Row) || [])[0], { expect: { noMatch: 'TODO' } })], null, 2) + '\n');
+  spawnSync(process.execPath, [RUN_CHECKS, '--checks', fill2Row, '--out', path.join(fill2, 'rc2')], { cwd: repo, encoding: 'utf8' });
+  const fill2Second = parse(run(['--verdicts', '--ledger', path.join(fill2, 'ledger.json'), '--recheck', path.join(fill2, 'rc2', 'results.json')])) || {};
+  const fill2Retry = (fill2Second.next || []).find((n) => /--verify/.test(n.command || ''));
+  const fill2Judged = fill2Retry ? spawnSync('sh', ['-c', fill2Retry.command], { cwd: repo, encoding: 'utf8' }) : { status: null };
+  const fill2Again = run(['--verify', fillFile, '--receipts', rwReceipts, '--scope', scope, '--out', fill2, '--root', repo, '--judgment', 'R1']);
+  const fill2Ledger = readJson(path.join(fill2, 'ledger.json')) || { findings: { R1: {} } };
+  check11('filled: in round 2 a filled-in pass gets its one fresh verifier, and the next call is refused',
+    fill2First.last.verdict === 'NOT FIXED' && (fill2Second.unverified || []).join() === 'R1' && fill2Judged.status === 0 && fill2Ledger.findings.R1.round === 2 && fill2Again.status === 1 && /"error":"rounds_exhausted"/.test(fill2Again.stderr),
+    JSON.stringify({ fill2Second, judged: fill2Judged.status, again: [fill2Again.status, fill2Again.stderr.slice(0, 160)] }).slice(0, 400));
+  // The door past the bound opens only on a kept row that failed: a rewritten row the
+  // runner never reran leaves it shut (review 2026-11-07-133045, R1).
+  w('src/c.js', c0);
+  const rw4 = rwStart('verify-rw-4');
+  rw4.go();
+  run(['--verify', rwFile, '--receipts', rwReceipts, '--scope', scope, '--out', rw4.dir, '--root', repo, '--mechanical', 'R1']);
+  const row4File = path.join(rw4.dir, 'recheck-2.json');
+  fs.writeFileSync(row4File, JSON.stringify([Object.assign((readJson(row4File) || [])[0], { check: 'grep -n FIXME src/c.js', expect: { noMatch: 'FIXME' } })], null, 2) + '\n');
+  spawnSync(process.execPath, [RUN_CHECKS, '--checks', row4File, '--out', path.join(rw4.dir, 'rc2')], { cwd: repo, encoding: 'utf8' });
+  run(['--verdicts', '--ledger', path.join(rw4.dir, 'ledger.json'), '--recheck', path.join(rw4.dir, 'rc2', 'results.json')]);
+  const unrun = run(['--verify', rwFile, '--receipts', rwReceipts, '--scope', scope, '--out', rw4.dir, '--root', repo, '--judgment', 'R1']);
+  check11('fixer-rewrite: a rewritten row never rerun leaves the call past the bound shut',
+    unrun.status === 1 && /"error":"rounds_exhausted"/.test(unrun.stderr), JSON.stringify([unrun.status, unrun.stderr.slice(0, 200)]));
+  // A retry judges the same fix, so it spends no fix round: the next real fix is round
+  // 2, and only the one after that is refused (review 2026-11-07-133045, R25).
+  w('src/c.js', c0);
+  const rw5 = rwStart('verify-rw-5');
+  rw5.set({ check: 'grep -n FIXME src/c.js', expect: { noMatch: 'FIXME' } });
+  rw5.go();
+  const r5 = parse(rw5.go()) || {};
+  const retry5 = (r5.next || []).find((n) => /--verify/.test(n.command || ''));
+  const judged5 = retry5 ? spawnSync('sh', ['-c', retry5.command], { cwd: repo, encoding: 'utf8' }) : { status: null };
+  const round5 = rw5.ledger().findings.R1.round;
+  const said5 = path.join(rw5.dir, 'said.txt');
+  fs.writeFileSync(said5, 'R1: NOT FIXED\nstill there\n');
+  const shard5 = path.join(rw5.dir, 'verify-2-1.txt');
+  if (fs.existsSync(shard5)) run(['--verdicts', shard5, said5, '--ledger', path.join(rw5.dir, 'ledger.json')]);
+  const second5 = run(['--verify', rwFile, '--receipts', rwReceipts, '--scope', scope, '--out', rw5.dir, '--root', repo, '--mechanical', 'R1']);
+  const third5 = run(['--verify', rwFile, '--receipts', rwReceipts, '--scope', scope, '--out', rw5.dir, '--root', repo, '--mechanical', 'R1']);
+  check11('fixer-rewrite: a retry in round one spends no fix round',
+    judged5.status === 0 && round5 === 1 && second5.status === 0 && rw5.ledger().findings.R1.round === 2 && third5.status === 1 && /"error":"rounds_exhausted"/.test(third5.stderr),
+    JSON.stringify({ judged5: judged5.status, round5, second5: [second5.status, second5.stderr.slice(0, 160)], third5: third5.status }));
+  // Issue #288: a recheck the mode builds by flipping a file search fails whenever
+  // the searched text is still there, and a correct fix can leave it (a button that
+  // keeps its label, a message that gained a sentence). So that fail settles nothing:
+  // the finding is left to one fresh verifier, which reads the diff, in the same
+  // round. A row whose text is not a file search's, or one the runner filled in,
+  // still fails outright, and so does a finding with any other failing row.
+  w('src/c.js', c0);
+  const tk = rwStart('verify-288-kept');
+  const tkRun = parse(tk.go()) || {};
+  const tkLast = lastVerdict(tk.ledger());
+  const tkRetry = (tkRun.next || []).find((n) => /--verify/.test(n.command || ''));
+  check11('288: a failed flipped search row goes to a fresh verifier',
+    (tkRun.unverified || []).join() === 'R1' && !(tkRun.recorded || {}).R1 && tkLast.verdict === 'NOT VERIFIED' && /^text_kept: code-1-recheck-r1 /.test(tkLast.reason || '') && tkLast.judge === true
+      && (tkRun.next || []).length === 1 && tkRetry && tkRetry.do === 'run' && /--judgment R1\b/.test(tkRetry.command) && !/--mechanical/.test(tkRetry.command) && tkRetry.command.includes(tk.dir),
+    JSON.stringify({ tkRun, tkLast }));
+  // The retry judges the same fix: a FIXED reply settles round 1 and the rows
+  // cannot speak after it; a NOT FIXED reply spends the round, so the next fix is
+  // round 2 and the one after it is refused.
+  const tkJudged = tkRetry ? spawnSync('sh', ['-c', tkRetry.command], { cwd: repo, encoding: 'utf8' }) : { status: null };
+  const tkSaid = verifierSays(tk.dir, 'said-fixed.txt', path.join(tk.dir, 'verify-2-1.txt'), 'R1: FIXED\nthe note now names its owner, which was the defect\n');
+  const tkAfter = tk.ledger();
+  const tkAgain = parse(tk.go()) || {};
+  const tk2 = rwStart('verify-288-kept-2');
+  const tk2Retry = ((parse(tk2.go()) || {}).next || []).find((n) => /--verify/.test(n.command || ''));
+  if (tk2Retry) spawnSync('sh', ['-c', tk2Retry.command], { cwd: repo, encoding: 'utf8' });
+  verifierSays(tk2.dir, 'said-not.txt', path.join(tk2.dir, 'verify-2-1.txt'), 'R1: NOT FIXED\nthe note is unchanged\n');
+  const tk2Round1 = tk2.ledger();
+  const tk2Verify = ['--verify', rwFile, '--receipts', rwReceipts, '--scope', scope, '--out', tk2.dir, '--root', repo, '--mechanical', 'R1'];
+  const tk2Second = run(tk2Verify);
+  const tk2Third = run(tk2Verify);
+  check11('288: the printed retry spends no round and its verdict lands in the same round',
+    tkJudged.status === 0 && tkSaid.status === 0 && tkAfter.findings.R1.round === 1 && lastVerdict(tkAfter).verdict === 'FIXED' && !(tkAgain.next || []).length && !(tkAgain.unverified || []).length
+      && tk2Round1.findings.R1.round === 1 && lastVerdict(tk2Round1).verdict === 'NOT FIXED' && tk2Second.status === 0 && tk2.ledger().findings.R1.round === 2 && tk2Third.status === 1 && /"error":"rounds_exhausted"/.test(tk2Third.stderr),
+    JSON.stringify({ judged: tkJudged.status, said: tkSaid.status, after: (tkAfter.findings.R1 || {}).round, last: lastVerdict(tkAfter).verdict, again: tkAgain, round1: lastVerdict(tk2Round1).verdict, second: tk2Second.status, third: tk2Third.status }));
+  // One mechanical finding from its own findings file and receipts folder, run
+  // through the checks runner and recorded once.
+  const lone = (name, findingRows, saved) => {
+    const dir = path.join(sandbox, name);
+    fs.mkdirSync(dir);
+    const rcpt = path.join(sandbox, name + '-receipts');
+    fs.mkdirSync(rcpt);
+    for (const stem of Object.keys(saved)) fs.writeFileSync(path.join(rcpt, stem + '.txt'), saved[stem]);
+    run(['--verify', jsonl(findingRows), '--receipts', rcpt, '--scope', scope, '--out', dir, '--root', repo, '--mechanical', 'R1']);
+    spawnSync(process.execPath, [RUN_CHECKS, '--checks', path.join(dir, 'recheck-1.json'), '--out', path.join(dir, 'rc')], { cwd: repo, encoding: 'utf8' });
+    const r = parse(run(['--verdicts', '--ledger', path.join(dir, 'ledger.json'), '--recheck', path.join(dir, 'rc', 'results.json')])) || {};
+    return { r, last: lastVerdict(readJson(path.join(dir, 'ledger.json')) || { findings: { R1: { verdicts: [] } } }) };
+  };
+  const todo = (specialist, key, receipt) => f(specialist, 'src/c.js', 1, 'src/c.js:' + key, 'Should fix. A TODO ships.', receipt);
+  const failsOutright = (x) => Boolean(x.r.recorded) && x.r.recorded.R1 === 'NOT FIXED' && x.last.verdict === 'NOT FIXED' && !(x.r.next || []).some((n) => /--judgment/.test(n.command || ''));
+  const SAVED_GREP = '1:// TODO: tidy\nexit 0\n';
+  const catProof = lone('verify-288-cat', [todo('code', 'todo-cat', { check: 'cat src/c.js', expect: { match: 'TODO' } })], { 'code-1': c0 + 'exit 0\n' });
+  const pipedProof = lone('verify-288-piped', [todo('code', 'todo-piped', { check: 'cat src/c.js | grep -n TODO', expect: { match: 'TODO' } })], { 'code-1': SAVED_GREP });
+  check11('288: a failed row whose text does not come from a file search still records NOT FIXED',
+    failsOutright(catProof) && failsOutright(pipedProof), JSON.stringify({ catProof, pipedProof }));
+  const filledFail = fillRun(fillStart('verify-288-filled'), { noMatch: 'TODO' });
+  check11('288: a failed row the runner filled in still records NOT FIXED', failsOutright(filledFail), JSON.stringify(filledFail));
+  // Two receipts on one finding: the search row and a row of another kind. Both
+  // failing is a fail outright; with the other row passing, the search row is the
+  // only one that failed, and the verifier decides.
+  const pair = (key) => [
+    todo('code', key, { check: 'grep -n TODO src/c.js', expect: { match: 'TODO' } }),
+    todo('security', key, { check: 'test -e src/c.done', expect: { exit: 1 } }),
+  ];
+  const pairSaved = { 'code-1': SAVED_GREP, 'security-1': 'exit 1\n' };
+  const bothFail = lone('verify-288-mixed', pair('todo-mixed'), pairSaved);
+  w('src/c.done', 'done\n');
+  const searchOnly = lone('verify-288-mixed-2', pair('todo-mixed-2'), pairSaved);
+  fs.rmSync(path.join(repo, 'src', 'c.done'));
+  check11('288: a finding with one search row and one other failing row records NOT FIXED',
+    failsOutright(bothFail) && (searchOnly.r.unverified || []).join() === 'R1' && /^text_kept: code-1-recheck-r1 /.test(searchOnly.last.reason || ''),
+    JSON.stringify({ bothFail, searchOnly }));
+  // The moved-line half of the issue shipped with #283: its own example inverts
+  // without the line number, so an edit above the line cannot pass the recheck.
+  const inv288 = mod.invertExpect({ match: '^1571:.*unmake' }, 'grep -n unmake src/board.js', 1571);
+  check11('288: the moved-line example from the issue drops its line number',
+    JSON.stringify(inv288) === JSON.stringify({ noMatch: '^[0-9]+:.*unmake' }), JSON.stringify(inv288));
+  // Issue #294: M5 bounds a finding at two fix rounds, and the page that follows can
+  // be answered with one more try. --owner-try opens exactly that: round 3, once,
+  // marked in the ledger as the owner's, for a finding whose two rounds both read
+  // NOT FIXED. Without the flag a third call is refused as before, and once the
+  // mark is there no call opens a fourth round.
+  w('src/c.js', c0);
+  const tryRun = (name) => {
+    const dir = path.join(sandbox, name);
+    fs.mkdirSync(dir);
+    const call = (extra, findings) => run(['--verify', findings || rwFile, '--receipts', rwReceipts, '--scope', scope, '--out', dir, '--root', repo].concat(extra));
+    const say = (n, text) => verifierSays(dir, 'said-' + n + '.txt', path.join(dir, 'verify-' + n + '-1.txt'), text);
+    // Run recheck file n through the checks runner and record it.
+    const go = (n) => {
+      spawnSync(process.execPath, [RUN_CHECKS, '--checks', path.join(dir, 'recheck-' + n + '.json'), '--out', path.join(dir, 'rc' + n)], { cwd: repo, encoding: 'utf8' });
+      return parse(run(['--verdicts', '--ledger', path.join(dir, 'ledger.json'), '--recheck', path.join(dir, 'rc' + n, 'results.json')])) || {};
+    };
+    const retryOf = (rec) => (rec.next || []).find((n) => /--verify/.test(n.command || '')) || null;
+    const sh = (entry) => (entry ? spawnSync('sh', ['-c', entry.command], { cwd: repo, encoding: 'utf8' }) : { status: null, stderr: 'no retry printed' });
+    const ledgerNow = () => readJson(path.join(dir, 'ledger.json')) || { findings: {} };
+    const wrote = (name2) => fs.existsSync(path.join(dir, name2));
+    return { dir, call, say, go, retryOf, sh, ledger: ledgerNow, has: wrote };
+  };
+  const STILL = 'R1: NOT FIXED\nstill there\n';
+  const errorOf = (r) => { const m = /"error":"([a-z_]+)"/.exec(r.stderr || ''); return m ? m[1] : null; };
+  const USED = 'R1 already had the owner\'s one extra try after 2 rounds (M5)';
+  // Two judgment rounds, both NOT FIXED: calls 1 and 2.
+  const twoFailed = (name) => { const t = tryRun(name); t.call(['--judgment', 'R1']); t.say(1, STILL); t.call(['--judgment', 'R1']); t.say(2, STILL); return t; };
+  const o1 = twoFailed('verify-294-owner');
+  const plainThird = o1.call(['--judgment', 'R1']);
+  const beforeTry = o1.ledger().findings.R1 || {};
+  check11('294: a third call without the owner try is still refused',
+    plainThird.status === 1 && errorOf(plainThird) === 'rounds_exhausted' && plainThird.stderr.includes('R1 already had 2 rounds (M5): revert to the last green checkpoint') && !/owner/.test(plainThird.stderr)
+      && beforeTry.round === 2 && beforeTry.ownerTry === undefined && !o1.has('verify-3-1.txt') && o1.ledger().calls === 2,
+    plainThird.stderr);
+  const opened = o1.call(['--owner-try', 'R1', '--judgment', 'R1']);
+  const openedOut = parse(opened) || {};
+  const marked = o1.ledger().findings.R1 || {};
+  const shard3 = o1.has('verify-3-1.txt') ? fs.readFileSync(path.join(o1.dir, 'verify-3-1.txt'), 'utf8') : '';
+  check11('294: an owner try opens round 3 once and is marked in the ledger',
+    opened.status === 0 && shard3.includes('===== R1 (round 3) =====') && marked.round === 3 && JSON.stringify(marked.ownerTry) === JSON.stringify({ round: 3, call: 3 })
+      && (openedOut.ownerTry || []).join() === 'R1' && ((openedOut.ledger || {}).rounds || {}).R1 === 3 && o1.ledger().calls === 3,
+    opened.stderr + JSON.stringify({ ownerTry: openedOut.ownerTry, marked }));
+  o1.say(3, STILL);
+  const fourth = o1.call(['--owner-try', 'R1', '--judgment', 'R1']);
+  const fourthPlain = o1.call(['--judgment', 'R1']);
+  check11('294: a fourth call is refused even with the owner try',
+    [fourth, fourthPlain].every((r) => r.status === 1 && errorOf(r) === 'rounds_exhausted' && r.stderr.includes(USED)) && !o1.has('verify-4-1.txt') && o1.ledger().calls === 3 && o1.ledger().findings.R1.round === 3,
+    fourth.stderr + fourthPlain.stderr);
+  // The try opens only after two rounds both read NOT FIXED: not before any round,
+  // not after one, and not for a finding round 2 fixed.
+  const o2 = tryRun('verify-294-early');
+  const never = o2.call(['--owner-try', 'R1', '--judgment', 'R1']);
+  const neverWrote = o2.has('ledger.json') || o2.has('verify-1-1.txt');
+  o2.call(['--judgment', 'R1']); o2.say(1, STILL);
+  const afterOne = o2.call(['--owner-try', 'R1', '--judgment', 'R1']);
+  const callsAfterOne = o2.ledger().calls;
+  o2.call(['--judgment', 'R1']); o2.say(2, 'R1: FIXED\nthe note is gone\n');
+  const afterFixed = o2.call(['--owner-try', 'R1', '--judgment', 'R1']);
+  check11('294: an owner try before two rounds is refused and writes nothing',
+    [never, afterOne, afterFixed].every((r) => r.status === 1 && errorOf(r) === 'owner_try_early' && /"R1"/.test(r.stderr)) && !neverWrote && callsAfterOne === 1
+      && o2.ledger().calls === 2 && o2.ledger().findings.R1.round === 2 && o2.ledger().findings.R1.ownerTry === undefined && !o2.has('verify-3-1.txt'),
+    never.stderr + afterOne.stderr + afterFixed.stderr);
+  const noPathDir = path.join(sandbox, 'verify-294-nopath');
+  fs.mkdirSync(noPathDir);
+  const noPath = run(['--verify', file, '--receipts', receipts, '--scope', scope, '--out', noPathDir, '--root', repo, '--owner-try', 'R4', '--judgment', 'R5']);
+  check11('294: an owner try for an ID with no path flag is refused',
+    noPath.status === 1 && errorOf(noPath) === 'usage' && /--owner-try names R4/.test(noPath.stderr) && !fs.existsSync(path.join(noPathDir, 'ledger.json')), noPath.stderr);
+  // R4's receipt reads a line by its number, so the mechanical path refuses it
+  // before anything is written (#283) and prints the same call under --judgment.
+  // The mark is not written yet, so that printed call keeps the flag.
+  const addrDir = path.join(sandbox, 'verify-294-addressed');
+  fs.mkdirSync(addrDir);
+  const addressed = run(['--verify', file, '--receipts', receipts, '--scope', scope, '--out', addrDir, '--root', repo, '--owner-try', 'R4', '--mechanical', 'R4']);
+  let addressedRetry = '';
+  try { addressedRetry = JSON.parse(addressed.stderr).retry || ''; } catch (e) { addressedRetry = ''; }
+  check11('294: the retry printed with a refusal that wrote nothing carries the owner try',
+    addressed.status === 1 && errorOf(addressed) === 'line_addressed' && /--judgment R4\b/.test(addressedRetry) && /--owner-try R4\b/.test(addressedRetry) && !fs.existsSync(path.join(addrDir, 'ledger.json')), addressed.stderr);
+  // The mechanical path to an owner's round 3 whose recheck is recorded and left to
+  // a fresh verifier (#288): two failed rounds, the try, and the round 3 recheck.
+  // On the way, the flag is refused while round 2's own verifier call is still open.
+  const mech3 = (name) => {
+    const t = tryRun(name);
+    t.call(['--mechanical', 'R1']);                                      // call 1, round 1
+    t.sh(t.retryOf(t.go(1)));                                            // call 2, the verifier's
+    t.say(2, STILL);
+    t.call(['--mechanical', 'R1']);                                      // call 3, round 2
+    const round2 = t.go(3);
+    const early = t.call(['--owner-try', 'R1', '--judgment', 'R1']);     // round 2 is not decided yet
+    t.sh(t.retryOf(round2));                                             // call 4
+    t.say(4, STILL);
+    const third = t.call(['--owner-try', 'R1', '--mechanical', 'R1']);   // call 5, round 3
+    const round3 = t.go(5);
+    return Object.assign(t, { early, third, round3 });
+  };
+  const mechA = mech3('verify-294-mech-a');
+  const aRetry = mechA.retryOf(mechA.round3);
+  const aJudged = mechA.sh(aRetry);
+  const aRow = ((readJson(path.join(mechA.dir, 'recheck-5.json')) || [])[0] || {}).id;
+  check11('294: the fresh verifier call past the bound still works in round 3',
+    mechA.third.status === 0 && aRow === 'code-1-recheck-r3' && (mechA.round3.unverified || []).join() === 'R1' && Boolean(aRetry) && !/--owner-try/.test(aRetry.command)
+      && aJudged.status === 0 && mechA.has('verify-6-1.txt') && mechA.ledger().findings.R1.round === 3 && mechA.ledger().calls === 6,
+    JSON.stringify({ third: [mechA.third.status, String(mechA.third.stderr).slice(0, 120)], aRow, round3: mechA.round3, judged: [aJudged.status, String(aJudged.stderr).slice(0, 120)] }));
+  const mechB = mech3('verify-294-mech-b');
+  const sameCall = mechB.call(['--owner-try', 'R1', '--judgment', 'R1']);   // only runs round 3's open verifier call
+  const sameOut = parse(sameCall) || {};
+  const afterSame = mechB.ledger().findings.R1 || {};
+  mechB.say(6, STILL);
+  const fourthTry = mechB.call(['--owner-try', 'R1', '--mechanical', 'R1']);
+  check11('294: a marked ID named under the owner try again opens no fourth round',
+    errorOf(mechB.early) === 'owner_try_early' && sameCall.status === 0 && (sameOut.ownerTry || []).length === 0 && afterSame.round === 3 && JSON.stringify(afterSame.ownerTry) === JSON.stringify({ round: 3, call: 5 }) && mechB.has('verify-6-1.txt')
+      && fourthTry.status === 1 && errorOf(fourthTry) === 'rounds_exhausted' && fourthTry.stderr.includes(USED) && mechB.ledger().findings.R1.round === 3,
+    JSON.stringify({ early: String(mechB.early.stderr).slice(0, 100), same: [sameCall.status, String(sameCall.stderr).slice(0, 100)], afterSame, fourthTry: String(fourthTry.stderr).slice(0, 140) }));
+  // The mark is part of the finding's ledger entry, so it follows the entry when a
+  // later finding sorts ahead of it and the IDs shift.
+  const lateOne = Object.assign(f('security', 'src/z.js', 1, 'src/z.js:late-294', 'Blocks. A late finding sorts first.', { check: 'cat src/z.js', expect: { exit: 0 } }), { severity: 'block' });
+  const rwRow = f('code', 'src/c.js', 1, 'src/c.js:todo-rw', 'Should fix. A TODO ships.', { check: 'grep -n TODO src/c.js', expect: { match: 'TODO' } });
+  const shifted = o1.call(['--judgment', 'R1'], jsonl([rwRow, lateOne]));
+  const shiftedOut = parse(shifted) || {};
+  check11('294: the owner mark follows a renumbered entry',
+    shifted.status === 0 && (shiftedOut.renumbered || {}).R1 === 'R2' && JSON.stringify((o1.ledger().findings.R2 || {}).ownerTry) === JSON.stringify({ round: 3, call: 3 }) && (o1.ledger().findings.R1 || {}).ownerTry === undefined,
+    shifted.stderr + JSON.stringify(shiftedOut.renumbered));
+  // Lines added after a run's verdicts exist (M5's one generation, a split note):
+  // a verdict is keyed to an ID, so a line marked followup takes the next free number
+  // and moves nothing. The whole run stays in one file, one receipts folder and the
+  // one ledger the chain gate reads.
+  const fu = (name, severity, extra) => Object.assign(f('code', 'src/c.js', 1, 'src/c.js:fu-' + name, 'Should fix. ' + name + ' ships.', { check: 'grep -n TODO src/c.js', expect: { match: 'TODO' } }), { severity }, extra || {});
+  const fuFirst = [fu('first', 'warn'), fu('second', 'warn'), fu('third', 'suggest')];
+  const fuFile = jsonl(fuFirst.concat([fu('seeded', 'warn', { followup: true }), fu('later', 'block', { followup: true })]));
+  const fuOrder = (run([fuFile]).rows || []).map((m) => m.id + ' ' + m.key.replace('src/c.js:fu-', '')).join();
+  check11('followup: a line marked followup takes the next free number and moves no earlier ID',
+    fuOrder === 'R1 first,R2 second,R3 third,R4 seeded,R5 later', fuOrder);
+  const fuReceipts = path.join(sandbox, 'receipts-fu');
+  fs.mkdirSync(fuReceipts);
+  for (const n of [1, 2, 3, 4, 5]) fs.writeFileSync(path.join(fuReceipts, 'code-' + n + '.txt'), '1:// TODO: tidy\nexit 0\n');
+  const fuShards = run(['--shards', fuFile, '--receipts', fuReceipts, '--out', path.join(fuReceipts, 'followup'), '--drop', 'R1,R2,R3', '--root', repo]);
+  const fuBuilt = parse(fuShards) || {};
+  check11('followup: dropping the earlier IDs audits only the follow-up lines',
+    fuShards.status === 0 && (fuBuilt.shards || []).map((s) => s.ids.join()).join() === 'R4' && (fuBuilt.tier3 || {}).ids.join() === 'R5', fuShards.stdout.slice(0, 300) + fuShards.stderr.slice(0, 200));
+  const fuOut = path.join(sandbox, 'verify-fu');
+  fs.mkdirSync(fuOut);
+  run(['--verify', fuFile, '--receipts', fuReceipts, '--scope', scope, '--out', fuOut, '--root', repo, '--mechanical', 'R1,R2']);
+  const fuAgain = run(['--verify', fuFile, '--receipts', fuReceipts, '--scope', scope, '--out', fuOut, '--root', repo, '--mechanical', 'R4']);
+  const fuLedger = readJson(path.join(fuOut, 'ledger.json')) || { findings: {} };
+  check11('followup: a follow-up line is verified in the run\'s one ledger, with no ID renumbered',
+    fuAgain.status === 0 && Object.keys((parse(fuAgain) || {}).renumbered || {}).length === 0 && fuLedger.findings.R4 && fuLedger.findings.R4.key === 'src/c.js:fu-seeded' && fuLedger.findings.R1.key === 'src/c.js:fu-first',
+    fuAgain.stdout.slice(0, 300) + fuAgain.stderr.slice(0, 200));
+  w('src/c.js', c0);
   const outOne = path.join(sandbox, 'verify-out-11-one');
   fs.mkdirSync(outOne);
   const rOne = run(['--verify', file, '--receipts', receipts, '--scope', scope, '--out', outOne, '--root', repo, '--judgment', 'R4']);

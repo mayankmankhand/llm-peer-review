@@ -153,8 +153,71 @@ console.log('\n7. a dry run pushes nothing');
 reader('--dry-run pushes nothing and gets no answer', 'git push --dry-run origin HEAD:feature', { decision: 'none', code: 'dry-run' });
 reader('-n pushes nothing and gets no answer', 'git push -n origin HEAD:feature', { decision: 'none', code: 'dry-run' });
 
+console.log('\n8a. a push that names its folder with git -C is a standard push (#284)');
+// /merge's branch guard names the worktree on every git call (git -C) when a
+// cd does not stick, so its push arrives in this shape. -C alone among git's
+// options, once, with a plain-word folder; the hook scans that folder.
+reader('284: git -C <folder> push is a standard push that carries its folder', 'git -C ../other push origin HEAD:feature',
+  { decision: 'scan', code: 'standard', push: { remote: 'origin', src: 'HEAD', dst: 'feature', folder: '../other' } });
+reader('284: the M11 check then a push that names its folder is standard', 'node .claude/scripts/pre-push-check.js origin feature && git -C wt push origin HEAD:feature',
+  { decision: 'scan', code: 'standard', push: { dst: 'feature', folder: 'wt' } });
+reader('284: a push that names its folder keeps its flags read', 'git -C wt push --no-verify origin HEAD:feature', { decision: 'scan', code: 'no-verify', push: { folder: 'wt', askAlways: true } });
+reader('284: a dry run that names its folder pushes nothing', 'git -C wt push --dry-run origin HEAD:feature', { decision: 'none', code: 'dry-run' });
+reader('284: the landing command check line in its worktree is not a push', 'cd /work/repo/.claude/worktrees/merge-7 && node .claude/scripts/pre-push-check.js origin feature', { decision: 'none', code: 'not-a-push' });
+reader('284: two -C before push are denied', 'git -C a -C b push origin HEAD:feature', { decision: 'deny', code: 'options' });
+reader('284: -C with -c before push is denied', 'git -C a -c core.hooksPath=/dev/null push origin HEAD:feature', { decision: 'deny', code: 'options' });
+reader('284: --git-dir with -C before push is denied', 'git --git-dir=x/.git -C a push origin HEAD:feature', { decision: 'deny', code: 'options' });
+reader('284: -C before another option is denied', 'git -C a --no-pager push origin HEAD:feature', { decision: 'deny', code: 'options' });
+reader('284: a -C folder with ~ is denied', 'git -C ~/repo push origin HEAD:feature', { decision: 'deny', code: 'plain' });
+reader('284: a -C folder from a variable is denied as unreadable', 'git -C $WT push origin HEAD:feature', { decision: 'deny', code: 'unreadable' });
+// 309: a folder with a space in its name is read when the whole word sits
+// inside one pair of quotes that expand nothing: single quotes, or double
+// quotes holding no $, backtick or backslash. bash then passes git exactly
+// the text between them.
+reader('309: a single-quoted folder with a space is a standard push that carries its folder', "git -C 'my repo' push origin HEAD:feature",
+  { decision: 'scan', code: 'standard', push: { remote: 'origin', src: 'HEAD', dst: 'feature', folder: 'my repo' } });
+reader('309: a double-quoted folder with a space is a standard push', 'git -C "my repo" push origin HEAD:feature',
+  { decision: 'scan', code: 'standard', push: { dst: 'feature', folder: 'my repo' } });
+reader('309: the command the issue reports is a standard push', 'git -C "/path/to/My Project/.claude/worktrees/worktree-1" push origin HEAD:worktree-1',
+  { decision: 'scan', code: 'standard', push: { remote: 'origin', src: 'HEAD', dst: 'worktree-1', folder: '/path/to/My Project/.claude/worktrees/worktree-1' } });
+// The folders that stay denied: quoted only in part (bash expands the rest),
+// double quotes holding something bash reads, empty, an option, a control
+// character. A bare folder with ~ stays denied by the 284 case above.
+reader('309: a folder quoted only in part is denied', "git -C 'my repo'x push origin HEAD:feature", { decision: 'deny', code: 'plain' });
+reader('309: a quoted folder followed by a brace expansion is denied', "git -C 'my repo'{x,y} push origin HEAD:feature", { decision: 'deny', code: 'unreadable' });
+reader('309: a double-quoted folder holding $ is denied', 'git -C "my $ repo" push origin HEAD:feature', { decision: 'deny', code: 'plain' });
+reader('309: a double-quoted folder holding a backtick is denied', 'git -C "my `x` repo" push origin HEAD:feature', { decision: 'deny', code: 'unreadable' });
+reader('309: a double-quoted folder holding a backslash is denied', 'git -C "my\\\\ repo" push origin HEAD:feature', { decision: 'deny', code: 'plain' });
+reader('309: an empty quoted folder is denied', "git -C '' push origin HEAD:feature", { decision: 'deny', code: 'plain' });
+reader('309: a quoted folder that starts with - is denied', "git -C '-my repo' push origin HEAD:feature", { decision: 'deny', code: 'plain' });
+reader('309: a quoted folder holding a tab is denied', "git -C 'my\trepo' push origin HEAD:feature", { decision: 'deny', code: 'plain' });
+reader('309: a double-quoted folder from a variable is still denied as unreadable', 'git -C "$dir" push origin HEAD:feature', { decision: 'deny', code: 'unreadable' });
+// Review of #309, R2: the reader rewrote $?, ${PIPESTATUS[N]} and a
+// backslash-newline everywhere before reading quotes, but bash leaves all
+// three alone inside single quotes, so a folder named 'r$?' was scanned as r0
+// while git pushed from r$?. The rewrites now stop at single quotes.
+reader('309 review: a single-quoted folder holding $? is scanned as written', "git -C 'r$?' push origin HEAD:feature",
+  { decision: 'scan', code: 'standard', push: { folder: 'r$?' } });
+reader('309 review: a single-quoted folder holding a PIPESTATUS form is scanned as written', "git -C 'r${PIPESTATUS[0]}' push origin HEAD:feature",
+  { decision: 'scan', code: 'standard', push: { folder: 'r${PIPESTATUS[0]}' } });
+reader('309 review: a backslash-newline inside a single-quoted folder is kept, so the folder is denied', "git -C 'r\\\ns' push origin HEAD:feature", { decision: 'deny', code: 'plain' });
+reader('309 review: a backslash-newline inside a shell script given with -c still reads as a push', "bash -c 'git pu\\\nsh origin HEAD:feature'", { decision: 'deny', code: 'shell' });
+reader('309 review: the same in an unreadable command still reads as a push', "bash -c 'git pu\\\nsh origin HEAD:feature'; echo \"$X\"", { decision: 'deny', code: 'unreadable' });
+(function () {
+  // The deny reason names the form the guard reads, so a retry lands on it.
+  const partly = classifyOrError("git -C 'my repo'x push origin HEAD:feature");
+  const variable = classifyOrError('git -C "$dir" push origin HEAD:feature');
+  const names = function (r) { return !!(r.result && r.result.reason && r.result.reason.indexOf("git -C '/path/to/My Project' push") !== -1); };
+  check('reader: 309: the reason for a refused folder names the quoted form', names(partly) && names(variable),
+    JSON.stringify([partly.error || partly.result.reason, variable.error || variable.result.reason]));
+})();
+// Moving the shell before a -C push would make git push from a folder other
+// than the one the guard resolves, so every such shape stays denied.
+reader('284: cd before a push that names its folder is denied', 'cd y && git -C ../x push origin HEAD:feature', { decision: 'deny', code: 'not-first' });
+reader('284: pushd before a push that names its folder is denied', 'pushd y && git -C ../x push origin HEAD:feature', { decision: 'deny', code: 'not-first' });
+reader('284: a subshell that moves before a push that names its folder is denied', '(cd y; git -C ../x push origin HEAD:feature)', { decision: 'deny' });
+
 console.log('\n8. every other push shape is denied');
-reader('git -C before push is denied', 'git -C ../other push origin HEAD:feature', { decision: 'deny', code: 'options' });
 reader('git -c before push is denied', 'git -c core.hooksPath=/dev/null push origin HEAD:feature', { decision: 'deny', code: 'options' });
 reader('a git alias defined with -c is denied', 'git -c alias.p=push p origin HEAD:feature', { decision: 'deny', code: 'options' });
 reader('cd before the push is denied', 'cd .claude/worktrees/a && git push origin HEAD:feature', { decision: 'deny', code: 'not-first' });
@@ -367,7 +430,9 @@ hook('a planted key pushed to a mirror remote is blocked', runHook(function () {
 }), 'deny', '[gitlab-pat]');
 // Review R15: the command the owner types keeps the push's own flags.
 hook('the push-anyway command keeps the push\'s own flags', runHook(function () { return bashCall('git push -f origin HEAD:feature', keyed.repo); }), 'deny', 'push -f origin HEAD:feature');
-hook('a push in another shape is denied with the standard forms named', runHook(function () { return bashCall('git -C . push origin HEAD:feature', clean.repo); }), 'deny', 'HEAD:<branch>');
+const otherShape = runHook(function () { return bashCall('git -c x=y push origin HEAD:feature', clean.repo); });
+hook('a push in another shape is denied with the standard forms named', otherShape, 'deny', 'HEAD:<branch>');
+hook('284: the standard forms named include the push that names its folder', otherShape, 'deny', 'git -C <folder> push');
 hook('unreadable input that mentions push is denied', runHook(function () { return '{not json: git push origin HEAD:feature'; }), 'deny');
 hook('unreadable input without push gets no answer', runHook(function () { return '{not json'; }), 'none');
 hook('another tool gets no answer', runHook(function () {
@@ -403,6 +468,77 @@ check('hook: no answer ever says allow', answers.length > 0 && answers.every(fun
 hook('a push carrying a planted key is blocked', runHook(function () {
   return bashCall('git push -u origin HEAD:feature 2>&1 | tail -4', keyed.repo);
 }), 'deny', '[gitlab-pat]');
+
+console.log('\n11. a push that names its folder is checked in that folder (#284)');
+// A second worktree on branch feature, as /tk:merge works in: the main folder
+// stays on main, and the push names the worktree with git -C.
+function worktreeOf(sb, branch, file, contents) {
+  const wt = path.join(sb.root, 'wt-' + branch);
+  sb.g(['worktree', 'add', '-q', '-b', branch, wt]);
+  const w = function (args) { return execFileSync('git', args, { cwd: wt, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); };
+  fs.mkdirSync(path.dirname(path.join(wt, file)), { recursive: true });
+  fs.writeFileSync(path.join(wt, file), contents);
+  w(['add', file]);
+  w(['commit', '-qm', 'add ' + file]);
+  return fs.realpathSync(wt);
+}
+const cleanWt = setUp(function () { const sb = scratchRepo('clean-wt'); sb.wt = worktreeOf(sb, 'feature', 'src/app.js', 'console.log("ordinary code");\n'); sb.g(['branch', 'older']); return sb; });
+const keyedWt = setUp(function () { const sb = scratchRepo('keyed-wt'); sb.wt = worktreeOf(sb, 'feature', 'ci/token.env', 'CI_TOKEN' + '=' + FAKE_KEY + '\n'); return sb; });
+const plainDir = path.join(SCRATCH, 'not-a-repo');
+fs.mkdirSync(plainDir, { recursive: true });
+// The landing command's own fallback line, from the main folder with the worktree's absolute path.
+hook('284: a clean push that names its folder gets no answer', runHook(function () { return bashCall('git -C ' + cleanWt.wt + ' push origin HEAD:feature', cleanWt.repo); }), 'none');
+const keyedFromClean = runHook(function () { return bashCall('git -C ' + keyedWt.wt + ' push origin HEAD:feature', keyedWt.repo); });
+hook('284: a push that names a keyed folder from a clean folder is blocked', keyedFromClean, 'deny', '[gitlab-pat]');
+hook('284: the push-anyway command names that folder once', keyedFromClean, 'deny', '! git -C ' + keyedWt.wt + ' push origin HEAD:feature`');
+check('hook: 284: the push-anyway command never names two folders', keyedFromClean.reason.indexOf('-C ' + keyedWt.wt + ' -C') === -1 && (keyedFromClean.reason.match(/ -C /g) || []).length === 1, show(keyedFromClean));
+hook('284: a clean folder named from a keyed folder gets no answer', runHook(function () { return bashCall('git -C ' + keyedWt.repo + ' push origin HEAD:other', keyedWt.wt); }), 'none');
+hook('284: a relative folder resolves against the input cwd, not the hook folder', runHook(function () { return bashCall('git -C wt-feature push origin HEAD:feature', keyedWt.root); }, { from: cleanWt ? cleanWt.repo : SCRATCH }), 'deny', '[gitlab-pat]');
+hook('284: a folder that does not exist is denied', runHook(function () { return bashCall('git -C ./no-such-folder push origin HEAD:feature', cleanWt.repo); }), 'deny', 'no-such-folder');
+hook('284: a folder outside any repository is denied', runHook(function () { return bashCall('git -C ' + plainDir + ' push origin HEAD:feature', cleanWt.repo); }), 'deny', 'is not inside a git repository');
+hook('284: a push that names its folder is denied when that folder checked-out commit is not the pushed branch', runHook(function () { return bashCall('git -C ' + cleanWt.wt + ' push origin older', cleanWt.repo); }), 'deny', 'branch older');
+hook('284: every branch pushed from a keyed folder is blocked', runHook(function () { return bashCall('git -C ' + keyedWt.wt + ' push --all origin', keyedWt.repo); }), 'deny', '[gitlab-pat]');
+hook('284: the built plugin copy scans the folder a push names', runHook(function () { return bashCall('git -C ' + keyedWt.wt + ' push origin HEAD:feature', keyedWt.repo); },
+  { script: PLUGIN_GUARD }), 'deny', '[gitlab-pat]');
+// Review of 284: git -C changes folder the way the system does, so a link
+// followed by .. climbs from wherever the link points. Read as plain text,
+// lnk/.. is the folder the push started in, and a scan there would check the
+// wrong repository. The clean repo holds a link into a keyed repo's subfolder.
+const viaLink = setUp(function () {
+  const sb = scratchRepo('link-clean');
+  const other = scratchRepo('link-keyed');
+  commitFile(other, 'inner/token.env', 'CI_TOKEN' + '=' + FAKE_KEY + '\n');
+  fs.symlinkSync(path.join(other.repo, 'inner'), path.join(sb.repo, 'lnk'));
+  return sb;
+});
+hook('284: a folder through a link and back up is scanned where git pushes from', runHook(function () { return bashCall('git -C lnk/.. push origin HEAD:feature', viaLink.repo); }), 'deny', '[gitlab-pat]');
+// 309: the landing's push from a project folder with a space in its name,
+// in the issue's shape: the worktree under .claude/worktrees/, its absolute
+// path double-quoted after -C, pushed as HEAD:<branch> from the main folder.
+function spacedWorktree(label, file, contents) {
+  const sb = scratchRepo(label);
+  const wt = path.join(sb.repo, '.claude', 'worktrees', 'worktree-1');
+  sb.g(['worktree', 'add', '-q', '-b', 'worktree-1', wt]);
+  const w = function (args) { return execFileSync('git', args, { cwd: wt, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); };
+  fs.mkdirSync(path.dirname(path.join(wt, file)), { recursive: true });
+  fs.writeFileSync(path.join(wt, file), contents);
+  w(['add', file]);
+  w(['commit', '-qm', 'add ' + file]);
+  sb.wt = fs.realpathSync(wt);
+  return sb;
+}
+const spacedClean = setUp(function () { return spacedWorktree('My Project', 'src/app.js', 'console.log("ordinary code");\n'); });
+const spacedKeyed = setUp(function () { return spacedWorktree('My Keyed Project', 'ci/token.env', 'CI_TOKEN' + '=' + FAKE_KEY + '\n'); });
+hook('309: a clean push from a worktree in a folder with a space gets no answer', runHook(function () {
+  if (spacedClean.wt.indexOf(' ') === -1) throw new Error('the scratch worktree path holds no space: ' + spacedClean.wt);
+  return bashCall('git -C "' + spacedClean.wt + '" push origin HEAD:worktree-1', spacedClean.repo);
+}), 'none');
+hook('309: a keyed push from a worktree in a folder with a space is scanned there and blocked', runHook(function () {
+  return bashCall('git -C "' + spacedKeyed.wt + '" push origin HEAD:worktree-1', spacedKeyed.repo);
+}), 'deny', '[gitlab-pat]');
+check('prescribed: .claude/commands/merge.md still names the folder on every git call when a cd does not stick', (function () {
+  try { return fs.readFileSync(path.join(ROOT, '.claude', 'commands', 'merge.md'), 'utf8').includes('`git -C <worktree> <command>` for git'); } catch (e) { return false; }
+})());
 
 console.log('');
 if (failures.length === 0) { console.log(passed + ' checks passed.'); process.exit(0); }

@@ -12,12 +12,14 @@ A "nothing defines X" finding must first refute the generic rule that already co
 A "nothing reads this file" claim must check every grep hit, test suites included.
 A JSON escape for an apostrophe does not survive a model typing the command: the one-argument form works only with no apostrophe in the JSON.
 A Mermaid SVG stretches to the page column on GitHub: give each docs `<img>` the picture's natural width.
+A PreCompact hook runs before Claude Code writes the newest record lines; wait for that write before reading.
 A `--stable` render reads the page it replaces, so a trial render is not free: give it every input the first time.
 A `cd` inside one Bash call persists into the next; start every chained command from the repo root.
 A ban written as "X stays in the receipt" needs its scope in the same sentence.
 A ban written as "X stays in the receipt" needs its scope in the same sentence: unscoped, the rule's 14 copies read as forbidding file names in a plan, which the plan critic requires.
 A bar met in substance only is a miss: write it as one in the outcomes, never as met with a note.
 A batch approval covers the edits it listed; a later correction to the same prompt text asks again.
+A borrowed pattern brings its misses along: test it on the input the new use cannot afford to lose.
 A branch built on local main inherits the commits the push guard is holding; compare with the remote's main before a PR.
 A build that scopes names and permissions for one distribution leaves the other behind unless the same sweep runs over its files.
 A cap on each part is not a cap on the whole: measure the total against the budget.
@@ -58,8 +60,10 @@ A guard keyed on commit ancestry must survive squash and rebase landings.
 A guard keyed on commit ancestry must survive squash and rebase landings: both rewrite the commit, so "is it in my history" never turns true and the guarded item never closes.
 A guard reading shell text needs a hostile case for every place a command can start, not just wrappers.
 A guard that judges one text and runs another is a bypass by construction: execute the tokens you judged.
+A guard that reads a file its own step creates has no before state: aim it at a file that exists, or make it a target.
 A headless lead that schedules a wake-up stays alive until it fires, and its printed cost then covers only the last turn: run headless leads with `--disallowedTools ScheduleWakeup`.
 A headless session inherits the user's extra working folders, so acceptEdits there can edit the repo: start it with `--setting-sources project,local` and prove the fence with a probe that tries the forbidden write.
+A helper run inside the project signs made-up messages with the owner's name: keep its output out of tracked files.
 A judge validated on the fallback agent is not validated as shipped: the fallback's extra tools let it compare bytes instead of looking.
 A judge with no edit tools still tries scratch experiments, and Claude Code's denial invalidates the whole harness run.
 A leading wildcard in a permission row widens what the row trusts, not just where the file lives; measure the hostile form before shipping the row.
@@ -81,6 +85,8 @@ A new rule written for the orchestrator stops one step short of its neighbors: s
 A new temporary worktree in a prompt needs the same copy-and-install line as every other: a fresh checkout has no packages and no local settings.
 A new upgrade convention touches the upgrade skill too: its rerun detector list and its every-upgrade sentence.
 A parity test that reads its expected values from the code it checks only proves the two sides agree: pin the expected literals in the test, or one bad edit moves the code and the test together.
+A pass mark is one only if the change it guards can move it; anything else is a rule for which runs count.
+A pass mark met with one miss still has a miss: read what caused it before closing the step.
 A passing happy-path test is not enough - test edge cases, or let adversarial review hunt.
 A permission row added to the plugin seed also goes into this repo's `.claude/settings.local.json`.
 A permission row added to the plugin seed also goes into this repo's `.claude/settings.local.json`: it is the copy-install seed.
@@ -112,6 +118,7 @@ A rewrite to a link that moves only at session start breaks an update taken mid-
 A rule that keeps something out of a comparison applies to both sides: test the before side as hard as the after side.
 A rule widened to catch one missed case can mis-sort another: before keeping it, test the case on its other side.
 A rule written for the orchestrator must reach every runner that applies it: list them and check each one.
+A rule written from one case keeps that case's detail: reread it for a noun only that case had.
 A runner mode several callers share changes only behind a flag the new caller passes.
 A safety baseline must check what the test can change, not the bytes of files the owner's own sessions also write.
 A score that wobbles a point on unchanged input cannot drive a loop; the gaps it returns can.
@@ -129,6 +136,8 @@ A standing page rendered in a worktree has no predecessor on disk: copy the main
 A standing page republished from a new session is refused until that session has read the live page; the renderer's carry-forward is the merge, so read once and publish the rendered file.
 A standing page that closes findings by file cannot be shared between branches: a sibling branch's copy of the file never had the change.
 A start-of-run check does not cover a later call through a shared link: put the caller's version in the call.
+A step that applies only sometimes says where the reader looks to tell that it does.
+A step that builds from the working tree first checks that the tree is on the branch its output describes.
 A step that edits a file under `.claude/` rebuilds `plugin/` before its after run.
 A step that redoes an earlier scan must read that scan's snapshot, not the working tree.
 A step that redoes an earlier scan must read the scan's snapshot, not the working tree: the merge re-listed today's files and refused a valid refresh.
@@ -144,6 +153,7 @@ A test that a timeout kills a child must bound the time too: while the orphan ho
 A test whose fixture is rejected by two code paths cannot detect either one breaking.
 A threshold checked after a stage writes must re-measure, not reuse a reading from before the write.
 A threshold checked after a stage writes must re-measure: the lessons cap read the startup size, so the cycle that pushed the index over the cap would have passed, and the review caught it.
+A throwaway home still uses the real login, so a practice session can publish pages to the owner's account.
 A token normalizer runs before the patterns that read the token: a stripper that removes trailing punctuation ate the closing bracket a function-name pattern needed, and only the fixture caught it.
 A top-level field list in a prompt reads as exhaustive - sub-field structure must be mentioned or it will be omitted.
 A tripwire on the owner's config must tell the owner's other sessions from the run: shared append-only logs grow while a test runs.
@@ -160,6 +170,8 @@ After a security fix, spend one adversarial round on it with a canary outside th
 After a security fix, spend one adversarial round on it with a canary outside the sandbox; the fixer's fixtures model only what the fixer imagined.
 After adding a lesson lead, rebuild `seed/toolkit-lesson-leads.txt` with `scripts/seed-history.js`.
 After moving text between files, sweep for "above", "below" and quoted heading names before calling it done.
+Aim a check at a suite's FAIL line: the release check always shows it, but may cut the list at the end.
+Aim a seeded finding's proof at its claim, never at the absence of a word a guessed fix would add.
 An agent file written mid-session is not dispatchable until the session reloads it.
 An agent with no `model:` line follows `CLAUDE_CODE_SUBAGENT_MODEL`; a role that must stay on the session model says `model: inherit`.
 An approval prompt is not a gate for a rare, costly action: both planted-key test pushes that asked were approved at the prompt, so a flagged push now blocks.
@@ -169,13 +181,16 @@ An audit with only pass and kill discards correct findings that carry the wrong 
 An end-to-end test harness must isolate every global registry a session touches, not only the plugin it loads.
 An everyday test command cannot be the release gate, because the gate's version checks fail on purpose between releases.
 An exclusion applied to one arm of a comparison must apply to the other arm too.
+An exclusion list of bare words also drops true matches that use them; exclude the nearby problem's own phrases.
 An inherited CSS property belongs on the shared root, not copied into each file.
 An inline read of a missing file is not an empty string: Claude Code inserts its own "no output" note, so label every optional read.
+Anchor the number in a count check: `0 files changed` also matches `10 files changed`.
 Ask a consequential choice in plain text the owner answers in words, never as clickable options.
 Ask a consequential choice in plain text, not as clickable options: an answer can arrive as the first option without the owner choosing it.
 Ask what a change means for repos that already installed the last version, before writing the plan.
 Audit before converting.
 Auto-start lifecycle code is hard to verify without a real dev server.
+Before a pattern fix, get the shapes a fresh check will try and test all of them first.
 Before a prompt's new command ships, run it from the project root and check its shape against the allow rows.
 Before a script replaces a manual check, run both on the real file and compare.
 Before a script replaces a manual check, run both on the real file and compare: the new lessons check reported 18 missing write-ups where the old `grep | comm` found none, because a negated character class crossed a line end.
@@ -188,6 +203,7 @@ Before merging parallel helpers' outputs by a key, refuse any key that appears t
 Before pointing call sites at a link moved only at session start, test an update taken mid-session.
 Before running a step that reads the tree, count the edits that applied.
 Before running a step that reads the tree, count the edits that applied: three of nine edits in one batch missed their anchor, the mode wrote its shard without them, and the verifier had to judge a file the shard did not show.
+Before saying a check will not flag a change, read which commits the check compares.
 Before shipping a permission row with a leading wildcard, test which hostile commands it also allows.
 Before the bump, test an upgrade finding on a next-version scratch plugin, beside a control on the new text.
 Before trusting a check meant to tell a defect from its fix, run it on both and confirm the answers differ.
@@ -210,6 +226,7 @@ Check which read of a page is right against the page itself, not against the oth
 Commit by who verifies it: a revert a screenshot judge decides must only take changes a screenshot can show.
 Confirm a passing test case by grepping the test file for its name, not by the release gate's output.
 Copying a script and permitting it are two edits, and only the missing copy is loud.
+Count a prompt rule's word cap before drafting an edit to it for the owner's approval.
 Count a rule as already said only where every reader of the copy also reads the original.
 Cross-directory file references in skills use `` !`cat ...` `` dynamic injection syntax, not `!include`.
 Cross-platform mirrors can hide pre-existing gaps; audit before assuming a small change stays small.
@@ -222,11 +239,13 @@ Dispatch each role on the roster's model, never a familiar default; `session` is
 Don't micro-tag individual bullets.
 Don't state a cited past lesson as if it happened this session.
 Don't trust merged review severities without verifying the source lines.
+Drive a live Claude Code window through tmux before asking the owner to run a session by hand.
 Dry-running an upgrade on scratch copies of real projects finds defects that synthetic scenarios cannot.
 Editing the currently-running command file trips the harness self-modification guard.
 Emit JSON, let a script stamp the boilerplate - it is faster to generate and easier to verify.
 Enforce invariants in code, not just comments - convention-only constraints erode as the codebase grows.
 Enter a folder with a lone `cd` call, then plain commands; a subshell, `cd &&`, `git -C`, `env -C` all ask.
+Enter a worktree with a lone `cd` call, then plain commands; a subshell, `cd &&`, `git -C`, `env -C` all ask.
 Every fix lands with a check that failed first; a fresh context re-verifies the judgment ones.
 Extending a running rollup beats adding a competing one.
 FS-probes for "is X installed" should fall through, not be authoritative.
@@ -256,6 +275,8 @@ Hold a cheaper model to a known-answer case taken from a real miss; an easy fixt
 Hybrid approach beats all-or-nothing.
 In `git status --porcelain -z`, a rename's old name follows when either column says R, so check both.
 In `git status --porcelain -z`, the old name of a rename follows whichever column says R: an intent-to-add file renamed in the working tree shows ` R`, and checking only the first column garbles the next path.
+In a Claude Code shell `grep` is ugrep: a bound like `.{0,200}` fails as too complex; use `command grep` or a small bound.
+In a numbered step, put an explanation after the step's last action, never between two actions.
 In a scripted edit, pass `String.replace` a function: a `$'` in the new text splices the rest of the file in.
 In an unattended run, one denied call can make the model skip a later, different call without trying it; tell test sessions to judge each call on its own.
 In this shell `grep` is ugrep, which reads a `$` inside a pattern as an anchor: grep for literal text with a `$` using `-F`.
@@ -269,6 +290,7 @@ Judge "never seen" by the code's own walk, and when the real run finds such a ca
 Keep a test's failure detail on one line: the release gate shows only a failing suite's last 15 lines.
 Keep a test's failure detail on one line: the release gate shows only the tail of a failing suite, and long details push the case names a check looks for out of view.
 Keep each failure detail on one line, so the case names a check looks for stay in the release gate's tail.
+Keep issue and release numbers out of the always-read rule files; the changelog holds that history.
 Keep verification evidence in the repo as it lands; this machine clears `/tmp` and the scratchpad between days.
 Keeping a record means keeping what it points at: results.json kept every run's rows while a same-id rerun overwrote the output file the older row named.
 Keeping both sides of a conflict is not a merge when both sides set one value: keep one and name the other.
@@ -289,8 +311,11 @@ Masking the match that triggered the report is not masking the line.
 Measure a hand-off before delegating a single command to a cheaper model: the round trip, not accuracy, decides.
 Measure a new inline command form in a real default-mode session before building on it; a shell exit code says nothing about the harness.
 Measure how each reader is cut before choosing how a file gets read: the Read tool returned the 35 KB lessons index whole where a Bash `cat` is cut to a 2 KB preview, and `sed` line ranges would have asked for permission every cycle.
+Model a page's data on the last data file, not the rendered page: the renderer adds text of its own.
+Moving scratch work to one fixed folder needs a look-there-first rule, or a retry copies restored files over it.
 Moving text verbatim between files keeps its links but breaks its prose pointers: sweep for "above", "below" and quoted heading names before calling the move done.
 Mutation-testing a group of assertions is not mutation-testing each assertion.
+Name the repository in a check by a fixed name, never by its folder: a side copy's folder is worktree-<n>.
 Name what a cut keeps by its place in the file, not by what that place usually holds.
 Narrowing an agent's tools changes behavior: first check what every caller dispatching through it runs.
 Never cd into a subfolder in a Bash call: the shell keeps that folder for the next call, so the project's relative paths miss; start each call from the project root instead.
@@ -298,11 +323,14 @@ Never cd into a subfolder in a Bash call; start each call from the project root 
 Never interpolate shell variables into inline `node -e` strings.
 Never share a standing page that closes findings by file between branches.
 Never write a literal HTML comment as an example inside an HTML comment.
+No character filter makes a name safe to print into text a model reads: print no name, or a fixed phrase.
 Normalize an id an agent returns before a gate matches it: asked for a bare id, agents return the id with a gloss.
 Numbers quoted in release notes mid-cycle go stale; fill counts in the last verify step.
 On a pass the release gate prints one line per suite and no case names: confirm a passing case with a grep of the test file, not the gate's output.
 On the standing review page, name fixed findings by what changed, not by number.
 On the standing review page, name fixed findings by what changed, not by number: carried findings are renumbered and can reuse this run's numbers.
+Once every step saves a checkpoint, a final what-changed check compares against the start commit, never the tree.
+Once you read a held-out set's misses to fix against them, it is no longer held out: the first score is the measure.
 Parse tool output with state and explicit decoding, never by prefix alone: content impersonates structure.
 Patch a workflow you will resume by appending work after its existing calls, never by inserting it.
 Per-session temp file paths solve concurrent-tab collisions; session-ID recovery needs to handle the multi-tab case.
@@ -323,6 +351,7 @@ Probe why a command prompts before choosing the fix: the stop on `test -e <file>
 Profile a slow suite by section before speeding it up: one fixture check can be the whole cost.
 Prove a harness with the thing it will be used for, not with a trivial prompt.
 Prove a test stub takes before trusting the checks built on it; a read-only property swallows a plain assignment.
+Reach a folder outside the repo by absolute path, never by `cd`: the session's working folder moves with it.
 Read every fixture case before writing an "all N" bar: "all 7 deletion fixes read removed" counted a fix that hollows a feature out with a new stub.
 Read the skeptic's split lines: a refuted row often carries the real defect in a narrower claim.
 Reasoning models share their token budget between reasoning and output.
@@ -332,6 +361,7 @@ Replacing LLM-run prose with a script removes non-determinism and shrinks the pe
 Replacing a detection pattern can drop a hit only the old one had; add the new rule beside it and rerun every hostile fixture.
 Reproduce a CI-only flake before fixing it, in a throwaway branch's matrix, then again with the fix.
 Reproduce a CI-only flake before fixing it: run the suite in a throwaway branch's 10-job matrix, then again with the fix.
+Resolve a folder as the tool using it will: tidying the text undoes link/.., but git follows the link.
 Restricting an agent's tools is a behavior change, not a safety annotation - check what its callers actually need to run.
 Review a plan this size with three fresh lenses before executing it.
 Review proposed prompt edits before applying them, and triage the volume hard.
@@ -361,12 +391,15 @@ Silent empty bodies need active detection, not just happy-path returns.
 Skill tool expansions can serve stale command versions.
 Smoke-test a new on-demand skill in default permission mode: only that mode shows a missing permission row.
 Start a headless session with `--setting-sources project,local` and probe its fence with a forbidden write.
+Start a note line in the review digest with words, never `R<n>:`; the hand-off check reads every such line as a verdict.
 Sub-agent output can arrive HTML-escaped; unescape a check before executing anything in it.
 Subagents do NOT auto-discover project skills.
 Tag vocabulary for prompts:
 Take a step's before run before opening any of its files: two steps this cycle started their work first, and one before record could not be recovered.
+Take each step's before run right after writing its target, before any of its work, even in a research step.
 Tell an unattended test session to judge each call on its own, even after an earlier call was denied.
 Test a false-positive fix on a fixture the old pattern matched, and assert what only the fix changes.
+Test a size limit with a turn that reads many files at once; the last call's size lags what is about to be sent.
 Test an undo instruction by executing it, not by matching its text.
 Test an upgrade finding before the bump by building the scratch plugin at the next version, beside a control already on the new text.
 The bundled prompt audit is not deterministic, so no rerun of it proves a list is complete.
@@ -378,6 +411,9 @@ The review digest is one line per finding: a line that bundles a range of IDs fa
 The seeded rules file reaches plugin projects through C-7, not the seed history: C-15 never reads it.
 The self-modification guard also blocks adding a permission to `settings.local.json`, not just editing the running command.
 The self-modification guard blocks adding a permission to `settings.local.json`; ask the user to add it.
+The test gate shows a suite's lines only when it fails; guard an old case by its absence from the failure list.
+Time stamps are not arrival order: pair a call with its result by id, whichever is read first.
+To call a script's private functions without editing it, compile its source at its own path with one export line added.
 To find who approved a tool call, read its `permissionDecision` in the session log: the `source` says a person (`user_temporary`), a settings row (`config`) or a hook.
 To find who approved a tool call, read the `source` of its `permissionDecision` in the session log.
 To ignore what the default branch already has, compare content from the merge base, not commit ancestry.
@@ -407,6 +443,7 @@ When a hand-kept list decides what runs, check the list against what exists.
 When a hand-kept list decides what runs, check the list against what exists: a missing entry otherwise passes as all green.
 When a model types JSON in the one-argument form, it must hold no apostrophe, not even as an escape.
 When a prompt adds a temporary worktree, give it the copy-and-install line its other worktrees get.
+When a prompt file gains a rule, reread its examples against it: a model copies the example before the rule.
 When a prompt has one stage read a field from another stage's output, check the producer's template has it.
 When a prompt spells out a placeholder's value, grep each later use of it and spell those out too.
 When a prompt spells out a placeholder's value, grep every later use of that placeholder or the model improvises the rest.
@@ -437,6 +474,8 @@ When testing how an agent behaves, probe the typed agent that ships, not a stand
 When the owner changes a decision at a page, sweep what was already written under the old decision.
 When the plan's wording drifts from the exploration summary the owner approved, the summary wins.
 When two reads of a page disagree, check each against the page itself, not against the other read.
+When two reads of the same files finish in one session, offer one merged plan before drafting anything to file.
+When two times are in the wrong order, check the machine's clock before reading code.
 When you keep records instead of replacing them, also keep everything those records point at.
 Windows PowerShell answers from WSL: run the `.ps1` suite through `powershell.exe` before calling it untestable here.
 Worktree detection: `--git-dir` vs `--git-common-dir`.
@@ -452,6 +491,7 @@ XML tags in prompts are a real thing, not just hype.
 `failglob` beats `nullglob`, so a nullglob guard does not stop an empty-directory abort.
 `for i in "${!array[@]}"` is the idiomatic Bash way to iterate parallel indexed arrays.
 `gh pr list --state merged --limit 1` sorts by CREATION date, not merge date.
+`git worktree list` names the main copy first only when that entry holds a `.git`; test it before sending anyone there.
 `npm test -- --suites X` still runs the plugin build check: a step that edits a file under `.claude/` rebuilds `plugin/` before its after run, or every suite reads red.
 `plugin update` follows a pointer that `marketplace update` moves; one without the other is a no-op.
 `session` in the model roster means your own model's alias: dispatching finders one tier down under mode best silently downgrades the review; read the roster's value, never a familiar default.

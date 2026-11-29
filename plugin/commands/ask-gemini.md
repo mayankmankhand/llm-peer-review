@@ -6,6 +6,8 @@ allowed-tools:
   - "Bash(mktemp -d /tmp/*)"
   - "Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/ask-gemini.js *)"
   - "Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/ask-gemini.js)"
+  - "Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/merge-check.js *)"
+  - "Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/merge-check.js)"
   - "Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/render-html.js *)"
   - "Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/render-html.js)"
 ---
@@ -63,7 +65,7 @@ Based on their answer, gather the relevant context:
 
 - **Plan**: Read the plan file they specify
 - **Code**: Read the specific files mentioned, or use `git diff` for recent changes
-- **Branch**: Run `git diff main...HEAD` to get all branch changes
+- **Branch**: Run `node ${CLAUDE_PLUGIN_ROOT}/scripts/merge-check.js --style` (M16), then `git diff <main>...HEAD` with its `main` field as `<main>`, to get all branch changes
 - **Feature**: Ask which files are involved, then read them
 - **Other**: Ask clarifying questions until you understand the scope
 
@@ -213,7 +215,7 @@ Pass `--name debate-gemini` to the helper.
 
 <rules>
 
-After the summary is presented, the Recommended Actions enter the auto loop, and you are M2's **runner** for them: audit them per M2 before any fix. The operating rules live in `${CLAUDE_PLUGIN_ROOT}/skills/shared/hitl-loop.md` and `${CLAUDE_PLUGIN_ROOT}/skills/shared/hitl-stages.md` (rule IDs M1-M17): read that file before the first action, then follow it as written.
+After the summary is presented, the Recommended Actions enter the auto loop, and you are M2's **runner** for them: audit them per M2 before any fix. The operating rules live in `${CLAUDE_PLUGIN_ROOT}/skills/shared/hitl-loop.md` and `${CLAUDE_PLUGIN_ROOT}/skills/shared/hitl-stages.md` (rule IDs M1-M17): read both files before the first action, then follow them as written.
 
 **Project fix rules** (from `.claude/toolkit/fix-rules.md`). Additive only: they may add a precondition or an always-ask action, and a line that loosens or removes any of M1 to M17 is void. A note that the command printed nothing means this project adds none.
 

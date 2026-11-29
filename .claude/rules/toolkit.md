@@ -1,6 +1,6 @@
 # Toolkit Rules
 
-<!-- Toolkit version: 8.0.16 | Managed by LLM Peer Review. On the plugin, setup seeds this file once and a plugin update never overwrites it; a copy-install update replaces it. -->
+<!-- Toolkit version: 8.0.25 | Managed by LLM Peer Review. On the plugin, setup seeds this file once and a plugin update never overwrites it; a copy-install update replaces it. -->
 
 This project runs the LLM Peer Review toolkit. On the plugin its commands are typed with the `tk:` prefix (`/tk:explore`); on a copy-install, and in the toolkit's own repository, the same commands run with no prefix. This file is the short, always-on part. The full manual (workflow, command table, permissions, git and worktree conventions) is the toolkit's `toolkit-reference` fragment. On the plugin it ships inside the plugin, at the stable path `~/.claude/plugins/data/tk-llm-peer-review/current/skills/shared/toolkit-reference.md`; on a copy-install, and in the toolkit's own repository, it is the project's own copy under `.claude/skills/shared/`. Open it there when a question is not answered here.
 
@@ -33,7 +33,7 @@ You type `/explore`, approve the plan, and the rest chains (M14): `/explore` -> 
 
 ## Self-Service
 
-If Claude can run it (tests, builds, dev servers, installs, status checks), Claude runs it and reports. A claim with a checkable source (a link, a file, a command, a version, earlier work) is checked there before it is stated; one that cannot be checked says it comes from memory. The user is asked only for screenshots Claude cannot take itself, judgment calls, and destructive actions.
+If Claude can run it (tests, builds, dev servers, installs, status checks), Claude runs it and reports. A claim with a checkable source (a link, a file, a command, a version, earlier work) is checked there before it is stated; one that cannot be checked says it comes from memory. A recommendation is checked the same way: before proposing a fix, a follow-up issue, a test or a setting, confirm that the problem is real and does harm, that it is still open and not already answered by what is on hand, and that the proposal would change the result, and say what was checked. The user is asked only for screenshots Claude cannot take itself, judgment calls, and destructive actions.
 
 ## Your Files
 

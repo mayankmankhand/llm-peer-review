@@ -1,5 +1,354 @@
 # Release notes
-The released blocks of the toolkit's CHANGELOG.md from v6.0.0 up to this plugin's version, 8.0.16, newest first, copied when the plugin was built; `/tk:upgrade` reads them against the version a project last recorded.
+The released blocks of the toolkit's CHANGELOG.md from v6.0.0 up to this plugin's version, 8.0.25, newest first, copied when the plugin was built; `/tk:upgrade` reads them against the version a project last recorded.
+
+## v8.0.25 - Write the Way You Talk (2026-11-20)
+
+**The writing guide now has a spoken voice: Claude writes each sentence the way it would say it to the reader.** Asked to check a draft you wrote, it gives you notes and leaves the draft as it is. A request to a teammate thanks them, credits their work and asks what they think. Three smaller fixes come with it: a number on the review page can no longer land on an older finding, the rules say how to read a live page before updating it, and when `/tk:document` records your corrections, the messages you typed go to the fresh reader as a file and no longer pass through the main conversation. One more fix followed: the cycle page's time split no longer shows a helper sent to the background as hours of helper time.
+
+### Added
+
+- **A spoken voice is the guide's default.** A new section, "Write the way you talk", covers every kind of writing the guide handles. It tells Claude to say the sentence first and write what it would say, to keep one idea to a breath, to start with who does what, and to use everyday words and contractions. Exact terms, numbers, names and quoted text stay exact, and Claude adds no slang, joke or filler to sound human. The guide's last pass over a draft is now a read-aloud pass.
+- **A draft you wrote stays yours.** Ask Claude to check something you wrote and it tells you what it would change and why. It leaves your words, your order and your length alone, and adds no list, deadline, request, subject line or greeting you didn't write. It rewrites the draft only when you ask for a rewrite.
+- **A request to a teammate is a request between peers.** The section for emails and chat messages now says what such a request carries: what it is for, credit for the work it builds on, a question about what they think as well as what you need, and please and thank you. Asking what they think is part of the same ask, and it goes in as a question, not as a list item. The section's example now says please and thanks too.
+- **Maintainer only: a test holds each part in place.** Three test cases pin the three parts above by their own wording, so one part can come out without touching the others. A fourth ties the line a project copies from `docs/EXTENDING.md` to the guide's real heading.
+- **Maintainer only: tests hold the review page's numbers and the saved list.** Four cases in the page renderer's suite build a practice page whose text names a number and check that no older finding is given it: once for a split note, once for every text slot of the page, once with a number inside an image tag and a long run of digits, and once with a plain less-than sign in the sentence. Ten cases in the corrections script's suite cover the saved file: the list stays off the screen, a path outside the temp folder, inside the project or under another name is refused with its own reason, an existing file is never overwritten, a link can't carry the file somewhere else, an empty list saves nothing, and the removal takes that one file only.
+
+### Changed
+
+- **Two of the guide's core rules say more.** Rule 3 adds "one word for one thing": once a thing has a name, keep that name to the end, because a second word sends the reader looking for a second thing. The sections for owner pages and specs no longer repeat it. Rule 4 adds: say what the reader will see or do, not the category it belongs to ("the Save button turns grey", not "the control changes state").
+- **The command guide describes the new voice.** The `/tk:writing` entry in `docs/COMMANDS.md` now covers the spoken voice, the kept draft and the request between peers, in three short paragraphs.
+- **Your corrections reach the fresh reader as a file.** When `/tk:document` records the times you stepped in, a fresh reader with no memory of the session reads the candidate messages and drafts a row for each real correction. Claude used to print that list into the conversation and retype it into the reader's prompt, and a retyped item once came out with words you never typed. Now the corrections script saves the list to a file in a fresh temp folder, readable only by you, and prints only counts. The reader gets the file's path in a one-line prompt, and the file is removed as soon as the read is over. What you typed no longer passes through the main conversation. Only the reader's short draft rows do, for you to accept, reword or drop as before, and nothing is written until you accept it. Filling in older rows through `/tk:error-analysis` works the same way, and says so when nothing is left to fill in. Its one-time backfill of past sessions still prints its first scan, because the count per day it reports needs each message's time; the reader there gets its file from a second scan. `docs/COMMANDS.md` describes the hand-off under `/tk:document`.
+- **The corrections script has a save option and a removal mode.** For anyone calling `correction-ledger.js` directly: `--candidates` and `--backfill-candidates` take `--out <file>`, and both print as before without it. The file can only be named `correction-candidates.json`, in a folder of its own under the temp folder. The script refuses a path inside a project and never writes over an existing file. `--discard <file>` removes that one file and nothing else.
+- **The rules say how to read a live page before updating it.** A session that didn't publish a page has to view its live version before it can update it. The rules said so, but not what viewing takes, so a new session's first update of a page could be refused or cost a wasted read. One new sentence says it: read the page by its link, then read every line of the saved copy that read names. Reading one file inside the page doesn't count.
+- **Maintainer only: the guide's top part sits exactly on its 1,200-word cap.** The next addition there needs an equal cut. The section for messages counts 321 words of its 400.
+- **Maintainer only: `/tk:document` loads 10,860 words of its 11,000-word ceiling.** The hand-off's wording added 198. The next addition to that command needs a cut of about the same size.
+
+### Fixed
+
+- **A number on the review page no longer lands on an older finding.** The review page carries findings that are still open from earlier reviews and gives them new numbers on every run. It used to count on from the run's last finding, so a number the run had written in a note, such as "seeded as R3", could end up on one of those older findings. Older findings are now numbered after every number the run uses or names anywhere on the page, so a number the run wrote can never point at one of them. The page's rules also tell Claude to name a finding it already fixed by what it is about, and the page template's own example no longer shows a fixed finding with a number. Expect the older findings' numbers to skip. One limit stays: an older finding keeps its own text, so a number inside that text can be out of date. `docs/COMMANDS.md` has a short paragraph on it under `/tk:review`.
+- **The cycle page's time split no longer counts a background helper for hours.** The "Where the time went" section of the cycle page could show nearly a whole cycle as helper agents. On one real cycle it read 18 hours 9 minutes of 18 hours 15. That happens when the computer's clock is set back between a helper's call and its result, so the result is stamped a split second before the call. On the machine where this was found, two time services disagreed and one kept setting the clock back by about a second. The time report behind `/tk:document` read each session's log in time order, so it met such a result first, dropped it, and then treated the helper as still running until the session's last entry. A result is now matched with its call whichever of the two comes first, so a helper sent to the background adds no time again, as the page has always said. Read again with the fix, that cycle shows no helper time, and an earlier one drops from 2 hours 40 minutes to under 10 seconds, which is the four helpers that really ran in the foreground. The rest of the split is worked out as before, and the report prints the same fields. Maintainer only: four test cases hold it in place. Two failed before the fix, one guards a test run started in the background, and one shows that an early result nothing is waiting for changes nothing.
+
+### Upgrading
+
+- The changed guide arrives with the plugin update, with no setup step and no new permission rows. The always-on rules file didn't change, so `/tk:upgrade` has nothing new to report for it.
+- What you'll notice is the voice of drafts: spoken, with contractions. Your project's own writing rules still win over the guide. If your project wants a formal voice, add one line to its `CLAUDE.md`: `docs/EXTENDING.md` has the line to copy, under "Your own writing rules".
+- The three smaller fixes arrive with the same plugin update, with no setup step and no new permission rows: the rows the starter settings already carry for the corrections script and for making a temp folder cover the new calls. A session that loaded the older text of `/tk:document` keeps working, because the script prints as before without the new option. The reader opens its file from a folder under `/tmp`, which the starter settings list as an extra folder. If your project's settings dropped that line, the read may ask for permission; that case wasn't tested.
+- The time split fix arrives with the same plugin update, with no setup step and no new permission rows. You'll see it on the next cycle page `/tk:document` writes. An earlier cycle's page isn't redone.
+- A copy-install for other editors gets this block's changed commands, agents, skills and scripts when you re-run `setup.sh` or `setup.ps1`.
+
+### Why
+
+Text that followed the guide could pass every check and still read as if a machine wrote it. Asked to check a short note, Claude handed back a rewritten one, and a request to a teammate often left out credit for their work or a question about what they think. The new wording was measured before it was kept, on ten made-up writing tasks, against four pass marks fixed before any run. Readers who didn't know which draft was which picked the new-guide draft as sounding more like a person in 26 of 30 pairs and as easier to read in 20 of 30. A check of a person's own note came back changed in 0 of 6 runs, against 6 of 6 with the old guide. A request to a teammate lacked thanks, credit or a real question in 0 of 6 runs on the final wording, against 4 of 6 with the old guide. Two faults this work expected to find, formal sentences a reader has to translate and a second word for the same thing, didn't show up in 20 drafts written with the old guide, so these notes don't claim the new rules fix them.
+
+The three smaller fixes come from the cycle that wrote the spoken voice. On its review page, a note naming a finding by number landed on an unrelated older finding. That was the fourth time, with a lesson against it already written down and the page's own template showing the pattern. An update of a page from a new session went wrong because the page was read the wrong way first, and the rules didn't say what the right way is. And the list retyped for the corrections reader came out with extra words in one item. Each fix was built against a test or a check that failed first. The review of the work then found one more case, a plain less-than sign that could hide a number, and it is fixed and tested too.
+
+The time split fix came from the record step of that same cycle. Its page would have shown 18 of 18 hours as helper agents, so the split was left off the page and traced. In 73 session logs, 2 of 837 helper calls had a result stamped before the call, by up to half a second, and those two calls were enough to fill two cycles' pages. A later look traced those stamps to the machine's clock: no result was stamped before its call in the 11,153 tool calls logged before the clock began jumping, and 16 were in the 2,509 logged after. The plan fixed its pass marks on both real cycles before the build, and both were met. The review then added a guard case and corrected two comments that stated the rule too broadly.
+
+## v8.0.24 - A Recommendation Shows Its Check (2026-11-18)
+
+**Before Claude recommends a fix, a follow-up issue, a test or a setting, it now checks that the problem is real and worth acting on, and says what it checked.** A review also looks for a running app on port 8888, and a review you asked to report only now ends by saying so. The rest corrects places where one of the toolkit's instruction files had not followed a change in another.
+
+### Added
+
+- **A recommendation carries the check behind it.** The rule that a claim is checked at its source before it is stated now covers recommendations too. Before proposing a fix, a follow-up issue, a test or a setting, Claude confirms that the problem is real and does harm, that it is still open and not already answered by what is on hand, and that the proposal would change the result, and it says what was checked. The rule is in three places: one sentence in the always-on rules file, a sixth shape under "Check at the source" in the toolkit reference, and one clause in `/tk:explore`, where most recommendations are made. It came from the correction log's ranking: the pattern it answers is a recommendation made before its premise was checked.
+- **Maintainer only: the release guide says when to record such a fix.** `docs/RELEASING.md` gains a step 7: when a release carries a fix that came from the correction log's ranking, record it once the release is out, because a ranking shows a before and after only for a fix that was recorded. The step also says how to tell that it applies: the release's changelog entries and the issues they close say so.
+- **Maintainer only: the wording test holds the review's port list to the browser helper's.** A new case fails when the ports `/tk:review` probes differ from the browser helper's own list. The test also lists the deep security audit's reworded sentence as that file's own.
+
+### Changed
+
+- **A review looks for a running app on port 8888 too.** `/tk:review` probed four local ports (3000, 3001, 5173 and 8080) before deciding whether to run its browser check, while the browser helper it hands over to looks on five. Both now use the same five, so an app already running on port 8888 is found.
+- **A review asked to report only says so in its last line.** Before, its report still ended by saying that fixes were being applied. It now ends: "Report only, as you asked: nothing was fixed on this run. The next run goes back to fixing automatically."
+- **The setup guide for agents points to the changelog for older releases.** `AGENT-SETUP.md` carried a clause for every release back to v6.0.0, 1,045 words in all. It now names this file, which has a section for each of those releases, and tells an agent upgrading from v5.x or earlier to read the v6.0.0 section first.
+
+### Fixed
+
+- **Instruction files that had not followed a change elsewhere.** A prompt audit read the toolkit's own instruction files against each other, and the corrections the owner accepted are in. In a full release review and in the deep security audit, the general helpers are now handed the severity scale they are told to use, and in the full release review they are told to edit no file. An exploration summary lists its open questions one per line, or says there are none, in place of leaving them for the plan stage, which the rule for moving on by itself never allowed; its option comparison page no longer needs a scope choice you were never offered. The agent that checks fixes is told which fixes reach it. The two debate commands and `/tk:peer-review` say to read both rule files they name. Ten statements of fact are corrected (which agents can run commands, which reviews send out helpers, how many judging agents there are, when each reviewer is used, where the report format lives, how a project's own fix rules are loaded, and a model example that broke its own word limit), and five out-of-date phrases are tidied.
+
+### Upgrading
+
+- The corrections, the toolkit reference's new part and the `/tk:explore` clause arrive with the plugin update, with no setup step and no new permission rows.
+- The rules file changed, so the next `/tk:upgrade` reports your `.claude/rules/toolkit.md` as behind the shipped copy (C-7, the check that compares the rules file with the shipped starter copy) and offers the merge; take it, or keep your wording. The new sentence about recommendations reaches your sessions only once you take it.
+
+### Why
+
+On 2026-11-16 the toolkit was read twice. A prompt audit compared its instruction files with each other and found places where one had not followed when another changed. A ranking of the correction log showed a gap in the rule about checking at the source: it named five cases, and a recommendation was not one of them. One cycle acts on both reads, so the files they share were edited and approved once.
+
+Maintainer only: the recommendation rule is a fix that came from the correction log's ranking, so step 7 of `docs/RELEASING.md` applies to this release.
+
+Maintainer only: this release ships under the catch-rate override. Reason: Claude Code updated itself from 2.1.325 to 2.1.326 between the v8.0.23 runs and these; both runs on this build caught all 9 planted bugs, one valid and one counted invalid for a single command the folder guard blocked; the owner waived the rerun on 2026-11-18.
+
+## v8.0.23 - Lessons Become Checks (2026-11-15)
+
+**Two mistakes a lesson kept warning about now have checks: one stops a command whose quoted text an apostrophe cuts, and one warns about a plan's test line that guesses what a failing test prints (#310, #311).** A push from a folder whose path holds a space now goes through (#309). A reviewer's note beside its findings no longer stops a review, and a must-check finding on the review page now closes only on a review of its own plan (#310). The troubleshooting page also covers a long session that skips or garbles a stage's last steps (#293).
+
+### Added
+
+- **An apostrophe check (#310).** A new plugin hook reads each command before it runs and blocks it when an apostrophe cuts its single-quoted text: a closing quote followed straight away by a letter, as in `node -e '... the plan's steps ...'`, or a quote that never closes. The block names the spot and tells Claude to put the text in a file and pass the file, which Claude does by itself. Text inside double quotes, comments and here-documents is left alone. If the check crashes or hangs, the command runs as it would have without it. Before it shipped, it was replayed over the 27,852 commands saved in this repository's sessions: it blocked 13, of which 12 had failed with a quoting error and the 13th had run on the wrong words (decided by a hand read), and it caught both recorded repeats of the mistake.
+- **The plan check warns about a test line that guesses its failure line (#311).** When `/tk:create-plan` checks a new plan, it now warns about a test line whose stated failure leaves out the word a test tool prints for a failed case (`FAIL`, `FAILED`, `not ok`, or a cross mark such as `✕` or `✘`), or expects the case's name straight after that word. Four plans in this repository guessed that line wrong, because the tool printed a label, a dash or a list in between, and each spent one of a step's three tries. The warning names the fix: the word and the name on one line with room between them, for example `(?:FAIL|not ok)[^\n]*the discount rounds down`. A warning never stops a step. It reads the test runs the checks runner allows (`npm test`, `yarn`, `pnpm` and `bun test`, `pytest`, `go test`, `cargo test`, `make test`, and jest, vitest, ava, tap and playwright through `npx`); mocha is left out, because its default reporter prints no failure word.
+- **A troubleshooting entry for a stage garbled by a compression (#293).** Under "Every install": if it already happened, open a new session and run that stage's command again; to keep it from happening, start a new session between cycles and leave the `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` setting alone.
+- **Maintainer only: the toolkit's own repository holds a compression until the running stage ends (#293).** A script switched on in this repository's settings refuses an automatic compression while a loop stage runs and lets it through at the stage's closing step, leaving a short handoff note; the compression point here moves from 65% to 50%. It passed a replay over saved sessions and two live practice sessions before it was switched on. It is not in the plugin: whether it ships is decided after a recount of real sessions, and six fixes the review found come first.
+- **Maintainer only: the follow-up read of the kept-text path (#300).** The v8.0.19 notes said issue #300 would read how often a failed word-search recheck goes to the fresh verifier. In the 6 reviews since that change, all on a build that holds it, the 9 rechecks that could have sent a fix there all passed, so it never fired; across all saved reviews it would have fired at most once in 66. That says how rare the path is, not how often the verifier is right. The path stays as it is, and the read is recorded under the trial line in `docs/HITL-MAP.md`.
+- **Maintainer only: the wording test catches a sentence written into one of the merge helper's nine files only (#312).** A new sentence beside the merge helper in one of the nine review files that run it now fails the wording test, which names the files without it. It passes once the sentence is pinned word for word in all nine, or listed as that file's own with a written reason. Replayed on the checkpoint of the last such slip (#310), it names that sentence.
+
+### Changed
+
+- **Plans state a test's failure line in a shape that fits the tool's output (#311).** The plan command's example and the check-first rule now describe a test target's stated failure as the case's name on a line that also holds the tool's failure word, with room between the two, and say to take the word and its place from the tool's real output, never from memory.
+- **A reviewer's note beside its findings no longer stops a review (#310).** Before, the review's merge step refused a reviewer's whole reply when any line of it was prose, and the review stopped there. Now each such line is set aside and the findings are kept; a line that names something the reviewer could not check is listed under "What I could not check" in the report. A reply with no finding and no `NO FINDINGS` line, or a line that looks like a broken finding, still stops the merge, because either could hide a lost finding. The two replies that stopped an earlier review in this repository now merge.
+- **A must-check finding on the review page closes only on a review of its own plan (#310).** Before, a review that ran the plan check could close an open must-check finding from an earlier plan it never re-read. Now `/tk:review` names the plan it took its must-check list from, and the page closes a carried must-check finding only when it came from that plan; any other stays open, with a "Still open because" line saying why. A project's own review command that names no plan sees its must-check findings stay open.
+
+### Fixed
+
+- **A push from a folder whose path holds a space is no longer blocked (#309).** The push guard refused `git -C "/path/to/My Project/.claude/worktrees/worktree-1" push origin HEAD:worktree-1` as not in a standard form, so a side copy of a project whose folder name holds a space could not push. The guard now reads a folder in single quotes, or in double quotes with no `$`, backtick or backslash inside. A folder written as a variable is still blocked, since the guard cannot see what it holds, and that block now names the quoted form.
+
+### Upgrading
+
+- Everything arrives with the plugin update, with no setup step and no new permission rows.
+- When the apostrophe check stops a command, you may see a hook error starting `quote-guard blocked this command`. Nothing is needed from you: Claude writes the text to a file and passes the file instead.
+- To switch the apostrophe check off, run `export TK_QUOTE_GUARD=off` in a terminal, then start Claude Code from that same terminal; it stays off until you close that terminal.
+- The apostrophe check is a Claude Code hook, so it comes with the plugin only; a copy-install for other editors has no check.
+- A plan written before the update may show warnings on its test lines; they change nothing about how its steps run. To clear one, rewrite the line in the shape the warning names, or keep it and give the reason in the plan. A project whose test tool marks a failed case with none of the listed words can keep its lines the same way.
+- A command of your own that reads the plan check's output keeps working: its `problems` and `missingPaths` lists are unchanged, and the warnings come as a third list, `warnings`.
+
+### Why
+
+An apostrophe inside single-quoted text cut a command three times although a lesson in the toolkit's own log warned about it, so the rule became a check (#310). The other three changes close gaps met in real use: a side copy of a project whose folder name holds a space could not push, one reviewer's stray prose stopped a whole review, and a review of one plan could close must-check findings from another plan while they were still open.
+
+A compression partway through a stage leaves the session with only the start of that stage's instructions, so its closing steps (the report, the hand-off, the docs) can be skipped or garbled. In the toolkit's own repository, compressing at 65% full made that about twice as common as Claude Code's default; the hold is a first attempt to move every compression to a stage boundary instead.
+
+Two more slips kept coming back although a lesson warned about each: a plan guessed what a failing test would print and guessed wrong in four cycles, and a sentence written into one of the nine review files when all nine needed it slipped through twice. Both now have a check instead of a lesson (#311, #312).
+
+Maintainer only: this release ships under the catch-rate override. Reason: Claude Code updated itself from 2.1.322 to 2.1.325 between the v8.0.20 runs and these; scored with that drift allowed, 8 of 8 stable catches in both, PASS; the owner waived re-measuring on 2026-11-15.
+
+## v8.0.22 - Stopped Before It Leaves (2026-11-12)
+
+**The folder guard now stops a `cd` out of the project at the command that makes it, instead of one command later (#307).** Before, a command that started with `cd <full path> &&` ran wherever it pointed, Claude's shell stayed in that folder, and the guard stopped only the next command. Maintainer only: a test now ties the docs' upgrade-check counts to the conventions file (#306).
+
+### Added
+
+- **Maintainer only: a test ties the docs' upgrade-check counts to the conventions file (#306).** Three docs say in words how many upgrade checks run on every upgrade and how many run once, and nothing checked those words, so they went stale whenever a check's schedule moved. The docs test now counts the checks in the conventions file and fails, naming the doc and line, when a count phrase disagrees or has been reworded away.
+
+### Changed
+
+- **The folder guard stops a `cd` out of the project before it runs (#307).** It reads every `cd` in a Bash command, wherever one starts a command, and stops a move to any folder other than the project folder or the top folder of a git working copy such as a worktree. The stop names the folder and tells Claude to use it in the command's own paths instead (`ls <folder>/`), so the shell never leaves. A `cd` to the project folder, to a worktree's top folder, or through the project folder variable (`$CLAUDE_PROJECT_DIR`) still runs. A bare `cd` and `cd ~` are judged by the home folder they go to; `cd -`, or a folder held in any other variable, a backtick or a wildcard, is stopped because the guard cannot see where it goes. Text inside quotes, a here-document or a comment is not read as a command, and a `cd` inside `( )` or `$( )` moves nothing, so it is left alone. A helper agent's `cd` is left alone too, since it never carries to the helper's next command.
+
+### Upgrading
+
+- Everything arrives with the plugin update, with no setup step and no new permission rows.
+- When Claude starts to move out of the project, you may see one line starting `folder-guard: this command moves Claude's shell to`. Nothing is needed from you: Claude rewrites the command with the folder in its paths.
+- If the guard misbehaves, start a session with `claude --settings '{"disableAllHooks": true}'`, which turns every hook off for that session.
+- The folder guard is a Claude Code hook, so it comes with the plugin only; a copy-install for other editors has no guard.
+
+### Why
+
+The lessons log recorded a `cd` out of the project four times. The guard said nothing about a command while the shell sat at the project folder, and its own message recommended starting a command with `cd <full path> &&`, so each time the shell stayed in the wrong folder until the next command. Stopping the `cd` at its call means the shell never leaves. The command reader was tried on 12,001 saved calls before it shipped: the first version read text inside a here-document and a quoted `|` as commands, and the version that shipped wrongly stopped no step back to the project and no helper's command. The review of this work found two more gaps, a comment holding an apostrophe and a Windows path in double quotes, and both now have tests.
+
+Maintainer only: this release ships under the catch-rate override. Reason: No review-path file changed since v8.0.21, whose one overview-line change was already waived; the owner waived new Pocket runs on 2026-11-12.
+
+### Notes
+
+- Maintainer only: #293 (keeping the review's closing steps through a compression of a long session) was built in this cycle and then undone on the owner's call. Counted over this repository's saved sessions, 15 of the 20 reviews that compressed partway did so before their report, where the change would not help, and none of the other 5 lost its place. It goes back to planning; nothing of it ships.
+
+## v8.0.21 - The Map Waits for Main (2026-11-12)
+
+**`/tk:document` no longer refreshes the codebase map, `/tk:merge` offers to once work has landed on main, and three upgrade checks now run on a schedule that reaches every project (#303, #305).** The map describes main, and `/tk:document` runs before the work lands, often in a side copy. The upgrade's check that your own reviewer and judge agents cannot edit files now runs every time, and two one-time checks reach projects set up after they shipped. A maintainer fix keeps every failing test's name in the release check's summary (#304).
+
+### Added
+
+- **`/tk:merge` offers to refresh the map at its close (#303).** Once per run, after the cleanup, it asks one question when something landed, the project folder is on main, local main holds what landed, and the map is missing or 10 or more commits behind: "Refresh it with `/tk:index` now?" Yes runs `/tk:index`; no leaves the map as it is. When local main is still behind (a landing on the host you have not pulled yet) or the project folder is on another branch, it asks nothing, and its closing words tell you to run `/tk:index` on main.
+
+### Changed
+
+- **`/tk:document` no longer refreshes the codebase map (#303).** It rebuilt `CODEBASE_MAP.md` at the end of a cycle, often in a side copy before the work had landed, where the map described a branch rather than main and was deleted with the side copy's folder. `/tk:explore`, `/tk:create-plan` and `/tk:pair-debug` still refresh it at their start when it is missing or 10 or more commits behind, and `/tk:upgrade` still refreshes it at its close.
+- **`/tk:upgrade`: the check that your own reviewer and judge agents carry no file-editing tools (C-5) runs on every upgrade (#305).** It ran only on the upgrade that crossed 7.0.0, so an agent you added after that was never checked.
+- **`/tk:upgrade`: two checks now run once per project (#305).** The check that each of your own agents says what shape its answer takes (C-4, from 7.0.0) and the suggestion that git keep both sides when two branches each add a lesson (C-18, from 8.0.0) ran only on the upgrade that crossed their version, so a project set up after that never got them. They now use the run-once record v8.0.20 built: a project that began on or after a check's version gets it on its next upgrade, once, and a finding you decline does not come back.
+
+### Fixed
+
+- **Maintainer only: a failing test's name always reaches the release check's summary (#304).** The release check showed only the last 15 lines of a failing suite, so a case whose failure printed several lines could push an earlier case's name out of view, and a plan's check that looked for that name missed it (four times in this repository's builds). The summary now shows every `FAIL` and `not ok` line of a failing suite above those last 15 lines, then the 15 lines as before.
+
+### Upgrading
+
+- Everything arrives with the plugin update, with no setup step and no new permission rows. Run `/tk:upgrade` in each project's main copy.
+- A project that began on 7.0.0 or later gets the answer-shape check (C-4) on this upgrade, once, and one that began on 8.0.0 or later also gets the lesson-merge suggestion (C-18), once. A project whose state file was never saved to git has no record of the version it began on, so it gets both once more.
+- The no-edit-tools check (C-5) now runs on every upgrade, so a reviewer or judge agent of yours that can edit files is reported on each one.
+- If you never land branches with `/tk:merge`, the map now refreshes only at the start of `/tk:explore`, `/tk:create-plan` and `/tk:pair-debug` and at the close of `/tk:upgrade`. Run `/tk:index` yourself when you want it sooner.
+- A copy-install for other editors gets the changed `/document`, `/merge` and `/index` commands and loop rules when you re-run `setup.sh` or `setup.ps1`. The new upgrade schedule comes with the plugin only: a copy-install cannot be audited by `/tk:upgrade`.
+
+### Why
+
+The map's job is to describe main. `/tk:document` runs before the work lands, and often in a side copy, so the map it built described a branch; `/tk:merge` is the first point where the work is on main. A project that never uses side copies never runs `/tk:merge`, so it loses that automatic refresh; the issue accepted that trade.
+
+The upgrade decided whether to run C-4, C-5 and C-18 from the version range alone. C-5 is a safety rule about agents you can add on any day, and it is cheap and exact, so it now runs every time. C-4 is a judgment read and C-18 only a suggestion, so each runs once per project and a declined finding stays declined.
+
+Maintainer only: the #304 fix lives in the release check rather than in each test file, so it covers every suite, future ones included, and nobody has to remember to keep a failure's detail on one line.
+
+Maintainer only: this release changes one overview line in `hitl-loop.md`, a file on the review path, so its catch-rate check asks for new Pocket runs. No review behavior changed and the test rig's budget is nearly spent, so the release ships under the catch-rate override.
+
+### Notes
+
+- Five scripted `/tk:merge` landings on a throwaway project ($3.32) showed the question, the yes answer and the fresh-map case behaving as written. In the yes run, the session's closing words called the refreshed map an uncommitted change, though git ignores it; that wording comes from the map step's own report, which this release does not change.
+
+## v8.0.20 - Right Step, Right Folder (2026-11-11)
+
+**A skipped check before a plan step's work is now caught at that step and repaired there, `/tk:setup` and `/tk:upgrade` stop with one plain line when they are started somewhere they cannot work, and reviews no longer stop to ask at two of the toolkit's own steps (#289, #290, #291, #301, #302).** Before, nothing noticed a skipped before check until the hand-off to `/tk:review` at the end of the build, when the step was already committed and could never be proved. The upgrade's two run-once checks now reach the projects that never got them. A review now reads a plan's must-check list (the open points a plan hands to its review) without asking, and a fix to a file git ignores gets its separate check. Two maintainer tools are fixed as well.
+
+### Added
+
+- **The next step's before command.** When a step's after run passes, the checks runner now names the exact command for the next step's before run, so the session starts the next step with its check rather than its work.
+
+### Changed
+
+- **`/tk:worktree` copies your settings file into the new side copy.** `.claude/settings.local.json` holds the toolkit's permission rows, and git ignores it, so a new side copy started without it and Claude asked again there for what the main copy already allows. Setup used to be the way to write one there, and setup now runs in the main copy only. The command copies the file from the main copy when the side copy has none, and never overwrites one that is there.
+
+### Fixed
+
+- **`/tk:execute`: a skipped before check (#290).** Each plan step runs its check twice: before the work, where it must fail the way the plan said, and after, where it must pass. When the before run was skipped, or came after the work, the after run now refuses before running anything, names the reason, and keeps a record of the miss. `/tk:execute` repairs the step right there: it sets the step's work aside (never with `git stash`, whose stack every side copy of a repo shares), takes the before run, puts the work back checked byte for byte, and takes the after run. Each repair counts against the step's 3 fix attempts. You are asked only when a check reads something that cannot be set aside, such as a live service: redo the step, or leave it unproved, in which case your words are saved with the step's checks and the hand-off to `/tk:review` stops at the end of the build, as it does for any unproved step. The tally at the end of the build now counts the misses and how many were repaired.
+- **`/tk:upgrade`: the two run-once checks reach every project (#289).** Two of the upgrade's checks promise to run once per project: Claude Code's prompt audit of your own instruction files (C-13), and a question about how much text your own prompt files load up front (C-20). A project set up fresh on a check's version or later, or moved from a copy-install that new, never got it, because the upgrade only ran a check newer than the version the project was last audited at. Such a project now gets each one on its next upgrade, once. The upgrade's summary names them (`2 run-once check(s) owed [C-13, C-20]`), and its closing stamp records them in `.claude/.toolkit-state.json` as `onceDone`, so neither runs again and a finding you decline does not come back.
+- **`/tk:setup` and `/tk:upgrade`: a plain stop in a side copy (#291).** Started in a side copy of a project (a git worktree), the upgrade ran from a copy that keeps its own record of the permission rows you declined and of the findings already ruled out, and that has none of the files git ignores. It asked again what you had settled and still marked the project as audited, and setup wrote a second settings file there. Both now stop with one line that names the main copy, and read and change nothing. The notices at the start of a session in a side copy, the version notice and the one about an old copy-install, send you to the main copy too. They print no folder path, because Claude reads those notices and a folder can be named anything. For the same reason the stop line prints a path only when it is made of plain path characters, and names any other folder by a fixed phrase.
+- **`/tk:setup` and `/tk:upgrade`: a plain stop for a project kept below the top of a bigger repository.** Both treat a repository's top folder as the project. With the toolkit's files in a subfolder, the upgrade read the top folder instead and found nothing of yours, and setup would have written a second install at the top. Both now stop with one line that names the two folders, and the install guide gives the two ways out. Setup stops the same way for an old copy-install kept in a subfolder, with or without its manifest. An earlier fix for the upgrade's earlier-notes offer in such a project had changed nothing (#291).
+- **Reviews: reading a plan's must-check list no longer stops for your approval (#302).** In default permission mode, every review that checks a plan stopped to ask before reading the plan's must-check list, because the read was a quoted text-search command. The review now reads the list through the toolkit's startup script (`session-init.js --must-check`), which your permission rows already allow, and gets the same lines: compared on 131 plans, every one matched.
+- **Reviews: a fix to a file git ignores now gets its separate check (#302).** When a finding's fix belonged in a file git does not track, such as a plan, the separate check of the fix saw no change and refused, so the review asked whether to accept the fix on its own check. That check now reads such a file whole when a finding cites it and it changed after the review started. A cited file outside your project, a link, a binary, the review's own output folder and the files the push tripwire never lets out (`.env`, `.env.local`, `.claude/settings.local.json` and the like) are never shown to it; each is listed with the reason.
+- **The starter lessons list carries the six lessons added since v8.0.19**, so `/tk:upgrade` recognizes them as the toolkit's own.
+- **Maintainer only: a new lesson no longer turns `npm test` red (#301).** An everyday test compared the starter lesson list with `LESSONS.md`, so the next full run after every new lesson failed, often on a branch that touched neither file. The release check now makes that comparison on release runs only, as a `lesson list` line that names the missing leads and the command that rebuilds the list (`node scripts/seed-history.js`, release step 1). Everyday runs print an `info lesson list` line and never fail on it.
+- **Maintainer only: the release check's own tests pass under the catch-rate override (#302).** A release run with `TK_RELEASE_CATCH_OVERRIDE` set passed the setting on to the gate's own test suite, where the five cases that expect the catch-rate check to fail saw it pass, so the gate failed its own suite. The suite now starts every gate it runs without the caller's `TK_RELEASE_` settings.
+
+### Upgrading
+
+- Everything arrives with the plugin update, with no setup step, no new permission rows and no new upgrade checks: the review's new call runs a script your existing rows already allow. Run `/tk:upgrade` in each project's main copy, at the top folder of its repository; [Where to run setup and the upgrade](docs/INSTALL.md#where-to-run-setup-and-the-upgrade) says what the stop line means.
+- A project that began on 7.5.0 or later gets Claude Code's prompt audit of its own instruction files on this upgrade, and one that began on 8.0.7 or later also gets the prompt-size question. The audit takes a few minutes, and every edit it proposes waits for your tick on the upgrade's approval page.
+- A project whose state file was never saved to git has no record of the version it began on, so it gets both checks once more, even if it had them before.
+- A command of your own that runs a step's after check (`run-checks.js --plan <plan> --step <N> --phase after`) now meets the same refusal when that step has no before run that proves it. Run the step's before check before its work, as `/tk:execute` does.
+- A copy-install for other editors gets the changed `/execute`, `/review` and `/worktree` commands, loop rules and scripts when you re-run `setup.sh` or `setup.ps1`. The run-once checks and the stop in the wrong folder come with the plugin only: a copy-install cannot be audited by `/tk:upgrade`.
+
+### Why
+
+In this repository's own builds, one before check was skipped in 236 steps with saved checks, and the miss surfaced only at the hand-off, after its step was committed and could no longer be proved. The issue also proposed marking a step in progress when its before check runs; that was dropped on measurement, because across 205 steps the mark came before the check in 70, after it in 45 and never in 90, and the session that slipped made none.
+
+The upgrade decided what to run from one number, the version a project was last audited at. That works for a check about the toolkit's own text, and it fails for a check that promises one run per project, because a project that starts after the check arrived is never behind it. The run-once checks now have a record of their own.
+
+Every toolkit script takes a repository's top folder as the project, and some records are kept per working copy, outside git. Supporting a side copy or a subfolder would mean changing all of them, so setup and the upgrade now say where to run instead of running in the wrong place.
+
+v8.0.19's notes named two toolkit steps that still asked in its default-mode practice run: the review's read of the must-check list, and a fix to the plan file that could not reach the separate check. A practice session on this build ran the old read and the new one side by side: the old read stopped for approval and the new one ran. A replay of the v8.0.19 case through the real separate checker read a real fix as fixed and an edit that left the problem as not fixed, and refused the untouched file.
+
+Maintainer only: the starter lesson list reaches no project before a release, and release step 1 rebuilds it, so checking it on every test run only turned runs red between releases. The lessons log recorded three such red runs before this change.
+
+Maintainer only: this release changes the review path, so its catch-rate check compares against v8.0.19's two Pocket runs, this time on the same Claude Code version (2.1.322). The verdict is PASS, with no override: all seven reliable catches were kept. One of them, the export-columns bug, was caught in 1 of 2 runs (2 of 2 before): in run 2 both findings on it carried a proof written backwards or against the wrong text, so the double-check could not test them, and the review summary lists them as untested. One miss in two runs counts as noise. The two that come and go were each caught in 2 of 2 runs (the browser bug 0 of 2 before, the README order finding 1 of 2 before).
+
+### Notes
+
+- Before this release, one full cycle ran in default permission mode on a throwaway project, with the same task as the v8.0.19 practice run. No toolkit step stopped for approval (one did in v8.0.19: the review's read of a plan's must-check list). The session was stopped five times on commands it wrote itself: a file-reading loop, a one-line script, two lookups for a browser and a piped test run.
+- In that run every plan step's check ran before and after its work, and each passing after run named the next step's before command. No before check was skipped, so the refusal and the repair did not fire.
+- That run did not exercise the two review fixes. The review took the plan's open points from the plan it had written earlier in the same session, without making the new read, and its fix to the plan file was confirmed by a file search, so the separate check never needed the file. The practice session and the replay named under Why are the evidence for those two.
+- That cycle ran before the setup and upgrade changes (#289, #291) joined this release. On the final build, setup seeded a fresh throwaway project at its top folder as before, setup and the upgrade each stopped with their one line in a side copy of it and changed nothing, and a one-turn session in default permission mode started with no error and no stop.
+
+## v8.0.19 - Fewer Stops, Fairer Rechecks (2026-11-10)
+
+**A review no longer undoes a correct fix just because the fix kept the words its check searched for, you can allow one more try at a fix, and planning and reviews no longer stop to ask for your approval at two of the toolkit's own checks (#288, #294, #295, #296, #297, #298).** A failed recheck of a file search now goes to a fresh verifier, which reads the change itself and decides, without spending a fix try. `/tk:merge` keeps one Unreleased heading in the changelog when several branches land after a release. Two maintainer tools are fixed as well (#292, #299).
+
+### Added
+
+- **One more try, on your word.** When a fix has failed twice, the question you get now offers "try once more". Say yes and the review fixes that one finding a third time, records the round as yours in its log, and marks that finding's line in the review summary `(round 3, the owner's choice)`. It works once per finding, and only after two tries have really failed. Nothing opens a third try by itself, and if the third fails too, the fix is undone and you are asked again without that answer.
+
+### Fixed
+
+- **Reviews: a fix that keeps the searched words.** A finding's proof is often a file search, and the recheck after the fix expects that search to come back empty. A correct fix can keep the words (a button that keeps its label while what it does changes), and such a fix used to read as failed, twice, and be undone. A failed recheck of that kind now goes to a fresh verifier, a separate helper that reads the change itself and decides. That costs one extra helper call and spends no fix try. A failing test, a failing build, and a recheck whose pass condition the fixing session wrote itself still fail outright.
+- **Reviews: hidden-defect notes are no longer dropped.** When the double-check finds that a true finding is hidden today by another defect, it says so in a note. The script that reads its reply now lists those notes for each finding, beside the notes it already kept, so the review summary can carry them.
+- **Reviews.** The separate check of a fix, and the double-check that tries to knock down findings, no longer have shell access, so neither can start a test run partway through a review. Both judge from the proof output already in front of them, and can still open and search your files.
+- **`/tk:create-plan`.** The check that the files a plan names exist now runs inside the planner's existing check of its check lines, a command your project's permissions already allow, instead of a shell loop Claude Code could not check before it ran. One difference from the old loop: a path that points outside your project now shows as missing, even when the file exists there.
+- **`/tk:merge`.** A changelog block that opens with an Unreleased heading joins main's Unreleased heading when the two read the same (case and square brackets aside), with its entries on top, and fills main's empty heading when they read differently. Headings with different titles still stack, as before. The script keeps the file's line endings, and each landing's line says where the block went.
+- **The landing check** no longer reports the heading a join drops, or main's empty heading a fill replaces, as lost work. Any other lost heading, and every entry under one, is still reported.
+- **The starter lessons list carries the six lessons added since v8.0.18**, so `/tk:upgrade` recognizes them as the toolkit's own.
+- **Maintainer only: the network warning in `scripts/quality-check.js` no longer depends on the folder the rig runs from (#292).** It named this repository by the folder's name, so a practice run in a side copy (a folder named `worktree-<n>`) could clone or read the repository through the GitHub CLI with no warning. It now uses the fixed name `llm-peer-review`, matched whole and in any letter case, looks at every `gh` subcommand (`gh release download` and `gh search` included), and no longer flags a `/contents/` read of another repository. A re-check of the nine saved Pocket runs found no fetch the old check had missed.
+- **Maintainer only: Pocket's answer key credits the stored-script bug in plain words (#299).** v8.0.18's run 1 caught the bug as a Block in words the key did not know ("raw page markup", "stored scripts"), so it scored as a miss. The key gains plain-consequence patterns, each guarded against Pocket's nearby problems (export cells that run as formulas, the server overwriting what the import and close-month scripts wrote, the month menu that needs scripts), and its old "raw ... note" pattern now also needs a page word, because it credited a spreadsheet-export finding. A fresh helper wrote 20 plain wordings of the bug and 10 of the nearby problems (`scripts/fixtures/quality-check/pocket/wordings.jsonl`): the old key caught 8 of the 20 and 1 of the 10; the new patterns caught 15 of 20 on the first score and none of the 10, then 20 of 20 after one change made from the five misses, so the test that holds them guards reach rather than measuring it. Re-checking all nine saved Pocket runs moved exactly one catch, run 1's, and lost none; v8.0.18 re-scores at 2 of 2 on the bug, still PASS. Each saved run keeps its old result beside it as `analysis.before-292-299.json`.
+
+### Upgrading
+
+- Everything arrives with the plugin update, with no setup step, no new permission rows and no new upgrade checks.
+- A copy-install for other editors gets the changed commands, agents, skills and scripts when you re-run `setup.sh` or `setup.ps1`.
+
+### Why
+
+A recheck that searches for words can tell that the words are still there, not whether the fix worked. Until now that was enough to fail a correct fix twice and undo it. In one trial on each side, the fresh verifier called a real fix that kept its wording fixed and a fake one not fixed. That is a spot check and not a rate, so issue #300 reads the real rate after ten reviews. The extra try was already happening by hand: an approved third try had no place in the review's log and was written into the second, which made the log wrong. The hidden-defect notes were being written and then lost one step later.
+
+In the v8.0.18 practice run, a project set up with `/tk:setup` stopped once at the planner's path check and ten times during one review, where two fix checks ran the project's tests five times each. Every stop was on a toolkit step, not on anything the project asked for. Permission rows for test commands would have let every install run project code without asking, so the steps changed instead.
+
+The v8.0.18 landing put its block above main's empty Unreleased heading and had to be fixed by hand, and with several branches landing one after another, each later landing would have stacked one more. A replay of that landing now gives the hand-fixed file byte for byte.
+
+Maintainer only: this release changes the review path, so its catch-rate check compares against v8.0.18's two Pocket runs. With run 1's catch scored as a miss, the stored-script bug read 1 of 2 there and counted as noise rather than a reliable catch; it now reads 2 of 2, so a release that loses it in both runs fails the check.
+
+### Notes
+
+- Before this release, one full cycle ran in default permission mode on a throwaway project, with the same task as the v8.0.18 practice run. The planner's check that a plan's files exist asked nothing (it asked once in v8.0.18), and the separate check of a fix and the double-check started no test run (ten stops in v8.0.18).
+- One toolkit step still asked in that run: the review's read of a plan's must-check list. A fix to a file git ignores, such as a plan, also could not reach the separate check of the fix, so the review asked whether to accept it on its own check. Neither is new in this release.
+
+### Released under the catch-rate override (maintainer only)
+
+- Claude Code moved from 2.1.319 to 2.1.322 between v8.0.18's Pocket runs and this release's, so the release check called the comparison confounded. Scored with that change allowed, the verdict is PASS: all seven reliable catches were caught in both runs. The two that come and go are not scored. The browser bug was caught in 0 of 2 runs (1 of 2 before): run 1 did not raise it, and run 2 raised it and removed it when its proof failed. The README order finding was caught in 1 of 2 runs (1 of 2 before).
+
+## v8.0.18 - Fresh Eyes, Fewer Breaks (2026-11-09)
+
+**A fix can no longer pass on a recheck its own session rewrote or filled in, review pages hide more secrets, and 24 things that could break another project are fixed.** A research report from 2 November was checked against the toolkit with five measured tests, and three of them changed how a review judges findings and checks its fixes. A sort of 36 suspected breaks kept 24, and all 24 are fixed here: 19 were seen happening in a throwaway project unlike this one, and 5 were read from the prompt or script.
+
+### Fixed
+
+- **Reviews.** `/tk:review-full` no longer erases open findings it never looked at: it names the rows it ran, so the review page carries every other open finding forward, and a finding with no file closes when its row runs again and does not raise it. On the review page, a reviewer that failed or could not check anything no longer marks its open findings resolved. The plan you chose reaches the plan reviewer. The code and security reviewers' file searches match real files, and a directly typed code or security review has a range to search. A small `/tk:review` that skips the reviewer fan-out still loads the rules it depends on and saves its proofs under the names the scripts look for. Reviewers now aim each proof at what a right fix changes, not at a word the fix keeps, and a finding whose right fix keeps the matched words goes to a fresh check of the fix instead of rerunning its own proof. A finding found while fixes are checked takes the next free number, so the numbers already in the review no longer shift.
+- **`/tk:document`.** It no longer removes the side copy of the project before it finishes, and no longer pushes a side copy's branch that was meant to stay on your machine. The PR it opens names your default branch instead of assuming `main`. A failed read of your corrections no longer marks those messages as read, and a brand-new repository gets its doc checks.
+- **`/tk:execute`.** An older plan with no check lines that reaches 100% now says why it stops before review and what to type, instead of failing a check it never explains.
+- **`/tk:merge`.** The PR text survives after the side copy is gone. On a project that lands through GitHub or GitLab, it reads the host's fresh copy of main. A remote that names neither GitHub nor GitLab, with both command-line tools installed, no longer stops with no way through: your answer passes to the script. When a landed branch still has open findings, its landing line points at the review page on your machine and gives the hosted link only as where it was last published.
+- **`/tk:ask-gpt` and `/tk:ask-gemini`.** Asking about a whole branch compares it with your default branch instead of assuming `main`.
+- **Pages.** Updating a page published in an earlier session can be refused until this session has viewed it. That refusal no longer counts as a failed publish: the session follows its message, then publishes the page it rendered.
+- **Browser checks.** Auto-start tests an `http://localhost` or `http://127.0.0.1` address your session names before the common ports. When that address does not answer, or the session names another kind of address, it tests the first common port that does, whatever app that is, so the browser reviewer and the design loop now check the page's address and title against your project. A session whose output is too long to show whole still shows the reason a step failed and the page's address and title, because they now come first, and its console and network errors come before the step results.
+- **Design.** Undoing a design round that lost its comparison no longer stops to ask, once `/tk:setup` has added its permission row (see Upgrading).
+- **`/tk:audit-html`** finds scripts that merely contain the word it searches for, async and `.mjs` generators, and file names with spaces or accents.
+- **The correction log** reads each correction's stage from the session instead of guessing it from one exchange, so new corrections no longer invent `execute` runs in the count that picks where a fix belongs. Corrections already in the log keep their old guess.
+- **The manual.** Its copies of Rule 1 (the loop runs by itself) and Rule 4 (show your work) match the always-on rules file again.
+
+### Changed
+
+- **Review pages hide more secrets.** The proof under each finding is masked with all 15 of the push guard's secret patterns (it had only 8). The command a check ran is masked as well as its output, every line of a private key goes (a key on one line and a PGP block too), and so does a value given with `=` or `:` to a name that holds a secret-sounding word (pass, password, pwd, secret, token, `_key` or `-key` anywhere in the name, credentials, cookie), quoted or not. Still shown: a name with no secret-sounding word, values under 8 characters (quote marks count), and, without quotes, a value after a name that is just `PWD` or `OLDPWD` or one that reads as code (a dot and no digit, a leading `$` or `<`, or a bracket). A finding carried over from a page made before this update keeps its old masking on its output.
+- **A recheck the fix's own session rewrote or filled in can no longer pass the fix by itself.** The review keeps each recheck it writes. A recheck that was rewritten proves nothing, so the kept one runs again, and if that fails, one fresh check of the fix decides. A recheck whose expected result the fixing session filled in is held to its first run, and a pass on it goes to a fresh check too. That extra look spends no fix round and happens once per round.
+- **A true finding survives the double-check when another bug hides it.** The double-check of Warns and Suggests no longer refutes a real finding only because a different defect stops its code from running today: it stands, with a note naming the hiding bug, and the note goes in the review summary. The three-vote double-check on Blocks is unchanged.
+- **The true part of a refuted finding becomes a finding.** When a double-checker refutes a finding but notes a part that is true, that part is now checked and fixed like any finding, once, instead of waiting in the summary. Direct reviews and the debates follow the same steps.
+
+### Upgrading
+
+- Everything but one permission row arrives with the plugin update.
+- Rerun `/tk:setup` to add that row, `Bash(git revert *)`, so undoing a lost design round does not stop to ask; `/tk:upgrade` lists it as missing until you do (C-9, the check that your permission rows match the shipped starter settings).
+- A copy-install for other editors gets the command, skill and script changes when you re-run `setup.sh` or `setup.ps1`, but not the new permission row.
+
+### Why
+
+The 2 November report proposed ideas for the loop, and measured tests decided what was built. Replaying 14 saved review runs found 2 FIXED verdicts on problems that were still there, each resting on a recheck the fixing session rewrote or filled in. The double-check refuted true findings that another bug hid in 3 of 5 runs, and in none of 5 with the new sentence, while a planted false finding was still refuted every time with it, 16 of 16. Of 20 notes the double-check had left about true parts, 5 stood on a fresh proof, and the owner would fix all 5. A recovery notice for sessions that Claude Code compresses failed its test and was not built; the fallback is #293. The review of this work raised 44 findings and fixed the 16 that survived its double-check.
+
+### Released under the catch-rate override (maintainer only)
+
+- Claude Code moved from 2.1.312 to 2.1.319 between v8.0.16's Pocket runs and this release's, so the release check called the comparison confounded. Scored with that change allowed, the verdict is PASS: no reliable catch was missed twice. Two were missed once each. In run 1 the review raised the stored-script bug as a Block, but in words the answer key's patterns do not match ("raw page markup", "stored scripts"). In run 2 the README order finding's proof used a pattern anchor that JavaScript does not read, so the double-check removed it. The browser bug, which comes and goes, was caught in 1 of 2 runs (2 of 3 before).
+
+## v8.0.17 - Landings That Finish, Notes That Catch Up (2026-11-04)
+
+**Landings stop less and check more, and older projects get their unread release notes once (#284, #285, #286).** A landing from a worktree no longer stops at its own push. A landing that combined a conflict in `CLAUDE.md` or one of your add-on instruction files waits for your yes, and your own fix rules that name a landing now apply to it. A project first upgraded before 8.0.6 gets a one-time offer to check its own files against the earlier release notes it never read.
+
+### Fixed
+
+- **A landing's own push no longer stops at the push guard (#284).** When a `cd` into a worktree does not stick, `/tk:merge` names the worktree on every git command, so its push reads `git -C <worktree> push origin HEAD:<branch>`, and the push guard blocked that form, so every such landing stopped and you had to type the push yourself. The guard now accepts `git -C <folder>` before `push`, once and as git's only option, and runs every check in that folder, the pre-push secret scan included. Every other option before `push`, and a `cd` or `pushd` in front of it, is still blocked.
+
+### Changed
+
+- **Landings read your fix rules, and more instruction files wait for your yes (#285).** `/tk:merge` now reads `.claude/toolkit/fix-rules.md`, as every other stage of the loop already did, so a rule such as "ask before a landing that deletes a file" stops that landing until you say yes; a rule that names no landing, one written for the fix loops, does not. Without such a rule, deleted files are still named on the landing line and never asked about: a renamed file counts as deleted, and a deleted file comes back from history. A conflict the landing combined in `CLAUDE.md`, `CLAUDE.local.md`, or a `.claude/toolkit/*.md` file other than `README.md` and `adoption.md` now waits for your yes, as one in a command or skill already did, because every session reads those files as instructions.
+
+### Added
+
+- **The earlier release notes, offered once (#286).** `/tk:upgrade` has read the release notes since 8.0.6, but only from a project's last audited version forward, so a project already audited before then never had the entries before its first recorded read checked against its own files. Its next upgrade finds them, from the version the project began on (where it migrated from, or the version its first committed state file names) to the start of its record, asks one yes or no before reading anything, reads them range by range on a yes, and records either answer in `.claude/toolkit/adoption.md`, so the question never comes back. Behind it, `upgrade-audit.js --release-notes --earlier --out <file>` writes the entries to a file with line ranges to read it by, and `--stamp` takes `--earlier-adoption <file>` or `--earlier-declined`, refusing while the question has no answer.
+
+### Upgrading
+
+- All three arrive with the plugin update, with no setup step and no new permission rows.
+- A project that keeps its own "ask before a landing that deletes files" rule in its rules file can move it into `.claude/toolkit/fix-rules.md`, where `/tk:merge` now reads it. The starter README's row for `fix-rules.md` now names `/tk:merge`, and `/tk:upgrade` offers that row to a project whose README still has the older text.
+- A project first upgraded before 8.0.6 gets the one-time question on its next upgrade. The read is long (251 entries in the project that reported it), so a no is a fine answer, and it is recorded.
+
+### Why
+
+All three came from downstream upgrades to 8.0.15. Feeding the push guard the landing command's own push forms showed both refused before any landing hit them (#284). A GitLab project still kept two landing checks in its own rules after 8.0.6 closed most of #258 (#285). And in a project migrated from a 6.3.3 copy-install, a one-time read of the 251 entries from 7.0.0 to 7.6.5 raised 12 claims about its own files; 11 held up under three independent checks (#286).
 
 ## v8.0.16 - Right Folder, Real Fixes (2026-10-28)
 
