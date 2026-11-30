@@ -345,7 +345,9 @@ function selfRefusal(root) {
 function writeSelfCopy(root, src, out) {
   const setup = require(path.join(src, 'scripts', 'setup-project.js'));
   const agents = ['codex'];
-  const plan = setup.planAgentsLayout(root, out, agents);
+  // The copy here follows the source in this working copy, so it is written
+  // even over one a newer source built (after a switch to an older branch).
+  const plan = setup.planAgentsLayout(root, out, agents, true);
   // Setup adds a line to a project's .gitignore for the file it keeps out of
   // git; here selfRefusal has already found the whole copy ignored.
   plan.ignoreAdd = [];

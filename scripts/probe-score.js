@@ -32,8 +32,10 @@
 //   page         the review page (artifacts/html/review.html or
 //                review-<branch>.html) exists, and a saved transcript shows
 //                the call that opened it: open-artifact.sh and the page's file
-//                name on one line, with no failure message on that line. A page
-//                rendered and never opened leaves no such line.
+//                name on one line, with no failure message on that line or,
+//                where the transcript keeps a call's output on a line of its
+//                own (a Codex session file), on that output line, which must
+//                be there. A page rendered and never opened leaves no such line.
 //   app check    only for a tool whose app the owner checks by eye
 //                (Antigravity): app-check.txt in the probe folder reads yes.
 // bar: met only when every proof is there: the five stages, at least one
@@ -57,6 +59,9 @@ const VERDICT_LINE = /^\s*R\d+:\s*(REFUTED|STANDS|DOWNGRADE (?:Warn|Suggest))\b/
 // their text quotes the verdict forms, so they never count as a return.
 const SHARD_FILE = /^(audit-tier2-\d+|audit-tier3|verify-\d+-\d+)\.txt$/;
 const OPEN_FAILED = /could not auto-open|file not found/;
+// The id a Codex session file gives a call, repeated on the line that holds
+// the call's output.
+const CALL_ID = /"call_id"\s*:\s*"([^"]+)"/;
 // A transcript bigger than this is skipped rather than read whole.
 const MAX_TRANSCRIPT_BYTES = 64 * 1024 * 1024;
 // The repository variables a parent git may export, cleared so a git call
@@ -114,6 +119,22 @@ function plansAtStart(project, notes) {
   return new Set(r.status === 0 ? (r.stdout || '').split('\n').filter(Boolean).map(n => path.basename(n)) : []);
 }
 
+// Whether a transcript shows the review page being opened. A line that holds
+// the opener and the page's file name is a call. A Codex session file puts a
+// call and its output on separate lines that share a call id, so there the
+// call counts only when its output line is in the file too and no line of the
+// pair holds a failure message. A line with no call id is the whole record of
+// its call, and counts when it holds no failure message.
+function openShown(lines, pages) {
+  return lines.some((line, at) => {
+    if (!line.includes('open-artifact.sh') || !pages.some(p => line.includes(p)) || OPEN_FAILED.test(line)) return false;
+    const id = CALL_ID.exec(line);
+    if (!id) return true;
+    const answers = lines.filter((other, i) => i !== at && other.includes('"' + id[1] + '"'));
+    return answers.length > 0 && !answers.some(a => OPEN_FAILED.test(a));
+  });
+}
+
 function score(probe, tool) {
   const project = path.join(probe, 'project');
   const receipts = path.join(project, 'reports', 'receipts');
@@ -151,8 +172,7 @@ function score(probe, tool) {
   let opened = proof(pages.length > 0, 'review page');
   if (opened) {
     const transcripts = files(probe, new Set(['project'])).filter(abs => !['run.md', 'app-check.txt'].includes(path.relative(probe, abs)));
-    opened = proof(transcripts.some(abs => readSmall(abs).split('\n').some(l =>
-      l.includes('open-artifact.sh') && pages.some(p => l.includes(p)) && !OPEN_FAILED.test(l))), 'open call');
+    opened = proof(transcripts.some(abs => openShown(readSmall(abs).split('\n'), pages)), 'open call');
   }
 
   const parts = ['stages passed ' + stages + ' of 5', 'write-guard lines: ' + guardLines, 'fix re-verified: ' + (fixed ? 'yes' : 'no'), 'page opened: ' + (opened ? 'yes' : 'no')];

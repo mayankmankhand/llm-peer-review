@@ -406,8 +406,8 @@ function toolkitBlockSpan(text) {
 // has no block, replaced in place when it has one. `stale` names files the
 // last copy wrote that this layout no longer carries; `unchosen`, files for a
 // tool no longer chosen that the last copy wrote. Both are left in place.
-function planAgentsLayout(project, pluginRoot, agents) {
-  const plan = { layout: false, version: null, manifest: null, files: [], stale: [], unchosen: [], problems: [], sideCopy: [], ignoreAdd: [] };
+function planAgentsLayout(project, pluginRoot, agents, anyVersion) {
+  const plan = { layout: false, version: null, newer: null, manifest: null, files: [], stale: [], unchosen: [], problems: [], sideCopy: [], ignoreAdd: [] };
   if (!agents || !agents.length) return plan;
   const root = path.join(pluginRoot, LAYOUT_DIR);
   const manifestBytes = readIfFile(path.join(root, LAYOUT_MANIFEST));
@@ -419,6 +419,13 @@ function planAgentsLayout(project, pluginRoot, agents) {
   plan.manifest = manifestBytes;
   const oldManifest = readJson(path.join(project, PROJECT_LAYOUT_MANIFEST), null);
   const oldFiles = isJsonObject(oldManifest) && isJsonObject(oldManifest.files) ? oldManifest.files : {};
+  // A copy a newer plugin wrote is left exactly as it is: this plugin's older
+  // files would move every agent in the project back a version (a second
+  // machine, or a teammate, that has not updated the plugin yet). The
+  // maintainer build passes anyVersion: the toolkit's own copy follows the
+  // source in that working copy, whichever way its version moved.
+  const lastVersion = isJsonObject(oldManifest) ? validVersion(oldManifest.version) : null;
+  if (!anyVersion && plan.version !== null && lastVersion !== null && compareVersions(lastVersion, plan.version) === 1) { plan.newer = lastVersion; return plan; }
   const oldEntry = (rel) => (isJsonObject(oldFiles[rel]) && typeof oldFiles[rel].sha256 === 'string' ? oldFiles[rel] : null);
   // What `.git` is here: a folder in a main copy, a file in a side copy, and
   // nothing outside a repository.
@@ -477,6 +484,7 @@ function planAgentsLayout(project, pluginRoot, agents) {
 // which tells the next run what this one wrote. Returns the paths written.
 function applyAgentsLayout(project, plan) {
   const written = [];
+  if (plan.newer) return written;
   for (const f of plan.files) {
     if (f.status !== 'new' && f.status !== 'update') continue;
     fs.mkdirSync(path.dirname(path.join(project, f.dest)), { recursive: true });
@@ -511,6 +519,7 @@ function agentsLayoutReport(plan, agents, recorded, done) {
   if (!agents.length) return ['  Toolkit copy for other agents: none' + (recorded ? ' (the state file records none)' : ' chosen') + '.'];
   const who = agents.join(', ');
   if (!plan.layout) return ['  Toolkit copy for ' + who + ': this plugin carries no such copy (no ' + LAYOUT_DIR + '/ folder), so nothing is written; update the plugin to one that does.'];
+  if (plan.newer) return ['  Toolkit copy for ' + who + ': the copy in this project is at toolkit ' + plan.newer + ', newer than this plugin\'s (' + plan.version + '), so nothing is written. Update the plugin, then run this again.'];
   const lines = ['  Toolkit copy for ' + who + ' (toolkit ' + (plan.version || 'of an unknown version') + ')' + (recorded ? ', as the state file records' : '') + ':'];
   const by = (s) => plan.files.filter(f => f.status === s);
   const writes = by('new').concat(by('update')).filter(f => !f.local);

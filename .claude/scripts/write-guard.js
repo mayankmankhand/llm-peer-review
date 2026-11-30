@@ -31,6 +31,10 @@
 //          A helper that committed moved HEAD: that is INVALID too, with
 //          "(and HEAD moved)", and the commit is never rewound here; undoing a
 //          commit is the user's decision.
+//          Before it puts a path back, end keeps a copy of the file's text as
+//          it found it, under reports/receipts/write-guard-undone/<label>/, and
+//          names that folder on stderr: a change made while the helper ran may
+//          have been the user's own, and the guard cannot tell whose it was.
 //
 // What it cannot see: files git ignores (they never show in git status), and
 // paths under reports/ and artifacts/, which a run writes on purpose (receipts,
@@ -157,11 +161,32 @@ const snap = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
 const now = status();
 const index = indexEntries();
 const reverted = [];
+// The text end is about to undo, kept first. The folder is this label's, or
+// the next free `<label>-<n>` when an earlier round under the label kept one,
+// and it sits outside the label's state folder, which the next begin clears.
+const UNDONE_ROOT = path.join(ROOT, 'reports', 'receipts', 'write-guard-undone');
+let undoneDir = null;
+const kept = [];
+function keepUndone(rel) {
+  const abs = path.join(ROOT, rel);
+  let st;
+  try { st = fs.lstatSync(abs); } catch (e) { return; }
+  if (!st.isFile()) return;
+  if (undoneDir === null) {
+    undoneDir = path.join(UNDONE_ROOT, label);
+    for (let n = 2; fs.existsSync(undoneDir); n++) undoneDir = path.join(UNDONE_ROOT, label + '-' + n);
+  }
+  const dest = path.join(undoneDir, rel);
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.copyFileSync(abs, dest);
+  kept.push(rel);
+}
 for (const rel of [...new Set([...Object.keys(now), ...Object.keys(snap.files)])].sort()) {
   const before = snap.files[rel];
   if (!before) {
     // Clean when the helper started: back to HEAD's version, or gone when HEAD
     // has no such path (the index entry with it).
+    keepUndone(rel);
     if (inHead(rel)) git(['checkout', 'HEAD', '--', rel]);
     else { tryGit(['rm', '-q', '--cached', '--ignore-unmatch', '--', rel]); removePath(rel); }
     reverted.push(rel);
@@ -182,6 +207,7 @@ for (const rel of [...new Set([...Object.keys(now), ...Object.keys(snap.files)])
   }
   if (treeChanged) {
     const abs = path.join(ROOT, rel);
+    keepUndone(rel);
     if (before.state === 'absent') removePath(rel);
     else if (before.state.startsWith('link:')) {
       fs.rmSync(abs, { recursive: true, force: true });
@@ -197,6 +223,7 @@ for (const rel of [...new Set([...Object.keys(now), ...Object.keys(snap.files)])
 const head = headCommit();
 const headMoved = head !== snap.head;
 const short = (sha) => (sha ? sha.slice(0, 7) : 'no commit');
+if (kept.length) console.error('write-guard: the text of ' + kept.length + ' file(s) the guard put back is kept under ' + path.relative(ROOT, undoneDir).split(path.sep).join('/') + ' in case a change was the user\'s own');
 if (headMoved) console.error('write-guard: HEAD moved from ' + short(snap.head) + ' to ' + short(head) + ' while ' + label + ' ran; the guard never rewinds a commit, so tell the user');
 const line = reverted.length || headMoved
   ? 'INVALID: reverted ' + reverted.length + ' change(s)' + (reverted.length ? ': ' + reverted.join(', ') : '') + (headMoved ? ' (and HEAD moved)' : '')

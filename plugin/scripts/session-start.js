@@ -347,6 +347,22 @@ function inSideCopy(startDir) {
 // seeded rules file carries a 7.x stamp, which is no marker and cancels the
 // VERSION one, so its own review.md and VERSION stay silent either way; so does
 // the toolkit's own repository). A manifest notifies with or without state.
+// Whether a folder is the toolkit's own repository: its marketplace file names
+// the toolkit. The same test setup-project.js and upgrade-audit.js make before
+// they refuse to run there.
+function marketplaceNamesToolkit(projectDir) {
+  let json;
+  try {
+    json = JSON.parse(fs.readFileSync(path.join(projectDir, '.claude-plugin', 'marketplace.json'), 'utf8'));
+  } catch (e) {
+    return false;
+  }
+  if (!json || typeof json !== 'object') return false;
+  if (json.name === 'llm-peer-review') return true;
+  const plugins = Array.isArray(json.plugins) ? json.plugins : [];
+  return plugins.some((p) => p && typeof p === 'object' && p.name === 'tk');
+}
+
 function copyInstallBeside(startDir, state) {
   const found = walkUp(startDir, (dir) => {
     const m = copyInstallMarkers(dir);
@@ -387,15 +403,24 @@ function notices(projectDir, runningRaw) {
   const layout = layoutFile === null ? null : validVersion((readJson(layoutFile) || {}).version);
   const layoutCmp = layout === null || running === null ? null : compareVersions(layout, running);
   if (layoutCmp === -1) {
+    // Setup writes the copy, and it refuses to run in two places: the toolkit's
+    // own repository, whose copy the maintainer build writes from the source,
+    // and a side copy, where it sends the user to the main one.
+    const copyRoot = path.dirname(path.dirname(path.dirname(layoutFile)));
     out.push('Toolkit version notice - tell the user this in plain words at the start of your reply: '
       + 'this project\'s copy of the toolkit for Codex, Antigravity and Gemini CLI (.agents/tk/) is at toolkit ' + layout
-      + ', and this session runs the tk plugin ' + running + '. Run /tk:setup in this project to rewrite that copy at '
-      + running + ', so every agent working here runs the same version.');
+      + ', and this session runs the tk plugin ' + running + '. ' + (marketplaceNamesToolkit(copyRoot)
+        ? 'This is the toolkit\'s own repository, where /tk:setup does not run and the copy is built from the source: '
+          + 'run `node scripts/build-plugin.js --self` in a terminal there, after a pull when the source is behind.'
+        : !sideCopy()
+          ? 'Run /tk:setup in this project to rewrite that copy at ' + running + ', so every agent working here runs the same version.'
+          : 'This folder is a side copy of the project, so run /tk:setup in the main copy, not here: '
+            + 'setup stops in a side copy, and the copy it rewrites at ' + running + ' reaches this branch with that commit.'));
   } else if (layoutCmp === 1) {
     out.push('Toolkit version notice - tell the user this in plain words at the start of your reply: '
       + 'this project\'s copy of the toolkit for Codex, Antigravity and Gemini CLI (.agents/tk/) is at toolkit ' + layout
       + ', but this session runs the tk plugin ' + running + ', which is older. Update the plugin before working here: '
-      + PLUGIN_UPDATE_STEPS + '. Running /tk:setup with the older plugin would put an older copy back for every agent.');
+      + PLUGIN_UPDATE_STEPS + '. Until then /tk:setup and /tk:upgrade leave that newer copy as it is.');
   }
   if (copyInstallBeside(projectDir, state)) {
     out.push('Toolkit install notice - tell the user this in plain words at the start of your reply: '

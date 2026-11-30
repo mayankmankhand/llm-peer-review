@@ -2010,6 +2010,15 @@ undoRestores('287 the copy for other agents', layoutRepo, layoutSnap, lr.out);
       && readOr(layoutRepo, 'AGENTS.md') === '# Our agents notes, edited\n\n' + layoutV2['AGENTS.md'][2] && readOr(layoutRepo, '.agents/tk/manifest.json') === read(layoutPlugin2, 'agents-layout/tk/manifest.json')
       && JSON.stringify(stateOf(layoutRepo).agents) === JSON.stringify(['codex', 'antigravity', 'gemini']),
     lr.out.slice(-500));
+  // An older plugin never puts its older copy back over a newer one: a second
+  // machine, or a teammate, that has not updated the plugin yet.
+  const COPY_FILES = ['.agents/tk/version.json', '.agents/tk/manifest.json', '.codex/agents/review-code-finder.toml', '.agents/agents/review-code-finder.md', 'AGENTS.md'];
+  const copyNow = () => COPY_FILES.map(rel => readOr(layoutRepo, rel)).join('\u0000');
+  const copyBefore = copyNow();
+  const older = run(layoutRepo, layoutPlugin);
+  check('287: an older plugin leaves a newer copy for other agents as it is and says to update the plugin',
+    older.status === 0 && copyNow() === copyBefore && /Toolkit copy for [^\n]*is at toolkit 7\.0\.1, newer than this plugin's \(7\.0\.0\), so nothing is written/.test(older.out),
+    'status ' + older.status + ' unchanged ' + (copyNow() === copyBefore) + ' | ' + older.out.slice(-500));
   fs.rmSync(layoutPlugin2, { recursive: true, force: true });
 }
 fs.rmSync(layoutRepo, { recursive: true, force: true });

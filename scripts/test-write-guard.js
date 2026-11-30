@@ -222,6 +222,39 @@ console.log('\nthe write-guard around a helper');
     'end ' + show(end));
 }
 
+// What the guard undoes may have been the user's own edit, made while the
+// helper ran: it cannot tell whose a change was. So end keeps a copy of each
+// file's text before it puts the old one back, and says where on stderr.
+{
+  const repo = makeRepo();
+  write(repo, 'b.txt', 'b edited by the user before the review\n');
+  guard(repo, 'begin', 'keep-copy');
+  write(repo, 'a.txt', 'a edited while the helper ran\n');
+  write(repo, 'b.txt', 'b edited again while the helper ran\n');
+  write(repo, 'notes/new.txt', 'a new file made while the helper ran\n');
+  const end = guard(repo, 'end', 'keep-copy');
+  const where = /kept under (\S+)/.exec(end.stderr);
+  const kept = (rel) => (where && exists(repo, path.join(where[1], rel)) ? read(repo, path.join(where[1], rel)) : null);
+  check('287: end keeps a copy of every file it undoes and says where',
+    end.stdout.startsWith('INVALID: reverted 3 change(s)') && read(repo, 'a.txt') === 'a committed\n'
+      && read(repo, 'b.txt') === 'b edited by the user before the review\n' && !exists(repo, 'notes/new.txt')
+      && kept('a.txt') === 'a edited while the helper ran\n' && kept('b.txt') === 'b edited again while the helper ran\n'
+      && kept('notes/new.txt') === 'a new file made while the helper ran\n',
+    show(end));
+  // The same label undone a second time never writes over the first copy.
+  guard(repo, 'begin', 'keep-copy');
+  write(repo, 'a.txt', 'a second edit\n');
+  const again = guard(repo, 'end', 'keep-copy');
+  const whereAgain = /kept under (\S+)/.exec(again.stderr);
+  check('287: a second undo under the same label keeps the first copy',
+    where && whereAgain && whereAgain[1] !== where[1] && kept('a.txt') === 'a edited while the helper ran\n'
+      && read(repo, path.join(whereAgain[1], 'a.txt')) === 'a second edit\n',
+    show(again));
+  guard(repo, 'begin', 'keep-clean');
+  const clean = guard(repo, 'end', 'keep-clean');
+  check('287: a clean end keeps no copy', clean.stdout === 'CLEAN' && !/kept under/.test(clean.stderr), show(clean));
+}
+
 console.log('');
 if (failures.length === 0) { console.log(passed + ' checks passed.\n'); process.exit(0); }
 console.log(failures.length + ' FAILED, ' + passed + ' passed:');

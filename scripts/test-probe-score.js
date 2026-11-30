@@ -191,6 +191,30 @@ console.log('\nthe probe scorer');
     'before ' + JSON.stringify(before.line) + '; after ' + JSON.stringify(after.line));
 }
 
+// 6. A real Codex session file puts a call and its output on separate lines
+//    that share a call id (seen in the counted run's review stage). The open
+//    counts only when its own output line is there and holds no failure
+//    message; the call line alone proves nothing.
+{
+  const sessionLines = (output) => {
+    const call = { type: 'response_item', payload: { type: 'custom_tool_call', call_id: 'call_open1', name: 'exec', input: 'const r = await tools.exec_command({cmd:"bash .agents/tk/scripts/open-artifact.sh artifacts/html/review.html"});' } };
+    const answer = { type: 'response_item', payload: { type: 'custom_tool_call_output', call_id: 'call_open1', output } };
+    return [JSON.stringify(call)].concat(output === null ? [] : [JSON.stringify(answer)]).join('\n') + '\n';
+  };
+  const lineFor = (output) => {
+    const probe = makeProbe('open call');
+    write(probe, 'transcripts/stage-4-review.jsonl', sessionLines(output));
+    return score(probe, 'Codex').line || '';
+  };
+  const failed = lineFor('Output:\nopen-artifact.sh: could not auto-open. Open this in your browser (not the editor):\n');
+  const opened = lineFor('Script running\nOutput:\n');
+  const unanswered = lineFor(null);
+  const notMet = /page opened: no; bar: not met; missing: open call$/;
+  check('287: an open whose failure sits on its own output line is not an opened page',
+    notMet.test(failed) && /page opened: yes; bar: met$/.test(opened) && notMet.test(unanswered),
+    'failed ' + JSON.stringify(failed) + '; opened ' + JSON.stringify(opened) + '; unanswered ' + JSON.stringify(unanswered));
+}
+
 console.log('');
 if (failures.length === 0) { console.log(passed + ' checks passed.\n'); process.exit(0); }
 console.log(failures.length + ' FAILED, ' + passed + ' passed:');

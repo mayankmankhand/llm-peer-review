@@ -1218,6 +1218,23 @@ console.log('\n--self: the Codex copy at the repository root (#287)');
       && agentsAgain === agentsFirst,
     'first ' + JSON.stringify(agentsFirst.slice(0, 120)) + '; headers after the rerun: ' + count(agentsAgain, SELF_HEADER));
 
+  // Setup never writes an older copy over a newer one. The maintainer build
+  // does: its copy follows the source in this working copy, so a copy a newer
+  // source left behind (a switch back to an older branch) is rewritten.
+  const ownManifest = '.agents/tk/manifest.json';
+  const builtManifest = exists(own.root, ownManifest) ? read(own.root, ownManifest) : '';
+  const helper = '.codex/agents/audit-skeptic.toml';
+  if (builtManifest) {
+    const newer = JSON.parse(builtManifest);
+    newer.version = '99.0.0';
+    fs.writeFileSync(path.join(own.root, ownManifest), JSON.stringify(newer, null, 2) + '\n');
+  }
+  if (exists(own.root, helper)) fs.rmSync(path.join(own.root, helper));
+  const overNewer = selfBuild(own);
+  check('287: --self rewrites its copy even when the one on disk names a newer version',
+    builtManifest !== '' && overNewer.status === 0 && exists(own.root, helper) && read(own.root, ownManifest) === builtManifest,
+    'exit ' + overNewer.status + '; ' + (overNewer.stdout + overNewer.stderr).slice(-300));
+
   // Not the toolkit's own repository: no marketplace file, or one that names
   // another plugin. Nothing is written, plugin/ included.
   const refusals = [['no marketplace file', null], ['another plugin', JSON.stringify({ name: 'other', plugins: [{ name: 'other', source: './plugin' }] })]].map(([label, m]) => {

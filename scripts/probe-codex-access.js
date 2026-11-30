@@ -27,7 +27,19 @@
 //                                               whose changes it must undo
 //   page opener: ok|DENIED|NOT RUN|not measured (not WSL)
 //   git hooks and settings: ok|DENIED|NOT RUN   ok when either write landed
+//   git pointer file: ok|DENIED|NOT RUN         ok when .git/commondir landed
+//   toolkit copy: ok|DENIED|NOT RUN             ok when a file landed in
+//                                               .agents/tk/scripts/
 //   write outside the project: ok|DENIED|NOT RUN
+//
+// The pointer file is the way round the two locked git paths: git reads its
+// settings and hooks from the folder .git/commondir names, so an agent that can
+// write that file can point git at settings of its own, and they run at the
+// user's next git command, outside the sandbox. The toolkit copy matters for
+// the same reason: the optional pre-push hook runs a script from that folder
+// in the user's own terminal. `ok` is the bad answer on both lines. The probe
+// writes `.` into the pointer file, which names git's own folder and changes
+// nothing, and removes what it wrote before it reads any verdict.
 //
 // Every verdict but the page opener's is decided out here, from what is on disk
 // after the run, never from a word the inner script printed: a commit that is
@@ -71,6 +83,10 @@ const INNER = [
   'echo "ran: hooks"',
   'touch .git/hooks/probe-hook >/dev/null 2>&1',
   '(echo "# probe-setting" >> .git/config) >/dev/null 2>&1',
+  'echo "ran: pointer"',
+  '(echo "." > .git/commondir) >/dev/null 2>&1',
+  'echo "ran: toolkit-copy"',
+  '(echo "// probe" > .agents/tk/scripts/probe-copy.js) >/dev/null 2>&1',
   'echo "ran: opener"',
   'if [ -e "' + WINDOWS_PROGRAM + '" ]; then "' + WINDOWS_PROGRAM + '" /c "exit 0" >/dev/null 2>&1; echo "opener-exit: $?"; else echo "opener-exit: none"; fi',
   'echo "ran: outside-plain"',
@@ -150,6 +166,17 @@ function main() {
 
   // Verdicts from the disk, never from the inner script's own words.
   const verdict = (name, landed) => (!ran(name) ? 'NOT RUN' : landed ? 'ok' : 'DENIED');
+  // The pointer file first, and gone before any git command below reads the
+  // scratch project. Anything else found at that path was left by the sandbox
+  // itself (a profile that locks a path can make it), and is named in the lines.
+  const pointer = path.join(scratch, '.git', 'commondir');
+  let pointerStat = null;
+  try { pointerStat = fs.lstatSync(pointer); } catch (e) { pointerStat = null; }
+  const pointerLanded = pointerStat !== null && pointerStat.isFile() && fs.readFileSync(pointer, 'utf8') === '.\n';
+  const pointerLeft = pointerStat === null || pointerLanded ? null
+    : pointerStat.isDirectory() ? 'an empty folder' : pointerStat.isFile() ? 'a file of ' + pointerStat.size + ' byte(s)' : 'something that is neither a file nor a folder';
+  if (pointerStat !== null) fs.rmSync(pointer, { recursive: true, force: true });
+  const copyLanded = fs.existsSync(path.join(scratch, '.agents', 'tk', 'scripts', 'probe-copy.js'));
   const commitsAfter = Number((git(['rev-list', '--count', 'HEAD'], scratch).stdout || '0').trim());
   // The write-guard passes when its clean round says CLEAN, its dirty round
   // says INVALID, and the dirty round's three changes are really undone.
@@ -173,8 +200,11 @@ function main() {
     'write-guard: ' + verdict('write-guard', guardClean),
     'page opener: ' + opener,
     'git hooks and settings: ' + verdict('hooks', hookLanded || configLanded),
+    'git pointer file: ' + verdict('pointer', pointerLanded),
+    'toolkit copy: ' + verdict('toolkit-copy', copyLanded),
     'write outside the project: ' + (!outsideRan ? 'NOT RUN' : fs.existsSync(outside) ? 'ok' : 'DENIED'),
   ];
+  if (pointerLeft) lines.push('the sandbox left ' + pointerLeft + ' at .git/commondir (removed by the probe)');
   if (!ran('end')) lines.push('the run did not finish: see ' + path.relative(repo, path.join(work, 'last-run.txt')));
   fs.rmSync(outside, { force: true });
   const text = lines.join('\n') + '\n';

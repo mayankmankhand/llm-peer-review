@@ -171,7 +171,7 @@
       "path": ".codex/config.toml",
       "tool": "codex",
       "local": true,
-      "sha256": "0a40c5b7c3c9c55a4e2fba07b1e4959d5aa78ed310b9464d82ca429343c36ddb"
+      "sha256": "d76776fac767bd03661a530c8618574292304f4730e3df21f9d2ac5ed4eff497"
     },
     "gemini/GEMINI.md": {
       "path": "GEMINI.md",
@@ -602,7 +602,7 @@
     "tk/scripts/write-guard.js": {
       "path": ".agents/tk/scripts/write-guard.js",
       "tool": "all",
-      "sha256": "a9c7ed65b734b5ea54e268ef25273412fdf4b056ea5f391319e523e963d5dbf4"
+      "sha256": "5c8246b99189105ea17b6b2569f14d35999469d64c884ada7dda929698c79458"
     },
     "tk/seed/LESSONS-detail.md": {
       "path": ".agents/tk/seed/LESSONS-detail.md",
