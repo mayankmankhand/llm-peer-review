@@ -5,7 +5,7 @@
       "path": "AGENTS.md",
       "tool": "all",
       "block": true,
-      "sha256": "07e58ab156f2d0d7eb4f0769e04a64ca809a96f7ef817db3cca9e9acc30007e1"
+      "sha256": "7bed81cf2260c7f930bf2b39ed6cbd19489d514ae78108de0cb3635e3ec16dcd"
     },
     "antigravity/agents/audit-skeptic.md": {
       "path": ".agents/agents/audit-skeptic.md",
