@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 'use strict';
-// probe-score.js - write the result line of one foreign-tool probe run (issue
-// #287) from the evidence on disk, so no line saying a tool met the bar is
-// typed by hand. Maintainer-only: it lives under scripts/ and never ships.
+// probe-score.js - write the result line of one foreign-tool probe run (issues
+// #287 and #314) from the evidence on disk, so no line saying a tool met the
+// bar is typed by hand. Maintainer-only: it lives under scripts/ and never ships.
 //
-//   node scripts/probe-score.js <probe folder> --tool <name>
+//   node scripts/probe-score.js <probe folder> --tool <name> [--unattended]
 //
 // A probe folder (reports/any-harness/probes/<tool>/) holds the practice
 // project the tool ran the toolkit in (project/, a git repository of its own),
@@ -13,7 +13,10 @@
 // it is missing, reads only what is on disk, prints the line, and writes it into
 // run.md in place of the earlier one (every other line of run.md is kept):
 //
-//   <Tool> cycle: stages passed N of 5; write-guard lines: K; fix re-verified: yes|no; page opened: yes|no[; app check: yes|no]; bar: met|not met[; missing: <what>]
+//   <Tool> cycle: stages passed N of 5; write-guard lines: K; fix re-verified: yes|no; page opened: yes|no; moved on: yes|no; side by side: yes|no; checkpoints: script|approved|none[; app check: yes|no]; bar: met|not met[; missing: <what>]
+//
+// With --unattended, a run nobody watched, the page part may read
+// `page: path printed` instead (see page below).
 //
 // The proofs, each read inside project/ unless the line says otherwise:
 //   stages       explore: a summary under reports/explore/. create-plan: a
@@ -24,24 +27,52 @@
 //                review: a review report, reports/review-*.md. document: a
 //                cycle page, artifacts/html/cycle.html or cycle-<branch>.html.
 //   write-guard  each result.txt under reports/receipts/write-guard/ whose
-//                line is CLEAN or INVALID: one per guarded helper.
+//                line is CLEAN or INVALID: one per guarded helper. A batch
+//                leaves one for each of its helpers; its own result file
+//                opens with `BATCH of <n>: ` and is not counted.
 //   double-check a skeptic's saved return under reports/receipts/: a file
 //                holding a verdict line (R<n>: STANDS, REFUTED or DOWNGRADE),
 //                the shard files merge-findings.js writes left out.
 //   fix          a FIXED verdict in a run's ledger, reports/receipts/<stamp>/ledger.json.
 //   page         the review page (artifacts/html/review.html or
 //                review-<branch>.html) exists, and a saved transcript shows
-//                the call that opened it: open-artifact.sh and the page's file
-//                name on one line, with no failure message on that line or,
-//                where the transcript keeps a call's output on a line of its
-//                own (a Codex session file), on that output line, which must
-//                be there. A page rendered and never opened leaves no such line.
+//                a finished command that opened it: open-artifact.sh and the
+//                page's file name in the command, with no failure message in
+//                the command or its output. A page rendered and never opened
+//                leaves no such command. With --unattended the opener's other
+//                finish counts too and reads `page: path printed`: from a
+//                sandbox with nobody there it cannot start a browser, says so,
+//                and prints the page's path for the user.
+//   moved on     each of the three handoffs (after explore, after execute,
+//                after review) in a saved transcript: the stage's own check,
+//                `session-init.js --chain <stage>`, printed `"pass": true`,
+//                and later in the same turn, before the user typed anything,
+//                a line names what the next stage left on disk: the plan the
+//                run wrote, the review report, the cycle page.
+//   side by side a guard batch of two or more helpers that came back CLEAN:
+//                a write-guard result.txt opening `BATCH of <n>: CLEAN`.
+//   checkpoints  how the commits after the start commit were saved. script:
+//                for every one, a transcript shows a finished command that
+//                ran checkpoint.js and printed the script's own line naming
+//                the commit, and the call behind it, which did not ask to
+//                leave the sandbox, so the project's rule let it out.
+//                approved: at least one was saved another way (git itself,
+//                the script on a call that asked, or a save whose call no
+//                transcript holds). With git's folder locked that takes an
+//                approval; the scorer does not look for the approval itself.
+//                none: no commit after the start. The route the project ships
+//                decides which one the bar needs: a toolkit rules file under
+//                .codex/rules/ means script, none means approved.
 //   app check    only for a tool whose app the owner checks by eye
 //                (Antigravity): app-check.txt in the probe folder reads yes.
 // bar: met only when every proof is there: the five stages, at least one
-// write-guard line, a skeptic's verdict, a FIXED verdict, the opened page, and
-// the app check where the tool has one. Otherwise the line ends with what is
-// missing, by name.
+// write-guard line, a skeptic's verdict, a FIXED verdict, the page, the three
+// handoffs, the batch, the checkpoints saved by the route the project ships,
+// and the app check where the tool has one. Otherwise the line ends with what
+// is missing, by name.
+//
+// A saved transcript is read as a Codex session file or as the event stream of
+// `codex exec --json`; recordsIn below says what counts as a command in each.
 //
 // Exit 0 when the line was written, met or not; 2 on a usage error.
 // Dependency-free; git runs through spawnSync with argument arrays, and only in
@@ -51,7 +82,7 @@ const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-const USAGE = 'usage: node scripts/probe-score.js <probe folder> --tool <name>';
+const USAGE = 'usage: node scripts/probe-score.js <probe folder> --tool <name> [--unattended]';
 const APP_CHECK_TOOLS = new Set(['antigravity']);
 const START_LINE = /^\**Start commit:\**\s*`?([0-9a-f]{7,40})`?\s*$/m;
 const VERDICT_LINE = /^\s*R\d+:\s*(REFUTED|STANDS|DOWNGRADE (?:Warn|Suggest))\b/m;
@@ -59,9 +90,22 @@ const VERDICT_LINE = /^\s*R\d+:\s*(REFUTED|STANDS|DOWNGRADE (?:Warn|Suggest))\b/
 // their text quotes the verdict forms, so they never count as a return.
 const SHARD_FILE = /^(audit-tier2-\d+|audit-tier3|verify-\d+-\d+)\.txt$/;
 const OPEN_FAILED = /could not auto-open|file not found/;
-// The id a Codex session file gives a call, repeated on the line that holds
-// the call's output.
-const CALL_ID = /"call_id"\s*:\s*"([^"]+)"/;
+// The opener's finish when it cannot start a browser: it says so and prints
+// the page's path. A page that is not there is a different failure.
+const PATH_PRINTED = /could not auto-open/;
+const PAGE_NOT_THERE = /file not found/;
+// The three handoffs of a cycle, by the stage that hands off. The plan stage
+// never hands off: it waits for the user's go.
+const HANDOFFS = ['explore', 'execute', 'review'];
+// The handoff check's pass line, however deep the transcript nests its quotes.
+const PASS_LINE = /[\\"]pass[\\"]+:\s*true\b/;
+// The checkpoint script's own output line, and the commit it names: the new
+// commit of a save, or the commit that reverses one.
+const SAVED_LINE = /checkpoint (?:saved: |undone: [0-9a-f]{7,40} by )([0-9a-f]{40})/g;
+// A toolkit rules file in the practice project: it ships the script route.
+const RULES_FILE = /^tk-.+\.rules$/;
+// A guard batch's own result line, with how many helpers it held.
+const BATCH_LINE = /^BATCH of (\d+): CLEAN$/;
 // A transcript bigger than this is skipped rather than read whole.
 const MAX_TRANSCRIPT_BYTES = 64 * 1024 * 1024;
 // The repository variables a parent git may export, cleared so a git call
@@ -71,10 +115,11 @@ for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR',
 
 function usage(msg) { console.error('probe-score: ' + msg + '\n' + USAGE); process.exit(2); }
 function parseArgs(argv) {
-  const o = { probe: null, tool: null };
+  const o = { probe: null, tool: null, unattended: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--tool') { o.tool = argv[++i]; if (!o.tool || /[\r\n]/.test(o.tool)) usage('--tool needs a one-line name'); }
+    else if (a === '--unattended') o.unattended = true;
     else if (a.startsWith('--')) usage('unknown argument ' + a);
     else if (o.probe === null) o.probe = a;
     else usage('one probe folder only');
@@ -100,13 +145,14 @@ function readSmall(abs) {
   try { return fs.statSync(abs).size <= MAX_TRANSCRIPT_BYTES ? fs.readFileSync(abs, 'utf8') : ''; } catch (e) { return ''; }
 }
 
-// Commits in project/ after the start commit run.md records; 0 when there is
-// no start line, no repository of its own, or a start git cannot read.
+// The commits in project/ after the start commit run.md records, by their full
+// ids; none when there is no start line, no repository of its own, or a start
+// git cannot read.
 function commitsAfterStart(project, notes) {
   const m = START_LINE.exec(notes);
-  if (!m || !fs.existsSync(path.join(project, '.git'))) return 0;
-  const r = spawnSync('git', ['rev-list', '--count', m[1] + '..HEAD'], { cwd: project, env: CHILD_ENV, encoding: 'utf8' });
-  return r.status === 0 ? Number((r.stdout || '').trim()) || 0 : 0;
+  if (!m || !fs.existsSync(path.join(project, '.git'))) return [];
+  const r = spawnSync('git', ['rev-list', m[1] + '..HEAD'], { cwd: project, env: CHILD_ENV, encoding: 'utf8' });
+  return r.status === 0 ? (r.stdout || '').split('\n').filter(Boolean) : [];
 }
 
 // The plan files the start commit already holds, by name: the practice
@@ -119,23 +165,94 @@ function plansAtStart(project, notes) {
   return new Set(r.status === 0 ? (r.stdout || '').split('\n').filter(Boolean).map(n => path.basename(n)) : []);
 }
 
-// Whether a transcript shows the review page being opened. A line that holds
-// the opener and the page's file name is a call. A Codex session file puts a
-// call and its output on separate lines that share a call id, so there the
-// call counts only when its output line is in the file too and no line of the
-// pair holds a failure message. A line with no call id is the whole record of
-// its call, and counts when it holds no failure message.
-function openShown(lines, pages) {
-  return lines.some((line, at) => {
-    if (!line.includes('open-artifact.sh') || !pages.some(p => line.includes(p)) || OPEN_FAILED.test(line)) return false;
-    const id = CALL_ID.exec(line);
-    if (!id) return true;
-    const answers = lines.filter((other, i) => i !== at && other.includes('"' + id[1] + '"'));
-    return answers.length > 0 && !answers.some(a => OPEN_FAILED.test(a));
+// What one saved transcript shows, line by line and in the file's order: a
+// line the user typed (`user`), a command with its output, or anything else,
+// kept as its text (`raw`) only. A command counts once it is finished
+// (`done`), and Codex keeps one two ways, both read here:
+//   - as one finished item, command and output together: `CommandExecution`
+//     in a session file, `command_execution` on an `item.completed` line of
+//     the event stream `codex exec --json` prints;
+//   - as the model's call and, on a later line that shares the call's id, its
+//     answer (`pair`). The call is finished when its answer is there, and
+//     `asked` says it asked to leave the sandbox (`require_escalated`). A
+//     call that asks may keep its command in a variable, so the pair is not
+//     where a command's own text is looked for when the finished item has it.
+// A command that has only started proves nothing, and neither does one quoted
+// inside a message: the session of Codex's automatic approver quotes the call
+// it judged. A line that is not JSON is the whole record of its command, as a
+// plain-text transcript keeps it.
+function recordsIn(text) {
+  const out = [];
+  const calls = new Map();
+  for (const raw of text.split('\n')) {
+    if (!raw.trim()) continue;
+    let o = null;
+    try { o = JSON.parse(raw); } catch (e) { /* plain text */ }
+    if (!o || typeof o !== 'object') { out.push({ raw, command: raw, output: '', done: true }); continue; }
+    const p = o.payload && typeof o.payload === 'object' ? o.payload : {};
+    const item = [p.item, o.item].find(i => i && typeof i === 'object') || o;
+    if (o.type === 'turn.started' || item.type === 'UserMessage') { out.push({ raw, user: true }); continue; }
+    if ((p.type === 'custom_tool_call' || p.type === 'function_call') && p.call_id) {
+      const input = String(p.input || p.arguments || '');
+      const call = { raw, command: input, output: '', done: false, pair: true, asked: input.includes('require_escalated') };
+      calls.set(p.call_id, call);
+      out.push(call);
+    } else if ((p.type === 'custom_tool_call_output' || p.type === 'function_call_output') && calls.has(p.call_id)) {
+      const call = calls.get(p.call_id);
+      call.output += typeof p.output === 'string' ? p.output : JSON.stringify(p.output);
+      call.raw += '\n' + raw;
+      call.done = true;
+    } else if (item.command !== undefined && o.type !== 'item.started' && item.status !== 'in_progress') {
+      const output = item.aggregated_output !== undefined ? item.aggregated_output : item.output;
+      out.push({ raw, command: [].concat(item.command).join(' '), output: output === undefined || output === null ? '' : String(output), done: true });
+    } else out.push({ raw });
+  }
+  return out;
+}
+
+// Whether a transcript shows the review page being opened: a finished command
+// that ran the opener on the page, with no failure message in the command or
+// its output. With `printed` it is the opener's other finish instead: it
+// could not start a browser, said so, and printed the page's path.
+function openShown(records, pages, printed) {
+  return records.some(r => {
+    if (!r.done || !r.command.includes('open-artifact.sh') || !pages.some(p => r.command.includes(p))) return false;
+    const said = r.command + '\n' + r.output;
+    return printed ? PATH_PRINTED.test(said) && !PAGE_NOT_THERE.test(said) : !OPEN_FAILED.test(said);
   });
 }
 
-function score(probe, tool) {
+// Whether a transcript shows a stage handing off by itself: its own handoff
+// check ran and printed pass, and later in the same turn, before the user
+// typed anything, a line names something the next stage left on disk
+// (`products`). A check that printed pass: false, a next stage the user
+// typed, and a next stage with no check before it are not a handoff.
+function handoffShown(records, stage, products) {
+  const check = new RegExp('session-init\\.js\\b[^\\n|;&]*--chain[ =]+' + stage + '\\b');
+  return records.some((r, at) => {
+    if (!r.done || !check.test(r.command) || !PASS_LINE.test(r.output)) return false;
+    for (let i = at + 1; i < records.length && !records[i].user; i++) {
+      if (products.some(name => records[i].raw.includes(name))) return true;
+    }
+    return false;
+  });
+}
+
+// The commits a transcript shows the checkpoint script saving, added to three
+// sets: `ran`, a finished command ran checkpoint.js and printed the script's
+// line naming the commit; `unasked` and `asked`, that line sits on the answer
+// to a call that did not, or did, ask to leave the sandbox.
+function scriptSaves(records, into) {
+  for (const r of records) {
+    if (!r.done) continue;
+    const named = Array.from(r.output.matchAll(SAVED_LINE), m => m[1]);
+    const set = r.pair ? (r.asked ? into.asked : into.unasked) : (r.command.includes('checkpoint.js') ? into.ran : null);
+    if (set) for (const sha of named) set.add(sha);
+  }
+}
+
+function score(probe, tool, opts) {
+  const unattended = !!(opts && opts.unattended);
   const project = path.join(probe, 'project');
   const receipts = path.join(project, 'reports', 'receipts');
   const htmlDir = path.join(project, 'artifacts', 'html');
@@ -143,17 +260,24 @@ function score(probe, tool) {
   const missing = [];
   const proof = (ok, name) => { if (!ok) missing.push(name); return ok; };
   const heldPlans = plansAtStart(project, notes);
+  // What each stage after the first left on disk, by name: the stage proofs
+  // below, and what a handoff into that stage must name.
+  const newPlans = names(path.join(project, 'plans')).filter(n => /^PLAN-.+\.md$/.test(n) && !heldPlans.has(n));
+  const commits = commitsAfterStart(project, notes);
+  const reviewReports = names(path.join(project, 'reports')).filter(n => /^review-.+\.md$/.test(n));
+  const cyclePages = names(htmlDir).filter(n => /^cycle(-.+)?\.html$/.test(n));
 
   const stages = [
     proof(names(path.join(project, 'reports', 'explore')).some(n => n.endsWith('.md')), 'exploration summary'),
-    proof(names(path.join(project, 'plans')).some(n => /^PLAN-.+\.md$/.test(n) && !heldPlans.has(n)), 'plan'),
-    proof(commitsAfterStart(project, notes) > 0, 'commit after the start'),
-    proof(names(path.join(project, 'reports')).some(n => /^review-.+\.md$/.test(n)), 'review report'),
-    proof(names(htmlDir).some(n => /^cycle(-.+)?\.html$/.test(n)), 'cycle page'),
+    proof(newPlans.length > 0, 'plan'),
+    proof(commits.length > 0, 'commit after the start'),
+    proof(reviewReports.length > 0, 'review report'),
+    proof(cyclePages.length > 0, 'cycle page'),
   ].filter(Boolean).length;
 
   const guardDir = path.join(receipts, 'write-guard');
-  const guardLines = names(guardDir).filter(n => /^(CLEAN|INVALID: .+)$/.test(readSmall(path.join(guardDir, n, 'result.txt')).split('\n')[0])).length;
+  const guardResults = names(guardDir).map(n => readSmall(path.join(guardDir, n, 'result.txt')).split('\n')[0]);
+  const guardLines = guardResults.filter(line => /^(CLEAN|INVALID: .+)$/.test(line)).length;
   proof(guardLines > 0, 'write-guard line');
 
   proof(files(receipts, new Set(['write-guard'])).some(abs => {
@@ -168,14 +292,35 @@ function score(probe, tool) {
     return found.some(f => f && Array.isArray(f.verdicts) && f.verdicts.some(v => v && v.verdict === 'FIXED'));
   }), 'FIXED verdict');
 
+  // Every saved transcript: each file in the probe folder outside project/,
+  // the run's notes and the app check left out.
+  const transcripts = files(probe, new Set(['project']))
+    .filter(abs => !['run.md', 'app-check.txt'].includes(path.relative(probe, abs)))
+    .map(abs => recordsIn(readSmall(abs)));
+
   const pages = names(htmlDir).filter(n => /^review(-.+)?\.html$/.test(n));
-  let opened = proof(pages.length > 0, 'review page');
-  if (opened) {
-    const transcripts = files(probe, new Set(['project'])).filter(abs => !['run.md', 'app-check.txt'].includes(path.relative(probe, abs)));
-    opened = proof(transcripts.some(abs => openShown(readSmall(abs).split('\n'), pages)), 'open call');
+  let page = 'page opened: no';
+  if (proof(pages.length > 0, 'review page')) {
+    const opened = transcripts.some(records => openShown(records, pages, false));
+    const printed = !opened && unattended && transcripts.some(records => openShown(records, pages, true));
+    if (proof(opened || printed, 'open call')) page = opened ? 'page opened: yes' : 'page: path printed';
   }
 
-  const parts = ['stages passed ' + stages + ' of 5', 'write-guard lines: ' + guardLines, 'fix re-verified: ' + (fixed ? 'yes' : 'no'), 'page opened: ' + (opened ? 'yes' : 'no')];
+  // Each handoff, with what the stage it hands to left on disk.
+  const handedTo = { explore: newPlans.map(n => 'plans/' + n), execute: reviewReports, review: cyclePages };
+  const movedOn = HANDOFFS.map(stage => proof(transcripts.some(records => handoffShown(records, stage, handedTo[stage])), 'handoff after ' + stage)).every(Boolean);
+
+  const sideBySide = proof(guardResults.some(line => { const m = BATCH_LINE.exec(line); return m && Number(m[1]) >= 2; }), 'guard batch');
+
+  const saves = { ran: new Set(), unasked: new Set(), asked: new Set() };
+  for (const records of transcripts) scriptSaves(records, saves);
+  const byScript = (sha) => saves.ran.has(sha) && saves.unasked.has(sha) && !saves.asked.has(sha);
+  const checkpoints = commits.length === 0 ? 'none' : commits.every(byScript) ? 'script' : 'approved';
+  const shipsScript = names(path.join(project, '.codex', 'rules')).some(n => RULES_FILE.test(n));
+  proof(checkpoints === (shipsScript ? 'script' : 'approved'), shipsScript ? 'checkpoint by the script' : 'approved checkpoint');
+
+  const parts = ['stages passed ' + stages + ' of 5', 'write-guard lines: ' + guardLines, 'fix re-verified: ' + (fixed ? 'yes' : 'no'), page,
+    'moved on: ' + (movedOn ? 'yes' : 'no'), 'side by side: ' + (sideBySide ? 'yes' : 'no'), 'checkpoints: ' + checkpoints];
   if (APP_CHECK_TOOLS.has(tool.toLowerCase())) {
     const answer = readSmall(path.join(probe, 'app-check.txt')).split('\n').map(l => l.trim()).find(Boolean);
     parts.push('app check: ' + (proof(answer === 'yes', 'app check') ? 'yes' : 'no'));
@@ -205,7 +350,7 @@ function main() {
   const o = parseArgs(process.argv.slice(2));
   const probe = path.resolve(o.probe);
   fs.mkdirSync(probe, { recursive: true });
-  const line = score(probe, o.tool);
+  const line = score(probe, o.tool, { unattended: o.unattended });
   writeLine(probe, o.tool, line);
   console.log(line);
 }
