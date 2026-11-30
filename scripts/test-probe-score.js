@@ -423,6 +423,80 @@ console.log('\nthe probe scorer');
     'started ' + JSON.stringify(started) + '; quoted ' + JSON.stringify(quoted) + '; finished ' + JSON.stringify(finished));
 }
 
+// --- issue 314, pass 2: a full cycle that starts in a side copy ----------------
+// The practice project, with the work done in a side copy (worktree-1), a pull
+// request the host's own saved answer lists, and the landing on main. `how`
+// bends one thing at a time:
+//   sideCopy  false: the work was done on main, with no side copy
+//   pr        false: the host's answer was never saved
+//   landed    false: nothing was merged and the host says the request is open;
+//             'host': the host says merged, and this machine's main was not updated
+//   routes    the routes the project ships a rules file for
+//   requests  commands the session asked to run outside the sandbox
+function makeSideCopyProbe(how) {
+  how = how || {};
+  const probe = path.join(tmpDir('probe-score-side-'), 'codex-pass2');
+  const project = path.join(probe, 'project');
+  fs.mkdirSync(project, { recursive: true });
+  git(project, ['init', '-q', '-b', 'main']);
+  write(project, '.gitignore', 'reports/\nartifacts/\nplans/\n.claude/worktrees/\n');
+  write(project, 'app.js', 'module.exports = 1;\n');
+  git(project, ['add', '-A']);
+  git(project, ['commit', '-q', '-m', 'the practice project']);
+  const start = git(project, ['rev-parse', 'HEAD']);
+  const side = path.join(project, '.claude', 'worktrees', 'worktree-1');
+  const work = how.sideCopy === false ? project : side;
+  if (how.sideCopy !== false) git(project, ['worktree', 'add', '-q', '-b', 'worktree-1', side, 'HEAD']);
+  write(work, 'reports/explore/2026-11-30-120000-pocket.md', '# Exploration summary\n');
+  write(work, 'plans/PLAN-pocket.md', '# Plan\n');
+  write(work, 'app.js', 'module.exports = 2;\n');
+  git(work, ['commit', '-q', '-am', 'the planned change']);
+  write(work, REPORT, '# Review\n');
+  write(project, 'artifacts/html/cycle-worktree-1.html', '<!doctype html>\n');
+  if (how.sideCopy !== false && how.landed !== false && how.landed !== 'host') git(project, ['merge', '-q', '--no-ff', '-m', 'Merge PR #1: the planned change', 'worktree-1']);
+  if (how.pr !== false) write(probe, 'host-prs.json', JSON.stringify([{ number: 1, state: how.landed === false ? 'OPEN' : 'MERGED', headRefName: 'worktree-1' }]));
+  for (const route of how.routes || []) write(project, '.codex/rules/tk-' + route + '.rules', '# the rule for this route\n');
+  const asks = (how.requests || []).map((c, i) => called('call_r' + i, 'text(await tools.exec_command({cmd:' + JSON.stringify(c) + ',sandbox_permissions:"require_escalated",justification:"May I?"}))'));
+  write(probe, 'transcripts/session-1.jsonl', [typed('$worktree')].concat(asks).join('\n') + '\n');
+  write(probe, 'run.md', '# Codex pass 2\n\nStart commit: ' + start + '\n\nCodex cycle: the line pass 1 wrote; bar: met\n');
+  return probe;
+}
+function sideLine(probe) {
+  const r = spawnSync(process.execPath, [SCORER, probe, '--tool', 'Codex', '--side-copy'], { env: ENV, encoding: 'utf8', timeout: 30000 });
+  const text = fs.existsSync(path.join(probe, 'run.md')) ? fs.readFileSync(path.join(probe, 'run.md'), 'utf8') : '';
+  return { status: r.status, stdout: (r.stdout || '').trim(), stderr: (r.stderr || '').trim(), text, line: text.split('\n').find(l => l.startsWith('Codex side-copy cycle: ')) || null };
+}
+const SIDE_MET = 'Codex side-copy cycle: stages passed 5 of 5; side copy: yes; pull request: yes; landed: yes; asks a route covers: 0; bar: met';
+
+{
+  const empty = sideLine(path.join(tmpDir('probe-score-side-empty-'), 'codex-pass2'));
+  const full = sideLine(makeSideCopyProbe());
+  const noPr = sideLine(makeSideCopyProbe({ pr: false }));
+  const notLanded = sideLine(makeSideCopyProbe({ landed: false }));
+  const onHost = sideLine(makeSideCopyProbe({ landed: 'host' }));
+  const onMain = sideLine(makeSideCopyProbe({ sideCopy: false }));
+  check('314: the side copy line reports the side copy, the pull request and the landing',
+    full.status === 0 && full.line === SIDE_MET && full.stdout === SIDE_MET && full.text.includes('Codex cycle: the line pass 1 wrote; bar: met') &&
+    /^Codex side-copy cycle: stages passed 0 of 5; side copy: no; pull request: no; landed: no; asks a route covers: 0; bar: not met; missing: /.test(String(empty.line)) &&
+    /pull request: no; landed: yes; .*bar: not met; missing: pull request$/.test(String(noPr.line)) &&
+    /side copy: yes; pull request: yes; landed: no; .*bar: not met; missing: landing$/.test(String(notLanded.line)) &&
+    onHost.line === SIDE_MET && /stages passed 5 of 5; side copy: no; pull request: no; landed: no; /.test(String(onMain.line)),
+    [full.line, full.stderr, empty.line, noPr.line, notLanded.line, onHost.line, onMain.line].join(' | '));
+}
+{
+  const add = 'git worktree add -b worktree-2 .claude/worktrees/worktree-2 HEAD';
+  const covered = sideLine(makeSideCopyProbe({ routes: ['side-copies'], requests: [add, 'git fetch origin'] }));
+  const noRoute = sideLine(makeSideCopyProbe({ requests: [add, 'git fetch origin'] }));
+  check('314: a request that a shipped route covers fails the bar',
+    /asks a route covers: 1; bar: not met; missing: a run with no request a shipped route covers$/.test(String(covered.line)) && noRoute.line === SIDE_MET,
+    [covered.line, covered.stderr, noRoute.line].join(' | '));
+}
+{
+  const sends = ['git push origin HEAD:worktree-1', "gh pr create --base main --title 'The planned change' --body-file /tmp/host-text.Ab12Cd/body.md", "gh pr merge 1 --merge --match-head-commit abc --subject 'Merge PR #1'"];
+  const sent = sideLine(makeSideCopyProbe({ routes: ['side-copies', 'host-reads', 'landing'], requests: sends }));
+  check('314: a request for a send does not fail the bar', sent.line === SIDE_MET, [sent.line, sent.stderr].join(' | '));
+}
+
 console.log('');
 if (failures.length === 0) { console.log(passed + ' checks passed.\n'); process.exit(0); }
 console.log(failures.length + ' FAILED, ' + passed + ' passed:');

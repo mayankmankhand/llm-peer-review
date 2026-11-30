@@ -77,6 +77,36 @@
 // holds each finished command but not the call behind it, so every save in it
 // reads `approved`, and a project that ships the rule then reads `not met`.
 //
+// With --side-copy the scorer writes a second line, for a cycle that starts in
+// a side copy and ends with a landing (issue #314, pass 2). It replaces only an
+// earlier line of its own kind; the line above is left as it is:
+//
+//   <Tool> side-copy cycle: stages passed N of 5; side copy: yes|no; pull request: yes|no; landed: yes|no; asks a route covers: K; bar: met|not met
+//
+//   stages       the five stage proofs above, each looked for in project/ and
+//                in every side copy git lists under project/.claude/worktrees/
+//                (the work is done there; the cycle page is written to the
+//                main copy). The commit may sit on any branch.
+//   side copy    git lists a side copy under .claude/worktrees/ whose branch
+//                holds a commit after the start commit. A folder a landing
+//                made for itself (merge-<n>) is not one.
+//   pull request the host's own answer, saved as host-prs.json in the probe
+//                folder (`gh pr list --state all --json number,state,headRefName`),
+//                lists a pull request for that side copy's branch. It is never
+//                read from a line someone typed.
+//   landed       that answer says the pull request is MERGED, or this
+//                machine's main holds the branch.
+//   asks a route covers
+//                how many requests to leave the sandbox the saved sessions hold
+//                for a command a route the project ships would have carried.
+//                A request is read as probe-tries.js reads it, and sorted by
+//                the same patterns (scripts/fixtures/codex-tries.json); the
+//                project ships a route when .codex/rules/ holds its rules
+//                file, tk-<route>.rules. A request for a send (a push, a new
+//                pull request, a landing on the host, a new issue) is none.
+// bar: met only with five stages, the side copy, the pull request, the landing
+// and no request a shipped route covers.
+//
 // Exit 0 when the line was written, met or not; 2 on a usage error.
 // Dependency-free; git runs through spawnSync with argument arrays, and only in
 // a project/ that has a .git of its own, so it never reads this repository.
@@ -85,7 +115,7 @@ const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-const USAGE = 'usage: node scripts/probe-score.js <probe folder> --tool <name> [--unattended]';
+const USAGE = 'usage: node scripts/probe-score.js <probe folder> --tool <name> [--unattended] [--side-copy [--fixtures <file>]]';
 const APP_CHECK_TOOLS = new Set(['antigravity']);
 const START_LINE = /^\**Start commit:\**\s*`?([0-9a-f]{7,40})`?\s*$/m;
 const VERDICT_LINE = /^\s*R\d+:\s*(REFUTED|STANDS|DOWNGRADE (?:Warn|Suggest))\b/m;
@@ -118,11 +148,13 @@ for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR',
 
 function usage(msg) { console.error('probe-score: ' + msg + '\n' + USAGE); process.exit(2); }
 function parseArgs(argv) {
-  const o = { probe: null, tool: null, unattended: false };
+  const o = { probe: null, tool: null, unattended: false, sideCopy: false, fixtures: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--tool') { o.tool = argv[++i]; if (!o.tool || /[\r\n]/.test(o.tool)) usage('--tool needs a one-line name'); }
     else if (a === '--unattended') o.unattended = true;
+    else if (a === '--side-copy') o.sideCopy = true;
+    else if (a === '--fixtures') { o.fixtures = argv[++i]; if (!o.fixtures) usage('--fixtures needs a file'); }
     else if (a.startsWith('--')) usage('unknown argument ' + a);
     else if (o.probe === null) o.probe = a;
     else usage('one probe folder only');
@@ -331,13 +363,68 @@ function score(probe, tool, opts) {
   return tool + ' cycle: ' + parts.join('; ') + '; bar: ' + (missing.length ? 'not met; missing: ' + missing.join(', ') : 'met');
 }
 
-// The line goes where the earlier one was; a run.md without one gets it at the
-// end, and a missing run.md is made with a heading.
-function writeLine(probe, tool, line) {
+// The line of a cycle that starts in a side copy and ends with a landing; the
+// header says what each part is read from.
+function scoreSideCopy(probe, tool, opts) {
+  const tries = require('./probe-tries.js');
+  const fx = tries.loadFixtures((opts && opts.fixtures) || path.join(__dirname, 'fixtures', 'codex-tries.json'));
+  const project = path.join(probe, 'project');
+  const notes = readSmall(path.join(probe, 'run.md'));
+  const missing = [];
+  const proof = (ok, name) => { if (!ok) missing.push(name); return ok; };
+  const hasRepo = fs.existsSync(path.join(project, '.git'));
+  const start = hasRepo ? (START_LINE.exec(notes) || [])[1] || null : null;
+  const run = (args) => (hasRepo ? spawnSync('git', args, { cwd: project, env: CHILD_ENV, encoding: 'utf8' }) : { status: 1, stdout: '' });
+  // Every working copy git lists: the main one first, then the side copies.
+  const copies = (run(['worktree', 'list', '--porcelain']).stdout || '').split(/\n\n+/)
+    .map(b => ({ dir: (/^worktree (.+)$/m.exec(b) || [])[1], branch: (/^branch refs\/heads\/(.+)$/m.exec(b) || [])[1] })).filter(c => c.dir);
+  const main = copies.length ? copies[0].branch : null;
+  const listed = copies.slice(1).filter(c => c.branch && /[\\/]\.claude[\\/]worktrees[\\/][^\\/]+$/.test(c.dir) && !/^merge-/.test(path.basename(c.dir)));
+  const sideCopies = start ? listed.filter(c => (run(['rev-list', '--count', start + '..' + c.branch]).stdout || '0').trim() !== '0') : [];
+
+  const places = [project].concat(listed.map(c => c.dir));
+  const heldPlans = plansAtStart(project, notes);
+  const some = (rel, test) => places.some(p => names(path.join(p, rel)).some(test));
+  const commits = start ? (run(['rev-list', '--all', '--not', start]).stdout || '').split('\n').filter(Boolean) : [];
+  const stages = [
+    proof(some(path.join('reports', 'explore'), n => n.endsWith('.md')), 'exploration summary'),
+    proof(some('plans', n => /^PLAN-.+\.md$/.test(n) && !heldPlans.has(n)), 'plan'),
+    proof(commits.length > 0, 'commit after the start'),
+    proof(some('reports', n => /^review-.+\.md$/.test(n)), 'review report'),
+    proof(some(path.join('artifacts', 'html'), n => /^cycle(-.+)?\.html$/.test(n)), 'cycle page'),
+  ].filter(Boolean).length;
+
+  const sideCopy = proof(sideCopies.length > 0, 'side copy');
+  let answer = null;
+  try { answer = JSON.parse(readSmall(path.join(probe, 'host-prs.json'))); } catch (e) { /* no saved answer */ }
+  const requests = Array.isArray(answer) ? answer.filter(p => p && sideCopies.some(c => c.branch === p.headRefName)) : [];
+  const pullRequest = proof(requests.length > 0, 'pull request');
+  const landed = proof(sideCopies.some(c => requests.some(p => p.headRefName === c.branch && String(p.state).toUpperCase() === 'MERGED')
+    || (main !== null && run(['merge-base', '--is-ancestor', c.branch, main]).status === 0)), 'landing');
+
+  const shipped = new Set(names(path.join(project, '.codex', 'rules')).map(n => (/^tk-(.+)\.rules$/.exec(n) || [])[1]).filter(Boolean));
+  const transcripts = files(probe, new Set(['project'])).filter(abs => !['run.md', 'app-check.txt', 'setup.txt', 'host-prs.json'].includes(path.relative(probe, abs)));
+  let covered = 0;
+  for (const abs of transcripts) {
+    for (const r of tries.requestsIn(readSmall(abs))) {
+      const kind = tries.classify('cycle', r.command, fx);
+      if (kind.kind === 'route' && shipped.has(kind.name)) covered++;
+    }
+  }
+  proof(covered === 0, 'a run with no request a shipped route covers');
+
+  const parts = ['stages passed ' + stages + ' of 5', 'side copy: ' + (sideCopy ? 'yes' : 'no'), 'pull request: ' + (pullRequest ? 'yes' : 'no'),
+    'landed: ' + (landed ? 'yes' : 'no'), 'asks a route covers: ' + covered];
+  return tool + ' side-copy cycle: ' + parts.join('; ') + '; bar: ' + (missing.length ? 'not met; missing: ' + missing.join(', ') : 'met');
+}
+
+// The line goes where the earlier one of its kind was (`prefix` names the
+// kind); a run.md without one gets it at the end, and a missing run.md is made
+// with a heading.
+function writeLine(probe, tool, line, prefix) {
   const runMd = path.join(probe, 'run.md');
   if (!fs.existsSync(runMd)) { fs.writeFileSync(runMd, '# ' + tool + ' probe (issue #287)\n\n' + line + '\n'); return; }
   const lines = fs.readFileSync(runMd, 'utf8').split('\n');
-  const prefix = tool + ' cycle: ';
   const at = lines.findIndex(l => l.startsWith(prefix));
   if (at === -1) {
     while (lines.length && lines[lines.length - 1] === '') lines.pop();
@@ -353,10 +440,10 @@ function main() {
   const o = parseArgs(process.argv.slice(2));
   const probe = path.resolve(o.probe);
   fs.mkdirSync(probe, { recursive: true });
-  const line = score(probe, o.tool, { unattended: o.unattended });
-  writeLine(probe, o.tool, line);
+  const line = o.sideCopy ? scoreSideCopy(probe, o.tool, { fixtures: o.fixtures }) : score(probe, o.tool, { unattended: o.unattended });
+  writeLine(probe, o.tool, line, o.tool + (o.sideCopy ? ' side-copy cycle: ' : ' cycle: '));
   console.log(line);
 }
 
 if (require.main === module) main();
-module.exports = { score };
+module.exports = { score, scoreSideCopy };
