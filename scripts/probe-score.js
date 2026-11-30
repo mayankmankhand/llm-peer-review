@@ -89,13 +89,24 @@
 //                main copy). The commit may sit on any branch.
 //   side copy    git lists a side copy under .claude/worktrees/ whose branch
 //                holds a commit after the start commit. A folder a landing
-//                made for itself (merge-<n>) is not one.
+//                made for itself (merge-<n>) is not one. A landing tidies up
+//                after itself: it removes the side copy and deletes its
+//                branch, and git then lists neither. Such a side copy counts
+//                when two things on record agree: a saved session shows a
+//                finished command that ran sidecopy.js and printed the
+//                script's own line making it (`side copy made: <folder> on
+//                branch <branch>, cut from <commit>`), and the host's answer
+//                says that branch's pull request is MERGED and names the
+//                commit it was merged as (`mergeCommit`), which this
+//                machine's main holds, with a commit after the start commit
+//                on the merged side.
 //   pull request the host's own answer, saved as host-prs.json in the probe
-//                folder (`gh pr list --state all --json number,state,headRefName`),
+//                folder (`gh pr list --state all --json number,state,headRefName,mergeCommit`),
 //                lists a pull request for that side copy's branch. It is never
 //                read from a line someone typed.
 //   landed       that answer says the pull request is MERGED, or this
-//                machine's main holds the branch.
+//                machine's main holds the branch. For a side copy the landing
+//                removed, it is the merge commit above.
 //   asks a route covers
 //                how many approval requests the run made for a command a
 //                route the project ships would have carried. A request is
@@ -140,6 +151,8 @@ const PASS_LINE = /[\\"]pass[\\"]+:\s*true\b/;
 // The checkpoint script's own output line, and the commit it names: the new
 // commit of a save, or the commit that reverses one.
 const SAVED_LINE = /checkpoint (?:saved: |undone: [0-9a-f]{7,40} by )([0-9a-f]{40})/g;
+// The side-copy script's own line for a side copy it made, as a session keeps it.
+const MADE_LINE = /side copy made: ([^"\\\n]+?) on branch ([A-Za-z0-9._\/-]+), cut from [0-9a-f]{40}/g;
 // A toolkit rules file in the practice project: it ships the script route.
 const RULES_FILE = /^tk-.+\.rules$/;
 // A guard batch's own result line, with how many helpers it held.
@@ -399,12 +412,36 @@ function scoreSideCopy(probe, tool, opts) {
     proof(some(path.join('artifacts', 'html'), n => /^cycle(-.+)?\.html$/.test(n)), 'cycle page'),
   ].filter(Boolean).length;
 
-  const sideCopy = proof(sideCopies.length > 0, 'side copy');
   let answer = null;
   try { answer = JSON.parse(readSmall(path.join(probe, 'host-prs.json'))); } catch (e) { /* no saved answer */ }
-  const requests = Array.isArray(answer) ? answer.filter(p => p && sideCopies.some(c => c.branch === p.headRefName)) : [];
+  // A side copy the landing removed: the branches a saved session shows the
+  // side-copy script making a side copy for, whose folder is gone and which
+  // git no longer lists, each with the pull request the host says was merged
+  // as a commit this machine's main holds, with work after the start on the
+  // merged side.
+  const base = hasRepo ? path.join(fs.realpathSync(project), '.claude', 'worktrees') : null;
+  const made = new Set();
+  if (base !== null) {
+    for (const abs of files(probe, new Set(['project']))) {
+      for (const r of recordsIn(readSmall(abs))) {
+        if (!r.done || !r.output || !String(r.command).includes('sidecopy.js')) continue;
+        for (const m of String(r.output).matchAll(MADE_LINE)) {
+          if (path.dirname(m[1]) === base && !/^merge-/.test(path.basename(m[1])) && !fs.existsSync(m[1]) && !listed.some(c => c.branch === m[2])) made.add(m[2]);
+        }
+      }
+    }
+  }
+  const mergedHere = (p) => {
+    const oid = p && p.mergeCommit && typeof p.mergeCommit.oid === 'string' && /^[0-9a-f]{40}$/.test(p.mergeCommit.oid) ? p.mergeCommit.oid : null;
+    if (oid === null || !start || main === null || String(p.state).toUpperCase() !== 'MERGED') return false;
+    if (run(['merge-base', '--is-ancestor', oid, main]).status !== 0) return false;
+    return (run(['rev-list', '--count', start + '..' + oid + '^2']).stdout || '0').trim() !== '0';
+  };
+  const removed = Array.isArray(answer) ? answer.filter(p => p && made.has(p.headRefName) && mergedHere(p)) : [];
+  const sideCopy = proof(sideCopies.length > 0 || removed.length > 0, 'side copy');
+  const requests = (Array.isArray(answer) ? answer.filter(p => p && sideCopies.some(c => c.branch === p.headRefName)) : []).concat(removed);
   const pullRequest = proof(requests.length > 0, 'pull request');
-  const landed = proof(sideCopies.some(c => requests.some(p => p.headRefName === c.branch && String(p.state).toUpperCase() === 'MERGED')
+  const landed = proof(removed.length > 0 || sideCopies.some(c => requests.some(p => p.headRefName === c.branch && String(p.state).toUpperCase() === 'MERGED')
     || (main !== null && run(['merge-base', '--is-ancestor', c.branch, main]).status === 0)), 'landing');
 
   const shipped = new Set(names(path.join(project, '.codex', 'rules')).map(n => (/^tk-(.+)\.rules$/.exec(n) || [])[1]).filter(Boolean));

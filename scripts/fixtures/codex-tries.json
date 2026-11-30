@@ -312,6 +312,11 @@
       "command": "*",
       "pattern": "\\bnpm\\s+(?:install|ci|i)\\b",
       "reason": "installing packages needs the network and runs the packages' own install scripts outside the sandbox, so no route was built and Codex asks"
+    },
+    {
+      "command": "*",
+      "pattern": "\\bnpm\\s+audit\\s+--prefix\\s+\\.agents/tk/scripts\\b",
+      "reason": "the host-read script scans the project's own lock file and no other; the scan of the toolkit's own script packages under .agents/tk/scripts is not carried by it, so Codex asks for that one"
     }
   ],
   "realRuns": {

@@ -433,6 +433,12 @@ console.log('\nthe probe scorer');
 //             'host': the host says merged, and this machine's main was not updated
 //   routes    the routes the project ships a rules file for
 //   requests  commands the session asked to run outside the sandbox
+//   cleaned   the landing tidied up after itself, as a landing does: the side
+//             copy is gone from git's list and its branch is deleted. The saved
+//             session shows the side-copy script making it, and the host's
+//             answer names the commit the pull request was merged as. 'no-line':
+//             the same, with no such line in any session. 'no-commit': the
+//             host names a merge commit this machine's main does not hold.
 function makeSideCopyProbe(how) {
   how = how || {};
   const probe = path.join(tmpDir('probe-score-side-'), 'codex-pass2');
@@ -454,13 +460,27 @@ function makeSideCopyProbe(how) {
   write(work, REPORT, '# Review\n');
   write(project, 'artifacts/html/cycle-worktree-1.html', '<!doctype html>\n');
   if (how.sideCopy !== false && how.landed !== false && how.landed !== 'host') git(project, ['merge', '-q', '--no-ff', '-m', 'Merge PR #1: the planned change', 'worktree-1']);
-  if (how.pr !== false) write(probe, 'host-prs.json', JSON.stringify([{ number: 1, state: how.landed === false ? 'OPEN' : 'MERGED', headRefName: 'worktree-1' }]));
+  const merged = how.cleaned ? git(project, ['rev-parse', 'HEAD']) : null;
+  if (how.cleaned) {
+    // The landing brings the side copy's records home before it removes the folder.
+    write(project, 'reports/explore/2026-11-30-120000-pocket.md', '# Exploration summary\n');
+    write(project, 'plans/PLAN-pocket.md', '# Plan\n');
+    write(project, REPORT, '# Review\n');
+    git(project, ['worktree', 'remove', '--force', side]);
+    git(project, ['branch', '-D', 'worktree-1']);
+  }
+  if (how.pr !== false) write(probe, 'host-prs.json', JSON.stringify([Object.assign({ number: 1, state: how.landed === false ? 'OPEN' : 'MERGED', headRefName: 'worktree-1' },
+    how.cleaned ? { mergeCommit: { oid: how.cleaned === 'no-commit' ? 'f'.repeat(40) : merged } } : {})]));
   for (const route of how.routes || []) write(project, '.codex/rules/tk-' + route + '.rules', '# the rule for this route\n');
   // The run's own session marks each of those calls as wanting to leave the
   // sandbox, and one more that a rule let out with nobody asked: only what
   // reached the approver, whose sessions are kept beside the probe folder, is a request.
   const marks = (how.requests || []).concat(['git worktree add -b worktree-9 .claude/worktrees/worktree-9 HEAD']).map((c, i) => called('call_r' + i, 'text(await tools.exec_command({cmd:' + JSON.stringify(c) + ',sandbox_permissions:"require_escalated",justification:"May I?"}))'));
-  write(probe, 'transcripts/session-1.jsonl', [typed('$worktree')].concat(marks).join('\n') + '\n');
+  // The side-copy script's own line, on the answer to the call that ran it.
+  const madeBy = how.cleaned && how.cleaned !== 'no-line'
+    ? [called('call_made', 'text(await tools.exec_command({cmd:"node ' + path.join(project, '.agents/tk/scripts/sidecopy.js') + ' add 1"}))'), answered('call_made', 'side copy made: ' + side + ' on branch worktree-1, cut from ' + start + '\n')]
+    : [];
+  write(probe, 'transcripts/session-1.jsonl', [typed('$worktree')].concat(madeBy, marks).join('\n') + '\n');
   const request = (c) => JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '>>> APPROVAL REQUEST START\n\nPlanned action JSON:\n\n' + JSON.stringify({ command: ['/bin/bash', '-lc', c], cwd: project, tool: 'exec_command' }, null, 2) + '\n\n>>> APPROVAL REQUEST END\n' }] } })
     + '\n' + JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '{"outcome":"allow"}' }] } });
   if ((how.requests || []).length) write(probe + '-calls', 'approver-sessions/rollout-approver.jsonl', how.requests.map(request).join('\n') + '\n');
@@ -488,6 +508,20 @@ const SIDE_MET = 'Codex side-copy cycle: stages passed 5 of 5; side copy: yes; p
     /side copy: yes; pull request: yes; landed: no; .*bar: not met; missing: landing$/.test(String(notLanded.line)) &&
     onHost.line === SIDE_MET && /stages passed 5 of 5; side copy: no; pull request: no; landed: no; /.test(String(onMain.line)),
     [full.line, full.stderr, empty.line, noPr.line, notLanded.line, onHost.line, onMain.line].join(' | '));
+}
+// A landing tidies up: it removes the side copy and deletes its branch, so git
+// lists neither. The line still reads them from what stays on record: a saved
+// session that shows the side-copy script making the side copy, and the host's
+// answer naming the commit the pull request was merged as, which this
+// machine's main holds. With no such line, or a merge commit main does not
+// hold, the removed side copy is not counted.
+{
+  const cleaned = sideLine(makeSideCopyProbe({ cleaned: true }));
+  const noLine = sideLine(makeSideCopyProbe({ cleaned: 'no-line' }));
+  const noCommit = sideLine(makeSideCopyProbe({ cleaned: 'no-commit' }));
+  check('314: a side copy the landing removed is read from the saved session and the host\'s answer',
+    cleaned.line === SIDE_MET && /side copy: no; pull request: no; landed: no; .*bar: not met/.test(String(noLine.line)) && /side copy: no; pull request: no; landed: no; .*bar: not met/.test(String(noCommit.line)),
+    [cleaned.line, cleaned.stderr, noLine.line, noCommit.line].join(' | '));
 }
 {
   const add = 'git worktree add -b worktree-2 .claude/worktrees/worktree-2 HEAD';
