@@ -75,6 +75,8 @@ More on all three: [How key commands work](COMMANDS.md#how-key-commands-work).
 - **Survivors get fixed, and the fixer never grades its own fix.** A separate verifier, or the original check run again, decides. A script writes what each verifier sees (the finding as found, the diff of the fixes) and keeps the count of rounds, so a third try you did not approve is refused rather than forgotten.
 - **Two tries, then stop.** A fix still failing after two tries is undone and you are asked. You can approve one more try for that finding; nothing opens a third by itself.
 
+**Outside Claude Code, a guard stands in for a lock.** In Claude Code a reviewer or a judge has no tool that can edit a file. Codex cannot lock a helper that way, so there the toolkit wraps each helper in a write-guard. It records the project's files before the helper starts. When the helper answers, it puts back anything the helper changed, and the run throws that answer away and starts the helper once more. The guard does not stop a write; it finds one and undoes it. It cannot tell two helpers' changes apart, so helpers there run one at a time. See [Other agents](INSTALL.md#other-agents-codex-antigravity-and-gemini-cli).
+
 More: [How key commands work](COMMANDS.md#how-key-commands-work).
 
 ### `/tk:document`: write it up, keep what you taught it

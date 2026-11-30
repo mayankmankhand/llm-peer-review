@@ -51,9 +51,9 @@ Paste this into Claude Code's chat and it will run the steps above for you:
 
 [`AGENT-SETUP.md`](../AGENT-SETUP.md) has the step-by-step instructions written for AI agents, for both the plugin and the copy-install.
 
-### Copy-install for other editors (Cursor, Codex, and any editor without Claude Code plugins)
+### Copy-install for other editors (Cursor and any editor without Claude Code plugins)
 
-The setup scripts copy the same files into your project the way every release before 7.0.0 did. They stay supported until the per-editor layouts land (#144); Claude Code users should prefer the plugin, because a copy-install cannot be audited by `/tk:upgrade` and its scripts are replaced whole on every re-run.
+Codex does not use this route: see [Other agents](#other-agents-codex-antigravity-and-gemini-cli). The setup scripts copy the same files into your project the way every release before 7.0.0 did. They stay supported until the per-editor layouts land (#144); Claude Code users should prefer the plugin, because a copy-install cannot be audited by `/tk:upgrade` and its scripts are replaced whole on every re-run.
 
 #### Manual Setup (run the script yourself)
 
@@ -168,6 +168,77 @@ npx --prefix .claude/scripts playwright-core install chromium
 
 ---
 
+## Other agents: Codex, Antigravity and Gemini CLI
+
+Claude Code is where the toolkit lives. If you also use Codex, one answer at setup puts a copy of the toolkit into your project that Codex can read, and the same five stages run there: explore, plan, build, review, write-up. A project that does not ask for it gets nothing new.
+
+**What has been tried.** One full practice cycle, typed by hand in Codex CLI 0.172.0 on 2026-11-29, on a small sample app, on Linux under WSL. Its result line, written by a script from the files the run left: `Codex cycle: stages passed 5 of 5; write-guard lines: 17; fix re-verified: yes; page opened: yes; bar: met`. That is one run. It shows the stages work in Codex; it does not measure how well Codex reviews. On a free ChatGPT plan it used about a third of the month's Codex allowance. The copies for Antigravity and Gemini CLI are generated the same way and have never been run.
+
+### Turn it on
+
+You need the plugin working in Claude Code, a git repository, and Codex CLI signed in.
+
+1. In Claude Code, in your project, run `/tk:setup`. It asks "Also generate the toolkit for other agents? (codex, antigravity, gemini, none)". Answer `codex`. On a project that is already set up, run `/tk:setup` again and say you want Codex.
+2. Setup lists every file it wrote. Commit them. It names one file it keeps out of git, `.codex/config.toml`, and adds that file's line to `.gitignore`.
+3. Open Codex in the project's main folder (`codex`). When it asks whether you trust the folder, say yes: Codex reads the toolkit's permission file only in a trusted project.
+4. Type `$explore` and your idea.
+
+You should see Codex work through the explore stage and end by naming the next command, `$create-plan`.
+
+### What setup writes
+
+| Path | What it is | Saved in git |
+|---|---|---|
+| `AGENTS.md` | The rules Codex reads at the start of a session, between two marker lines. Your own text around the markers is kept. | Yes |
+| `.agents/skills/` | One folder per toolkit command. | Yes |
+| `.agents/tk/` | The scripts and shared files the commands use, and the copy's version. | Yes |
+| `.codex/agents/` | The helpers: the reviewers and the judges that check them. | Yes |
+| `.codex/config.toml` | The permission file for Codex's sandbox (see below). Written in the project's main folder only. | No |
+| `.git/hooks/pre-push` | The toolkit's push check, so every push from this clone is scanned for secrets, whoever makes it. Written only when the repository has no pre-push hook. | Not part of git |
+
+Antigravity's helpers go to `.agents/agents/` and Gemini CLI's to `.gemini/agents/`.
+
+### Typing a command in Codex
+
+A toolkit command starts with a dollar sign in Codex, not a slash.
+
+| In Claude Code | In Codex |
+|---|---|
+| `/tk:explore` | `$explore` |
+| `/tk:create-plan` | `$create-plan` |
+| `/tk:execute` | `$execute` |
+| `/tk:review` | `$review` |
+| `/tk:document` | `$document` |
+
+- **Type the full name.** The list that opens on `$` starts with Codex's own entries, and a short filter picks one of those first: `$cre` offers Codex's "Create pet" above `create-plan`.
+- **`/` is Codex's own.** A slash lists only Codex's built-in commands. Codex's `/review` is its own, simpler review, not the toolkit's.
+- **One stage at a time.** Nothing starts the next stage by itself in Codex. Each stage ends by naming the next command; type it, in a fresh chat (`/new`) to keep the cost down.
+
+### What Codex's sandbox refuses, and what happens then
+
+Codex runs every command inside a sandbox. Four things the toolkit needs fall outside it:
+
+- **Saving a checkpoint.** The sandbox refuses every write inside `.git`, so no commit can be made. The permission file fixes that one thing: it lets git's own storage be written and keeps git's hooks and settings locked, so nothing written there can run later outside the sandbox. Every command still runs inside the sandbox.
+- **Opening a page in your browser.** The plan, review and cycle pages are files in your project. Codex asks before it runs the opener outside the sandbox. Say yes, or open the path it prints.
+- **A test that starts a local web server.** The sandbox refuses a local network listener. Codex asks to run that one check outside the sandbox and says why.
+- **Anything on the network.** Reading an issue, scanning packages online or pushing needs Codex to ask you first. The toolkit ships with network access off.
+
+### What does not work in Codex
+
+- **No hosted page.** Pages open from your disk; nothing is published.
+- **Reviewers run one at a time.** Codex cannot lock a helper to read-only, so each helper is wrapped in the write-guard ([how it works](HOW-IT-WORKS.md#tkreview-audit-every-finding-then-fix)), and a review takes longer than in Claude Code.
+- **The browser review cannot run.**
+- **Side copies.** Open Codex in the project's main folder. A session opened inside a side copy (a git worktree) cannot save a checkpoint. From a session opened in the main folder, a checkpoint in a side copy under `.claude/worktrees/` worked in a sandbox test on Codex 0.172.0 and has not been run through a full cycle.
+- **Setup and upgrade stay in Claude Code,** as do the corrections log, the time report on the cycle page, `/tk:error-analysis` and `/tk:cloud`.
+- **Your own commands, skills and helpers under `.claude/` are not copied.** Your `CLAUDE.md` is read, and so are the files in `.claude/toolkit/`.
+- **A few lines still name Claude models,** such as "Opus". Codex uses its own model.
+
+### Keeping the copy current
+
+`/tk:upgrade` and `/tk:setup` in Claude Code rewrite the copy at the plugin's version. A file you edited inside the copy is kept and named, never overwritten. When Claude Code starts in a project whose copy is older than the plugin, a notice says so: see [Version notices](#version-notices).
+
+To stop, run `/tk:setup` and answer `none`. The files already written stay until you delete them.
+
 ## Update an Existing Project
 
 ### On the plugin (v7.0.0 and later)
@@ -201,6 +272,7 @@ Updates reach you from tagged releases, not from every commit on main. Each proj
 - **The plugin is newer than the project.** Run `/tk:upgrade` in the project. Nothing is blocked in the meantime. In a side copy of the project (a git worktree) the notice sends you to the main copy, which is where the upgrade runs.
 - **The plugin is older than the project** (a collaborator upgraded the project first, for example). The pre-push check the toolkit runs before its own pushes (and any git hook your project wires to it) blocks the push until you update the marketplace and then the plugin, as above (`/plugin marketplace update llm-peer-review`, then `/plugin update tk@llm-peer-review`), and restart Claude Code, because an older plugin checks outgoing commits with older rules than the project was set up with. A push you type by hand in a project with no such hook is not checked.
 - **The old copy-install still sits beside the plugin.** Run `/tk:setup` to migrate it, so you stop running the stale unprefixed commands by accident.
+- **The project's copy for other agents is at another version than the plugin.** The notice names both versions. When the copy is older, run `/tk:setup` to rewrite it. When the copy is newer, update the plugin first: setup with the older plugin would put an older copy back for every agent. See [Other agents](#other-agents-codex-antigravity-and-gemini-cli).
 
 ### Where to run setup and the upgrade
 

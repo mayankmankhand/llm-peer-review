@@ -2,7 +2,7 @@
 
 > **Prefer to have your AI agent install the toolkit for you?** See [AGENT-SETUP.md](../AGENT-SETUP.md). This page is for walking through every step yourself, starting from a computer with nothing installed.
 
-The toolkit is a plugin for Claude Code. Pick your operating system below, then continue with "Both Platforms" at the end. Using Cursor, Codex, or another editor without Claude Code plugins? Install the same tools (everything except Claude Code), then follow the [copy-install](INSTALL.md#copy-install-for-other-editors-cursor-codex-and-any-editor-without-claude-code-plugins) instead of Steps 6 and 7.
+The toolkit is a plugin for Claude Code. Pick your operating system below, then continue with "Both Platforms" at the end. Using Cursor or another editor without Claude Code plugins? Install the same tools (everything except Claude Code), then follow the [copy-install](INSTALL.md#copy-install-for-other-editors-cursor-and-any-editor-without-claude-code-plugins) instead of Steps 6 and 7. Using Codex beside Claude Code? Finish this page, then see [Other agents](INSTALL.md#other-agents-codex-antigravity-and-gemini-cli).
 
 ## Windows
 
