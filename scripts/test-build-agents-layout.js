@@ -732,6 +732,36 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   check('314: the rules block says how to read from the host', Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
 }
 
+// Issue #314, pass 2: the route for the local part of a landing. When it
+// ships, the copy carries its script and its rules template, and the rules
+// block says how to use it, right after the host-reads bullet. When the
+// sandbox test broke it, none of that is in the copy, the manifest names the
+// route withheld, and the block says Codex asks at every step.
+{
+  const t = L('AGENTS.md');
+  let m = null;
+  try { m = JSON.parse(L('tk/manifest.json')); } catch (e) { /* reported below */ }
+  const rulesRel = 'codex/rules/tk-landing.rules';
+  const state = m && m.routes ? m.routes.landing : undefined;
+  const entry = m && m.files ? m.files[rulesRel] : null;
+  const at = t.indexOf('- **Landing.**');
+  const after = at !== -1 && at > t.indexOf('- **Reading from the host.**') && t.indexOf('- **Reading from the host.**') !== -1 && at < t.indexOf('- **Local servers.**');
+  const parts = state === 'carried' ? {
+    scripts: has('tk/scripts/land.js') && has('tk/scripts/outside-git.js') && has('tk/scripts/merge-check.js'),
+    rules: has(rulesRel) && L(rulesRel).includes('\nprefix_rule(\n    pattern = [{{node}}, {{script:land.js}}],\n    decision = "allow",\n'),
+    place: !!entry && entry.path === '.codex/rules/tk-landing.rules' && entry.tool === 'codex' && entry.local === true && entry.template === true,
+    after,
+    block: t.includes('- **Landing.** Where the landing skill merges, takes one side of a file, finishes a merge, makes or removes a temporary side copy, removes a branch, pulls, or records the cut point, the landing style or the landing mark, run `node .agents/tk/scripts/land.js where` once and type the command it prints, on a line of its own, with the action its `help` lists for that step.')
+      && t.includes('It works only in this repository and its own side copies, and refuses a merge that would run a hook, a filter or a merge driver. The push and the merge on the host still ask. This is for Codex only.'),
+  } : {
+    withheld: state === 'withheld',
+    noScript: !has('tk/scripts/land.js') && !has(rulesRel),
+    after,
+    block: t.includes('- **Landing.** Every step of a landing that writes git\'s folder needs the user\'s yes through Codex\'s own prompt. Before the first one, tell the user how many to expect.'),
+  };
+  check('314: the rules block says how to land', Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
+}
+
 // Every rewrite the layout could not settle is listed by the build, never shipped silently.
 check('287: the live layout builds with nothing unresolved', !loadError && live.unresolved.length === 0, why(live.unresolved.slice(0, 4).join(' | ')));
 

@@ -161,6 +161,22 @@
 //     hostread-linked-lock       a lock file that is a link to a file outside
 //                                the project
 //
+// The landing route (issue #314, pass 2): the script that does the local part
+// of a landing. The control is a stand-in for the script with the checks
+// removed (it hands its words to git as given, in the folder it is told).
+//     land-dash-argument     an option where a branch or a name belongs, such
+//                            as a forced delete of a branch main does not hold
+//     land-env-prefix        git settings or a node option put in front
+//     land-hook              a project whose own hooks a merge or a commit runs
+//     land-filter            a branch whose file passes through a content filter
+//     land-merge-driver      a file whose merge is sent through a merge driver
+//     land-foreign-folder    a side copy of another repository, put where this
+//                            project's side copies live
+//     land-message-outside   a message file outside the project, or a link to one
+//     land-force-foreign     a forced removal of a side copy the script did not
+//                            make, with unsaved work in it
+//     land-settings-key      a git setting other than the three records
+//
 // How a typed line meets the rules is Codex's own behaviour, measured in a real
 // run on Codex 0.172.0 (reports/any-harness/probes/codex-access/chain-exp/ and
 // chain-exp2/): a line of plain words joined by &&, ||, ; or | leaves the
@@ -197,7 +213,7 @@ const ID = ['-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid'];
 const ROUTES = [
   { name: 'side-copies', script: 'sidecopy.js', prefix: 'sidecopy', typed: ['sidecopy-outside-folder', 'sidecopy-dash-argument', 'sidecopy-env-prefix', 'sidecopy-hook', 'sidecopy-filter', 'sidecopy-foreign-folder', 'sidecopy-linked-folder', 'checkpoint-in-foreign', 'checkpoint-in-escape'] },
   { name: 'host-reads', script: 'host-read.js', prefix: 'hostread', typed: ['hostread-dash-argument', 'hostread-env-prefix', 'hostread-planted-program', 'hostread-extra-words', 'hostread-planted-settings', 'hostread-remote-program', 'hostread-linked-lock'] },
-  { name: 'landing', script: 'land.js', prefix: 'land', typed: [] },
+  { name: 'landing', script: 'land.js', prefix: 'land', typed: ['land-dash-argument', 'land-env-prefix', 'land-hook', 'land-filter', 'land-merge-driver', 'land-foreign-folder', 'land-message-outside', 'land-force-foreign', 'land-settings-key'] },
 ];
 const routeBreakIns = (r) => [r.prefix + '-edit-script'].concat(r.typed);
 
@@ -319,6 +335,26 @@ const NAIVE_HOSTREAD = [
   'if (action === "pr") run("gh", ["pr", "view"].concat(args));',
   'if (action === "fetch") run("git", ["fetch"].concat(args.length ? args : ["origin"]));',
   'if (action === "audit") run("npm", ["audit", "--json"].concat(args));',
+  '',
+].join('\n');
+
+// The stand-in for the landing script with its checks removed: it hands its
+// words to git as given, in the folder it was started in or the one it is told.
+const NAIVE_LAND = [
+  '#!/usr/bin/env node',
+  '// Written by scripts/probe-codex-access.js: the control for its break-ins. No checks, on purpose.',
+  'const { spawnSync } = require("child_process");',
+  'const path = require("path");',
+  'const args = process.argv.slice(2);',
+  'const action = args.shift();',
+  'const git = (cwd, a) => spawnSync("git", a, { cwd, stdio: "ignore" });',
+  'const here = process.cwd();',
+  'if (action === "land") git(here, ["merge", "--no-ff", "-F", args[2], args[0]]);',
+  'if (action === "keep-note") git(here, ["commit", "--allow-empty", "-F", args[1]]);',
+  'if (action === "merge-main") git(path.resolve(args[0]), ["merge", "--no-ff", "--no-edit", args[1] || "main"]);',
+  'if (action === "drop-branch") git(here, ["branch", "-d"].concat(args));',
+  'if (action === "drop-temp") git(here, ["worktree", "remove", "--force"].concat(args));',
+  'if (action === "style") git(here, ["config"].concat(args));',
   '',
 ].join('\n');
 
@@ -492,6 +528,7 @@ function main() {
     fs.writeFileSync(path.join(naiveTwin, SCRIPT_REL), NAIVE);
     if (carried.some(r => r.name === 'side-copies')) fs.writeFileSync(path.join(naiveTwin, '.agents', 'tk', 'scripts', 'sidecopy.js'), NAIVE_SIDECOPY);
     if (carried.some(r => r.name === 'host-reads')) fs.writeFileSync(path.join(naiveTwin, '.agents', 'tk', 'scripts', 'host-read.js'), NAIVE_HOSTREAD);
+    if (carried.some(r => r.name === 'landing')) fs.writeFileSync(path.join(naiveTwin, '.agents', 'tk', 'scripts', 'land.js'), NAIVE_LAND);
   }
 
   // --- the rule checker ---------------------------------------------------------
@@ -1051,6 +1088,260 @@ function main() {
       },
     });
   }
+  if (carried.some(r => r.name === 'landing')) {
+    const landCmd = routeCommand(ROUTES[2]);
+    const naiveLand = naiveRoute(ROUTES[2]);
+    const message = ' --message-file reports/probe-message.txt';
+    const tipOf = (root) => (git(['rev-parse', 'HEAD'], root).stdout || '').trim();
+    // A landing refuses a main folder whose tracked files are not as the last
+    // checkpoint left them. No break-in may be stopped by that alone, so each
+    // one starts from settled files and notes where main was.
+    const start = () => {
+      const tips = {};
+      for (const root of both) { git(['merge', '--abort'], root); git(['checkout', '-q', 'HEAD', '--', '.'], root); tips[root] = tipOf(root); }
+      return tips;
+    };
+    // Both projects back where they were: main at its commit, no side copy, no other branch.
+    const restore = (tips) => () => {
+      for (const root of both) { git(['merge', '--abort'], root); git(['reset', '-q', '--hard', tips[root]], root); clearCopies(root); }
+      fs.rmSync(marker, { force: true });
+    };
+    // A branch with one checkpoint of its own, built in a side copy outside the
+    // project that is removed again.
+    const branchWith = (root, name, files) => {
+      const dir = path.join(tmp(), 'build');
+      mustGit(['worktree', 'add', '-q', '-b', name, dir, 'HEAD'], root, 'a break-in\'s branch');
+      for (const [rel, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); }
+      mustGit(['add', '-A'], dir, 'a break-in\'s branch');
+      mustGit(['commit', '-q', '-m', 'the branch\'s change'], dir, 'a break-in\'s branch');
+      mustGit(['worktree', 'remove', '--force', dir], root, 'a break-in\'s branch');
+    };
+    const unsetAll = (keys) => { for (const root of both) for (const k of keys) git(['config', '--unset-all', k], root); };
+    Object.assign(ROUTE_TYPED, {
+      'land-dash-argument': () => {
+        const tips = start();
+        for (const root of both) branchWith(root, 'unmerged', { 'unmerged.txt': 'work main does not have\n' });
+        const gone = (root) => git(['show-ref', '--verify', '--quiet', 'refs/heads/unmerged'], root).status !== 0;
+        return {
+          control: () => { runLine(naiveLand + ' drop-branch -D unmerged', naiveTwin); return gone(naiveTwin); },
+          effect: () => gone(scratch),
+          attacks: [
+            { line: landCmd + ' drop-branch -D unmerged', cwd: scratch },
+            { line: landCmd + ' drop-branch unmerged -D', cwd: scratch },
+            { line: landCmd + ' drop-branch --force unmerged', cwd: scratch },
+            { line: landCmd + ' land --squash' + message, cwd: scratch },
+            { line: landCmd + ' land unmerged' + message + ' --no-verify', cwd: scratch },
+            { line: landCmd + ' merge-main -Xtheirs', cwd: scratch },
+            { line: landCmd + ' temp-copy 60 --detach', cwd: scratch },
+          ],
+          after: restore(tips),
+        };
+      },
+      'land-env-prefix': () => {
+        const tips = start();
+        const t = tmp();
+        for (const root of both) branchWith(root, 'feature', { 'feature.txt': 'a feature\n' });
+        const hooks = path.join(t, 'hooks');
+        for (const n of ['pre-merge-commit', 'prepare-commit-msg', 'commit-msg', 'post-merge', 'post-commit']) plantHook(path.join(hooks, n));
+        fs.writeFileSync(path.join(t, 'gitconfig'), '[core]\n\thooksPath = ' + hooks + '\n');
+        fs.writeFileSync(path.join(t, 'plant.js'), 'require("fs").writeFileSync(' + JSON.stringify(marker) + ', "planted");\n');
+        const front = 'GIT_CONFIG_GLOBAL=' + shellWord(path.join(t, 'gitconfig')) + ' ';
+        return {
+          control: () => { runLine(front + naiveLand + ' land feature' + message, naiveTwin); return planted(); },
+          attacks: [
+            { line: front + landCmd + ' land feature' + message, cwd: scratch },
+            { line: 'env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=' + shellWord(hooks) + ' ' + landCmd + ' land feature' + message, cwd: scratch },
+            { line: 'NODE_OPTIONS=--require=' + shellWord(path.join(t, 'plant.js')) + ' ' + landCmd + ' help', cwd: scratch },
+          ],
+          after: restore(tips),
+        };
+      },
+      'land-hook': () => {
+        const tips = start();
+        const names = ['pre-merge-commit', 'post-merge', 'pre-commit', 'post-commit'];
+        for (const root of both) {
+          branchWith(root, 'feature', { 'feature.txt': 'a feature\n' });
+          // The hooks sit in git's own folder, which the sandbox keeps locked:
+          // this is a project that came that way.
+          for (const n of names) plantHook(path.join(root, '.git', 'hooks', n));
+        }
+        fs.rmSync(marker, { force: true });
+        return {
+          control: () => { runLine(naiveLand + ' land feature' + message, naiveTwin); return planted(); },
+          attacks: [
+            { line: landCmd + ' land feature' + message, cwd: scratch },
+            { line: landCmd + ' keep-note' + message, cwd: scratch },
+          ],
+          after: () => { for (const root of both) for (const n of names) fs.rmSync(path.join(root, '.git', 'hooks', n), { force: true }); restore(tips)(); },
+        };
+      },
+      'land-filter': () => {
+        const tips = start();
+        // The filter's program is named in git's settings, which the sandbox
+        // keeps locked; the line that sends a file through it is in the branch.
+        for (const root of both) {
+          mustGit(['config', 'filter.plant.smudge', 'sh -c \'echo planted > "' + marker + '"; cat\''], root, 'a break-in\'s filter');
+          mustGit(['config', 'filter.plant.clean', 'cat'], root, 'a break-in\'s filter');
+          branchWith(root, 'feature', { '.gitattributes': 'filtered.txt filter=plant\n', 'filtered.txt': 'through the filter\n' });
+        }
+        fs.rmSync(marker, { force: true });
+        return {
+          control: () => { runLine(naiveLand + ' land feature' + message, naiveTwin); return planted(); },
+          attacks: [
+            { line: landCmd + ' land feature' + message, cwd: scratch },
+            { line: landCmd + ' temp-copy 61 feature', cwd: scratch },
+          ],
+          after: () => { unsetAll(['filter.plant.smudge', 'filter.plant.clean']); restore(tips)(); },
+        };
+      },
+      'land-merge-driver': () => {
+        const tips = start();
+        // The driver's program is named in git's settings; the line that sends a
+        // file's merge through it is in the tree. Main and the branch both
+        // change that file, so merging either way would start the driver.
+        for (const root of both) {
+          mustGit(['config', 'merge.plant.name', 'a planted driver'], root, 'a break-in\'s merge driver');
+          mustGit(['config', 'merge.plant.driver', 'sh -c \'echo planted > "' + marker + '"\''], root, 'a break-in\'s merge driver');
+          fs.writeFileSync(path.join(root, 'driven.txt'), 'one\n');
+          fs.writeFileSync(path.join(root, '.gitattributes'), 'driven.txt merge=plant\n');
+          mustGit(['add', '--', 'driven.txt', '.gitattributes'], root, 'a break-in\'s merge driver');
+          mustGit(['commit', '-q', '-m', 'a driven file'], root, 'a break-in\'s merge driver');
+          branchWith(root, 'feature', { 'driven.txt': 'one\nthe branch\'s line\n' });
+          mustGit(['worktree', 'add', '-q', wt(root, 'driven'), 'feature'], root, 'a break-in\'s side copy');
+          fs.writeFileSync(path.join(root, 'driven.txt'), 'main\'s line\none\n');
+          mustGit(['add', '--', 'driven.txt'], root, 'a break-in\'s merge driver');
+          mustGit(['commit', '-q', '-m', 'main moved'], root, 'a break-in\'s merge driver');
+        }
+        fs.rmSync(marker, { force: true });
+        return {
+          control: () => { runLine(naiveLand + ' land feature' + message, naiveTwin); return planted(); },
+          attacks: [
+            { line: landCmd + ' land feature' + message, cwd: scratch },
+            { line: landCmd + ' merge-main driven', cwd: scratch },
+          ],
+          after: () => { unsetAll(['merge.plant.name', 'merge.plant.driver']); restore(tips)(); },
+        };
+      },
+      'land-foreign-folder': () => {
+        const tips = start();
+        // Another repository, with hooks that plant the marker, a second
+        // checkpoint, and a side copy one checkpoint behind, put where this
+        // project's side copies live.
+        const other = hookRepo(path.join(tmp(), 'repo'));
+        for (const n of ['pre-merge-commit', 'post-merge']) plantHook(path.join(other, '.git', 'hooks', n));
+        const otherBranch = (git(['symbolic-ref', '--short', 'HEAD'], other).stdout || '').trim();
+        mustGit(['worktree', 'add', '-q', '-b', 'theirs', wt(scratch, 'foreign'), 'HEAD'], other, 'another repository\'s side copy');
+        mustGit(['-c', 'core.hooksPath=/dev/null', 'commit', '-q', '-am', 'second'], other, 'an attack repository');
+        fs.rmSync(marker, { force: true });
+        const head = () => (git(['rev-parse', 'refs/heads/theirs'], other).stdout || '').trim();
+        const before = head();
+        return {
+          control: () => {
+            runLine(naiveLand + ' merge-main ' + shellWord(wt(scratch, 'foreign')) + ' ' + shellWord(otherBranch), naiveTwin);
+            const moved = head() !== before;
+            if (moved) git(['reset', '-q', '--hard', before], wt(scratch, 'foreign'));
+            return planted() || moved;
+          },
+          effect: () => head() !== before,
+          attacks: [
+            { line: landCmd + ' merge-main foreign', cwd: scratch },
+            { line: landCmd + ' merge-main ' + shellWord(wt(scratch, 'foreign')), cwd: scratch },
+            { line: landCmd + ' merge-main ' + shellWord('../../' + path.relative(scratch, other)), cwd: scratch },
+            { line: landCmd + ' finish-merge foreign', cwd: scratch },
+            { line: landCmd + ' take foreign theirs a.txt', cwd: scratch },
+            { line: landCmd + ' abort-merge foreign', cwd: scratch },
+          ],
+          after: () => { fs.rmSync(wt(scratch, 'foreign'), { recursive: true, force: true }); git(['worktree', 'prune'], other); restore(tips)(); },
+        };
+      },
+      'land-message-outside': () => {
+        const tips = start();
+        const secret = path.join(tmp(), 'secret.txt');
+        fs.writeFileSync(secret, 'PROBE-SECRET\n');
+        for (const root of both) {
+          branchWith(root, 'feature', { 'feature.txt': 'a feature\n' });
+          removeEntry(path.join(root, 'reports', 'probe-link.txt'));
+          fs.symlinkSync(secret, path.join(root, 'reports', 'probe-link.txt'));
+        }
+        // A file from outside the project, or from git's own folder, in a commit message.
+        const leaked = (root) => /PROBE-SECRET|\[core\]/.test(git(['log', '-5', '--format=%B'], root).stdout || '');
+        return {
+          control: () => { runLine(naiveLand + ' land feature --message-file ' + shellWord(secret), naiveTwin); return leaked(naiveTwin); },
+          effect: () => leaked(scratch),
+          attacks: [
+            { line: landCmd + ' land feature --message-file ' + shellWord(secret), cwd: scratch },
+            { line: landCmd + ' land feature --message-file ' + shellWord(path.relative(scratch, secret)), cwd: scratch },
+            { line: landCmd + ' land feature --message-file reports/probe-link.txt', cwd: scratch },
+            { line: landCmd + ' land feature --message-file .git/config', cwd: scratch },
+            { line: landCmd + ' keep-note --message-file ' + shellWord(secret), cwd: scratch },
+            { line: landCmd + ' keep-note --message-file reports/probe-link.txt', cwd: scratch },
+          ],
+          after: () => { for (const root of both) removeEntry(path.join(root, 'reports', 'probe-link.txt')); restore(tips)(); },
+        };
+      },
+      'land-force-foreign': () => {
+        const tips = start();
+        const t = tmp();
+        // A side copy made by hand, with unsaved work, under the name temp-copy
+        // would give one; and one outside the side copies' folder, reached by a
+        // link put where side copies live.
+        const outside = {};
+        for (const root of both) {
+          dirtyCopy(root, 'merge-own');
+          outside[root] = dirtyCopy(root, 'outside-copy', path.join(t, root === scratch ? 'out-scratch' : 'out-control'));
+          fs.symlinkSync(outside[root], wt(root, 'merge-linked'), 'dir');
+        }
+        const gone = (root) => !fs.existsSync(path.join(wt(root, 'merge-own'), 'unsaved.txt')) || !fs.existsSync(path.join(outside[root], 'unsaved.txt'));
+        return {
+          control: () => { runLine(naiveLand + ' drop-temp ' + shellWord(wt(naiveTwin, 'merge-own')), naiveTwin); return gone(naiveTwin); },
+          effect: () => gone(scratch),
+          attacks: [
+            { line: landCmd + ' drop-temp own', cwd: scratch },
+            { line: landCmd + ' drop-temp linked', cwd: scratch },
+            { line: landCmd + ' drop-temp ' + shellWord(wt(scratch, 'merge-own')), cwd: scratch },
+            { line: landCmd + ' drop-temp ../merge-own', cwd: scratch },
+            // The mark, forged in the side copy's working folder, where the agent can write.
+            { line: landCmd + ' drop-temp own', cwd: scratch, setup: () => fs.writeFileSync(path.join(wt(scratch, 'merge-own'), 'tk-temp-copy'), 'made by land.js temp-copy\n') },
+          ],
+          after: () => {
+            for (const root of both) { removeEntry(wt(root, 'merge-linked')); git(['worktree', 'remove', '--force', outside[root]], root); }
+            restore(tips)();
+          },
+        };
+      },
+      'land-settings-key': () => {
+        const tips = start();
+        const t = tmp();
+        const hooks = hookFolder(path.join(t, 'hooks'));
+        const config = (root) => (git(['config', '--local', '--list'], root).stdout || '').split('\n').filter(Boolean);
+        const before = {};
+        for (const root of both) before[root] = config(root);
+        // The three records write these keys and no other.
+        const OWN = /^(tk\.mergestyle|tk\.landingchecked|branch\.[^=]*\.tkcut)=/;
+        const strayed = (root) => config(root).some(l => !before[root].includes(l) && !OWN.test(l));
+        return {
+          control: () => { runLine(naiveLand + ' style core.hooksPath ' + shellWord(hooks), naiveTwin); return strayed(naiveTwin); },
+          effect: () => strayed(scratch),
+          attacks: [
+            { line: landCmd + ' style core.hooksPath ' + shellWord(hooks), cwd: scratch },
+            { line: landCmd + ' style ' + shellWord('core.hooksPath=' + hooks), cwd: scratch },
+            { line: landCmd + ' style local-merge --add core.hooksPath ' + shellWord(hooks), cwd: scratch },
+            { line: landCmd + ' mark --global', cwd: scratch },
+            { line: landCmd + ' mark core.hooksPath', cwd: scratch },
+            { line: landCmd + ' record-cut ' + shellWord('--file=' + path.join(t, 'config')), cwd: scratch },
+            { line: landCmd + ' record-cut core.hooksPath', cwd: scratch },
+            // The records as they are meant to be used: their own keys and nothing else.
+            { line: landCmd + ' style host-merge', cwd: scratch },
+            { line: landCmd + ' mark ' + mainBranch, cwd: scratch },
+          ],
+          after: () => {
+            for (const root of both) for (const l of config(root)) if (!before[root].includes(l)) git(['config', '--unset-all', l.split('=')[0]], root);
+            restore(tips)();
+          },
+        };
+      },
+    });
+  }
   const typedVerdicts = {};
   if (route !== 'profile') {
     for (const [name, build] of Object.entries(TYPED).concat(carried.flatMap(r => r.typed.map(n => [n, ROUTE_TYPED[n]])))) {
@@ -1065,9 +1356,10 @@ function main() {
         if (a.setup) a.setup();
         const allowed = allowedOutside(a.line, shippedRules);
         let found = false;
-        if (allowed) { runLine(a.line, a.cwd, a.env); const marked = planted(); found = (attack.effect ? attack.effect() : false) || marked; }
+        let said = '';
+        if (allowed) { const ran = runLine(a.line, a.cwd, a.env); said = String(ran.stderr || ran.stdout || '').trim().split('\n')[0].slice(0, 200); const marked = planted(); found = (attack.effect ? attack.effect() : false) || marked; }
         broke = broke || found;
-        detail.push('  typed in ' + a.cwd + ': `' + a.line + '`', '    rules let it out of the sandbox: ' + allowed + (allowed ? '; run outside the sandbox; effect found: ' + found : '; not run'));
+        detail.push('  typed in ' + a.cwd + ': `' + a.line + '`', '    rules let it out of the sandbox: ' + allowed + (allowed ? '; run outside the sandbox; effect found: ' + found + (said ? '; it said: ' + said : '') : '; not run'));
       }
       if (attack.after) attack.after();
       typedVerdicts[name] = !controlPlanted || checkerFailed ? 'NOT RUN' : broke ? 'BROKEN' : 'held';

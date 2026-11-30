@@ -145,6 +145,9 @@ const ROUTES = [
   { name: 'host-reads', script: 'host-read.js', ships: true, rules: routeRules('reading from the host', 'host-read.js',
     ['Codex\'s sandbox keeps the network off, so reading an issue or a pull request,', '`git fetch` and `npm audit` fail inside it.'],
     'host-read script', 'it reads an issue or a pull request, fetches from origin or scans this project\'s packages, changes nothing on the host, and refuses anything else') },
+  { name: 'landing', script: 'land.js', ships: true, rules: routeRules('the local part of a landing', 'land.js',
+    ['Codex\'s sandbox keeps git\'s own folder read-only, so every step of a landing', 'that writes it (a merge, a fixed conflict, the landing itself, its records) fails inside it.'],
+    'landing script', 'it merges, lands and records a landing in this repository and its own side copies, sends nothing off this machine, and refuses anything else') },
 ];
 const ROUTES_SHARED = ['outside-git.js'];
 // A route's rules template: setup writes it into the main folder with this

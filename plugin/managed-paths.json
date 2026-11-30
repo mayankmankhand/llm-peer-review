@@ -57,6 +57,7 @@
     ".claude/scripts/gen-media.js",
     ".claude/scripts/generate-index.js",
     ".claude/scripts/host-read.js",
+    ".claude/scripts/land.js",
     ".claude/scripts/merge-check.js",
     ".claude/scripts/merge-findings.js",
     ".claude/scripts/open-artifact.sh",
