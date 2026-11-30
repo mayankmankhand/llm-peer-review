@@ -69,6 +69,7 @@
     ".claude/scripts/session-start.js",
     ".claude/scripts/setup-project.js",
     ".claude/scripts/upgrade-audit.js",
+    ".claude/scripts/write-guard.js",
     ".claude/skills/audit-html/SKILL.md",
     ".claude/skills/cloud/SKILL.md",
     ".claude/skills/cloud/research-brief.md",

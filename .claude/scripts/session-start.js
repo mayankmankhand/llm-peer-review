@@ -11,6 +11,11 @@
 //      its manifest, or (with no state file yet) VERSION beside
 //      .claude/commands/review.md or the old installer's rules-file stamp, the
 //      same markers setup-project.js migrates by (see copyInstallMarkers).
+//      And when the project carries the toolkit's copy for Codex, Antigravity
+//      and Gemini CLI (issue #287), compare that copy's version
+//      (.agents/tk/version.json) with the running plugin: an older copy is
+//      rewritten by /tk:setup; a newer one means this plugin is behind, and
+//      setup would put an older copy back for every agent.
 //
 //   node "${CLAUDE_PLUGIN_ROOT}/scripts/session-start.js"
 //
@@ -47,6 +52,10 @@ const os = require('os');
 const path = require('path');
 
 const STATE_REL = path.join('.claude', '.toolkit-state.json');
+// The version stamp of the toolkit's copy for other agents (issue #287), at the
+// git top level beside the state file. Committed like the state, so its version
+// is validated the same way before it can be printed.
+const LAYOUT_VERSION_REL = path.join('.agents', 'tk', 'version.json');
 const STDIN_TIMEOUT_MS = 1000;
 
 function note(msg) {
@@ -338,6 +347,22 @@ function inSideCopy(startDir) {
 // seeded rules file carries a 7.x stamp, which is no marker and cancels the
 // VERSION one, so its own review.md and VERSION stay silent either way; so does
 // the toolkit's own repository). A manifest notifies with or without state.
+// Whether a folder is the toolkit's own repository: its marketplace file names
+// the toolkit. The same test setup-project.js and upgrade-audit.js make before
+// they refuse to run there.
+function marketplaceNamesToolkit(projectDir) {
+  let json;
+  try {
+    json = JSON.parse(fs.readFileSync(path.join(projectDir, '.claude-plugin', 'marketplace.json'), 'utf8'));
+  } catch (e) {
+    return false;
+  }
+  if (!json || typeof json !== 'object') return false;
+  if (json.name === 'llm-peer-review') return true;
+  const plugins = Array.isArray(json.plugins) ? json.plugins : [];
+  return plugins.some((p) => p && typeof p === 'object' && p.name === 'tk');
+}
+
 function copyInstallBeside(startDir, state) {
   const found = walkUp(startDir, (dir) => {
     const m = copyInstallMarkers(dir);
@@ -373,6 +398,29 @@ function notices(projectDir, runningRaw) {
           + 'the settings and the seeded files, and its closing stamp clears this notice.'
         : 'This folder is a side copy of the project, so run /tk:upgrade in the main copy, not here: '
           + 'the upgrade stops in a side copy, and its closing stamp clears this notice once this branch has it.'));
+  }
+  const layoutFile = findUp(projectDir, LAYOUT_VERSION_REL);
+  const layout = layoutFile === null ? null : validVersion((readJson(layoutFile) || {}).version);
+  const layoutCmp = layout === null || running === null ? null : compareVersions(layout, running);
+  if (layoutCmp === -1) {
+    // Setup writes the copy, and it refuses to run in two places: the toolkit's
+    // own repository, whose copy the maintainer build writes from the source,
+    // and a side copy, where it sends the user to the main one.
+    const copyRoot = path.dirname(path.dirname(path.dirname(layoutFile)));
+    out.push('Toolkit version notice - tell the user this in plain words at the start of your reply: '
+      + 'this project\'s copy of the toolkit for Codex, Antigravity and Gemini CLI (.agents/tk/) is at toolkit ' + layout
+      + ', and this session runs the tk plugin ' + running + '. ' + (marketplaceNamesToolkit(copyRoot)
+        ? 'This is the toolkit\'s own repository, where /tk:setup does not run and the copy is built from the source: '
+          + 'run `node scripts/build-plugin.js --self` in a terminal there, after a pull when the source is behind.'
+        : !sideCopy()
+          ? 'Run /tk:setup in this project to rewrite that copy at ' + running + ', so every agent working here runs the same version.'
+          : 'This folder is a side copy of the project, so run /tk:setup in the main copy, not here: '
+            + 'setup stops in a side copy, and the copy it rewrites at ' + running + ' reaches this branch with that commit.'));
+  } else if (layoutCmp === 1) {
+    out.push('Toolkit version notice - tell the user this in plain words at the start of your reply: '
+      + 'this project\'s copy of the toolkit for Codex, Antigravity and Gemini CLI (.agents/tk/) is at toolkit ' + layout
+      + ', but this session runs the tk plugin ' + running + ', which is older. Update the plugin before working here: '
+      + PLUGIN_UPDATE_STEPS + '. Until then /tk:setup and /tk:upgrade leave that newer copy as it is.');
   }
   if (copyInstallBeside(projectDir, state)) {
     out.push('Toolkit install notice - tell the user this in plain words at the start of your reply: '

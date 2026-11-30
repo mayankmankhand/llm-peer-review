@@ -1303,15 +1303,79 @@ function checkEnv() {
 // `line` is the rebuilt line, never the check text as written. pipefail makes
 // a pipeline's exit code the last non-zero one among its stages, so a grep
 // over a missing file piped to head no longer reports head's exit 0.
+// Whether what a Node child prints to a pipe arrives here. Inside a sandbox
+// that blocks socket pairs (Codex's, measured 2026-11-29) a Node child exits 0
+// and its output never arrives, while git's and bash's does: a practice run's
+// saved output for `npm test` was the one line `exit 0`, so no check could
+// read a test's own words. Asked once per run, by a Node child that prints two
+// letters. TK_CAPTURE=files forces the file path, which the suite uses to hold
+// both paths to the same answers.
+let pipesDeliver = null;
+function nodeOutputArrives() {
+  if (pipesDeliver !== null) return pipesDeliver;
+  if (process.env.TK_CAPTURE === 'files') { pipesDeliver = false; return pipesDeliver; }
+  const probe = spawnSync(process.execPath, ['-e', 'process.stdout.write("ok")'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  pipesDeliver = !probe.error && probe.stdout === 'ok';
+  return pipesDeliver;
+}
+
+// The file path: the check's stdout and stderr are files in a fresh temp
+// folder, read back when it ends. No pipe means no buffer for Node to stop a
+// runaway check at, so the shell's own file size limit (1 GiB, in bash's 1 KiB
+// blocks) keeps one from filling the disk, and an output past MAX_BUFFER is
+// read up to it and reported as an overflow, as on the pipe path. The check is
+// not stopped at the cap here, so its exit code is its own.
+const CAPTURE_LIMIT_BLOCKS = 1024 * 1024;
+function runCheckViaFiles(line, cwd, timeout, env) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-checks-capture-'));
+  try {
+    const outFd = fs.openSync(path.join(dir, 'out'), 'w');
+    const errFd = fs.openSync(path.join(dir, 'err'), 'w');
+    let r;
+    try {
+      r = spawnSync('bash', ['-o', 'pipefail', '-c', 'ulimit -f ' + CAPTURE_LIMIT_BLOCKS + ' 2>/dev/null; ' + line], {
+        cwd, timeout, env: env || checkEnv(), stdio: ['ignore', outFd, errFd],
+      });
+    } finally {
+      fs.closeSync(outFd);
+      fs.closeSync(errFd);
+    }
+    let over = false;
+    const take = (name) => {
+      const file = path.join(dir, name);
+      const size = fs.statSync(file).size;
+      if (size > MAX_BUFFER) over = true;
+      const fd = fs.openSync(file, 'r');
+      try {
+        const buf = Buffer.alloc(Math.min(size, MAX_BUFFER));
+        fs.readSync(fd, buf, 0, buf.length, 0);
+        return buf.toString('utf8');
+      } finally {
+        fs.closeSync(fd);
+      }
+    };
+    const stdout = take('out');
+    const stderr = take('err');
+    return { status: r.status, signal: r.signal, error: r.error, stdout, stderr, fileOverflow: over };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 function runCheck(line, cwd, timeout, env) {
-  const r = spawnSync('bash', ['-o', 'pipefail', '-c', line], {
-    cwd, timeout, env: env || checkEnv(), encoding: 'utf8', maxBuffer: MAX_BUFFER, stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  const r = nodeOutputArrives()
+    ? spawnSync('bash', ['-o', 'pipefail', '-c', line], {
+      cwd, timeout, env: env || checkEnv(), encoding: 'utf8', maxBuffer: MAX_BUFFER, stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    : runCheckViaFiles(line, cwd, timeout, env);
   // Node reports a timeout as ETIMEDOUT and an output past maxBuffer as
   // ENOBUFS; both kill the child with SIGTERM, so the signal alone cannot tell
   // them apart (review R18: the overflow used to be reported as a timeout).
   const timedOut = !!(r.error && r.error.code === 'ETIMEDOUT');
-  const overflow = !!(r.error && r.error.code === 'ENOBUFS');
+  const overflow = !!(r.error && r.error.code === 'ENOBUFS') || r.fileOverflow === true;
+  // On the pipe path Node stops the check at the buffer; on the file path it
+  // runs to its end and the rest of its output is dropped.
+  const overflowNote = 'output passed the ' + (MAX_BUFFER / 1048576) + ' MB buffer and ' + (r.fileOverflow === true ? 'the rest was dropped' : 'the check was stopped');
   if (r.error && !timedOut && !overflow && r.status === null && !r.signal) {
     return { failed: 'bash could not be started: ' + r.error.message };
   }
@@ -1326,7 +1390,7 @@ function runCheck(line, cwd, timeout, env) {
   if (overflow) {
     // Keep room for the note below the cap, so the saved file says why it ends.
     stdout = Buffer.from(stdout, 'utf8').subarray(0, OUTPUT_CAP_BYTES - 1000).toString('utf8') + '\n[truncated]\n';
-    stderr += (stderr && !stderr.endsWith('\n') ? '\n' : '') + 'run-checks: output passed the ' + (MAX_BUFFER / 1048576) + ' MB buffer and the check was stopped\n';
+    stderr += (stderr && !stderr.endsWith('\n') ? '\n' : '') + 'run-checks: ' + overflowNote + '\n';
   }
   let body = stdout;
   if (body && !body.endsWith('\n')) body += '\n';
@@ -1337,7 +1401,7 @@ function runCheck(line, cwd, timeout, env) {
     if (!body.endsWith('\n')) body += '\n';
     body += '[truncated]\n';
   }
-  return { exit, body, stdout, stderr, timedOut, overflow };
+  return { exit, body, stdout, stderr, timedOut, overflow, overflowNote };
 }
 
 // ---------------------------------------------------------------------------
@@ -1507,7 +1571,7 @@ function attempt(line, expect, opts, cwd, env, file, notYet) {
   }
   if (run.timedOut || run.overflow) {
     out.verdict = 'fail';
-    out.detail = run.overflow ? 'output passed the ' + (MAX_BUFFER / 1048576) + ' MB buffer and the check was stopped' : tailDetail(run.body);
+    out.detail = run.overflow ? run.overflowNote : tailDetail(run.body);
   } else {
     const parts = { stdout: run.stdout, stderr: run.stderr };
     const d = decide(expect, run.exit, run.body, parts);

@@ -71,7 +71,9 @@ node ~/.claude/plugins/data/tk-llm-peer-review/current/scripts/setup-project.js
 
 On a fresh project it writes, when absent: `.claude/rules/toolkit.md` (the short, version-stamped rules seed), `CLAUDE.md`, `LESSONS.md`, `LESSONS-detail.md`, `DESIGN-PROFILE.md`, `.env.local.example`, `.gitattributes`, `artifacts/README.md`, `.claude/toolkit/README.md`, `plans/`, and `artifacts/`; it line-merges `.gitignore`, key-merges the marketplace pointer into `.claude/settings.json` and the permission baseline into `.claude/settings.local.json` (backing up both settings files before changing either, naming every row it adds or removes, and never adding back a row it already offered in this working copy), and writes `.claude/.toolkit-state.json`. On a project that carried the copy-installed toolkit it migrates: see "Updating an Existing Project".
 
-### Step 1c: Copy-install for other editors (Cursor, Codex, any editor without Claude Code plugins)
+**Codex, Antigravity or Gemini CLI.** These tools use the plugin install above, not the copy-install below. The `tk:setup` skill asks one question, "Also generate the toolkit for other agents? (codex, antigravity, gemini, none)". From any other shell, add `--agents codex` to the script call above (a comma-separated list, or `none`), and `--git-hook` to also write the toolkit's push check as a git pre-push hook when the repository has none. The script then writes a copy of the toolkit into the project for the tools named and lists every file. Only Codex has been run; what is written and what does not work there is in [docs/INSTALL.md](docs/INSTALL.md#other-agents-codex-antigravity-and-gemini-cli).
+
+### Step 1c: Copy-install for other editors (Cursor, any editor without Claude Code plugins)
 
 Use one of these commands. Replace `TARGET_PROJECT_PATH` with the absolute path to the user's project.
 

@@ -546,6 +546,39 @@ section('9d. a failed command never confirms an absence or a count; an overflow 
   check('its detail and its saved file say the buffer was passed', /passed the 16 MB buffer/.test(row ? row.detail : '') && /passed the 16 MB buffer/.test(savedFile(o, 'overflow') || '') && /\[truncated\]/.test(savedFile(o, 'overflow') || '') && lastLine(savedFile(o, 'overflow') || '') === 'exit 143', (savedFile(o, 'overflow') || '').slice(-200));
 });
 
+// Issue #287. Inside a sandbox that blocks socket pairs (Codex's, measured
+// 2026-11-29) a Node child exits 0 and what it printed to a pipe never arrives:
+// a practice run's saved output for `npm test` was the one line `exit 0`. The
+// runner asks once per run whether a Node child's output arrives through a
+// pipe, and captures in files when it does not. TK_CAPTURE=files forces that
+// path here, where pipes work, so the two paths can be held to the same answers.
+section('9e. output captured through files gives the same answers as pipes', function () {
+  const FILES = Object.assign({}, ENV, { TK_CAPTURE: 'files' });
+  const list = [
+    { id: 'out', check: 'echo printed', expect: { match: 'printed' } },
+    { id: 'err', check: 'ls no-such-file-here', expect: { exit: 0 } },
+    { id: 'count', check: 'grep -c one f.txt', expect: { match: '^[0-9]+$' } },
+    { id: 'lines', check: 'printf "a\\nb\\n"', expect: { lines: { min: 2, max: 2 } } },
+    { id: 'absent', check: 'grep -c zzz f.txt', expect: { noMatch: 'zzz' } },
+  ];
+  const viaPipes = runChecks(list, 'capture-pipes');
+  const viaFiles = runChecks(list, 'capture-files', null, FILES);
+  const shape = (r) => list.map((c) => { const row = r.byId[c.id] || {}; return c.id + ':' + row.verdict + ':' + row.exit + ':' + row.detail + ':' + JSON.stringify(savedFile(r, c.id)); }).join('\n');
+  check('287: with file capture, verdicts, exit codes, details and saved outputs match the pipe path', viaFiles.status === viaPipes.status && viaFiles.json !== null && shape(viaFiles) === shape(viaPipes), shape(viaFiles) + '\n-- pipes --\n' + shape(viaPipes));
+  const slow = runChecks([{ id: 'slow', check: 'sleep 5', expect: { exit: 0 } }], 'capture-timeout', ['--timeout', '500'], FILES);
+  check('287: with file capture, a timeout is still exit 124 and says so', !!slow.byId.slow && slow.byId.slow.exit === 124 && /timed out after 500 ms/.test(savedFile(slow, 'slow') || ''), JSON.stringify(slow.byId.slow));
+  const big = path.join(proj, 'big.txt');
+  fs.writeFileSync(big, Buffer.alloc(17 * 1024 * 1024, 0x61));
+  const o = runChecks([{ id: 'overflow', check: 'cat big.txt', expect: { exit: 0 } }], 'capture-overflow', null, FILES);
+  fs.rmSync(big, { force: true });
+  const row = o.byId.overflow;
+  // Nothing stops the check at the cap when no pipe carries its output, so its
+  // exit code is its own; the verdict, the detail and the cut file are the same.
+  check('287: with file capture, an output past the buffer is a fail whose exit is the check\'s own', !!row && row.verdict === 'fail' && row.exit === 0 && /passed the 16 MB buffer/.test(row.detail) && /passed the 16 MB buffer/.test(savedFile(o, 'overflow') || '') && /\[truncated\]/.test(savedFile(o, 'overflow') || ''), JSON.stringify(row));
+  const leftovers = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('run-checks-capture-'));
+  check('287: no capture folder is left in the temp folder', leftovers.length === 0, leftovers.join(', '));
+});
+
 section('10. a receipt file the runner wrote renders at the review page\'s receipt slot', function () {
   const receiptsOut = path.join('reports', 'receipts', 'run-checks-test');
   const r = run(['--checks', checksFile([{ id: 'R1', check: 'grep -n hello f.txt', expect: { exit: 0 } }]), '--out', receiptsOut]);

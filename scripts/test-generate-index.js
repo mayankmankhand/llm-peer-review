@@ -223,6 +223,46 @@ function initRepo(repo) {
   git(repo, ['config', 'commit.gpgsign', 'false']);
 }
 {
+  // The toolkit's copy for other agents (issue #287) is saved in git by design,
+  // so the scan used to map all of it as the project's code: 127 files in a
+  // practice run on 2026-11-29. The copy's own manifest names every file it
+  // wrote; those are left out. A file that only holds the toolkit's block
+  // between markers (AGENTS.md) is the project's own and stays, and so does a
+  // skill or helper the project wrote itself beside the toolkit's.
+  const repo = fresh('scan-toolkit-copy');
+  initRepo(repo);
+  const files = {
+    'README.md': '# app\n',
+    'src/app.js': 'module.exports = 1;\n',
+    'AGENTS.md': '# Our notes\n\n<!-- tk:begin -->\nblock\n<!-- tk:end -->\n',
+    '.agents/skills/explore/SKILL.md': '---\nname: explore\n---\n',
+    '.agents/skills/our-own/SKILL.md': '---\nname: our-own\n---\n',
+    '.agents/tk/scripts/run-checks.js': '// the copy\n',
+    '.codex/agents/audit-skeptic.toml': 'name = "audit-skeptic"\n',
+    '.codex/agents/our-helper.toml': 'name = "our-helper"\n',
+  };
+  const manifest = { version: '9.9.9', files: {
+    'AGENTS.md': { path: 'AGENTS.md', tool: 'all', block: true, sha256: 'x' },
+    'skills/explore/SKILL.md': { path: '.agents/skills/explore/SKILL.md', tool: 'all', sha256: 'x' },
+    'tk/scripts/run-checks.js': { path: '.agents/tk/scripts/run-checks.js', tool: 'all', sha256: 'x' },
+    'codex/agents/audit-skeptic.toml': { path: '.codex/agents/audit-skeptic.toml', tool: 'codex', sha256: 'x' },
+  } };
+  files['.agents/tk/manifest.json'] = JSON.stringify(manifest, null, 2) + '\n';
+  for (const [n, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(repo, n)), { recursive: true });
+    fs.writeFileSync(path.join(repo, n), text);
+  }
+  git(repo, ['add', '-A']);
+  git(repo, ['commit', '-qm', 'init']);
+  const r = run(repo, []);
+  const m = r.json || {};
+  const listed = (m.chunks || []).flatMap((c) => c.files.map((f) => f.path)).sort();
+  const expected = ['.agents/skills/our-own/SKILL.md', '.codex/agents/our-helper.toml', 'AGENTS.md', 'README.md', 'src/app.js'];
+  check('287: the scan leaves out the toolkit\'s copy for other agents and keeps the project\'s own files',
+    r.status === 0 && JSON.stringify(listed) === JSON.stringify(expected) && m.skipCounts && m.skipCounts.toolkit === 4,
+    JSON.stringify(listed) + ' ' + JSON.stringify(m.skipCounts) + ' ' + r.stderr.slice(0, 200));
+}
+{
   const repo = fresh('scan');
   initRepo(repo);
   const names = ['README.md', 'docs/café.md', 'notes/日本語.md'];

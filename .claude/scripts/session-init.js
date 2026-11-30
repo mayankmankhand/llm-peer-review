@@ -671,15 +671,46 @@ const SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 // GIT_OPTIONAL_LOCKS=0, which is exactly what that variable exists to stop.
 // The one exception is startingSnapshot() below, which says why.
 function gitScope(args, where, input) {
-  const r = spawnSync("git", ["-c", "core.quotePath=false", ...args], {
-    cwd: where,
-    env: Object.assign({}, process.env, { GIT_OPTIONAL_LOCKS: "0" }),
-    input,
-    stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
-    maxBuffer: 256 * 1024 * 1024,
-  });
-  if (r.error) return { ok: false, status: null, stdout: Buffer.alloc(0), stderr: String(r.error.message) };
-  return { ok: r.status === 0, status: r.status, stdout: r.stdout, stderr: String(r.stderr || "") };
+  // The child's stdin is never a pipe: a sandbox that blocks socket pairs
+  // (Codex's, measured 2026-11-29) refuses a synchronous start whose stdin is
+  // one. Input, when there is any, is fed from a file.
+  let dir = null;
+  let fd = null;
+  if (input !== undefined) {
+    dir = fs.mkdtempSync(path.join(require("os").tmpdir(), "tk-stdin-"));
+    fs.writeFileSync(path.join(dir, "in"), input);
+    fd = fs.openSync(path.join(dir, "in"), "r");
+  }
+  try {
+    const r = spawnSync("git", ["-c", "core.quotePath=false", ...args], {
+      cwd: where,
+      env: Object.assign({}, process.env, { GIT_OPTIONAL_LOCKS: "0" }),
+      stdio: [fd === null ? "ignore" : fd, "pipe", "pipe"],
+      maxBuffer: 256 * 1024 * 1024,
+    });
+    if (r.error) return { ok: false, status: null, stdout: Buffer.alloc(0), stderr: String(r.error.message) };
+    return { ok: r.status === 0, status: r.status, stdout: r.stdout, stderr: String(r.stderr || "") };
+  } finally {
+    if (fd !== null) { fs.closeSync(fd); fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+}
+
+// A Node child, its output captured in files, never pipes: inside a sandbox
+// that blocks socket pairs (Codex's, measured 2026-11-29) what a Node child
+// prints to a pipe never arrives, though the child exits 0. Returns the
+// child's status, any start error, and what it printed.
+function nodeCaptured(args, cwd) {
+  const dir = fs.mkdtempSync(path.join(require("os").tmpdir(), "tk-capture-"));
+  const out = fs.openSync(path.join(dir, "out"), "w");
+  const err = fs.openSync(path.join(dir, "err"), "w");
+  try {
+    const r = spawnSync(process.execPath, args, { cwd, stdio: ["ignore", out, err] });
+    return { status: r.status, error: r.error, stdout: fs.readFileSync(path.join(dir, "out"), "utf8"), stderr: fs.readFileSync(path.join(dir, "err"), "utf8") };
+  } finally {
+    fs.closeSync(out);
+    fs.closeSync(err);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 // stdout as text with its one trailing newline removed (a path may end in a space,
@@ -1902,7 +1933,7 @@ function chainExecute(opts) {
   const failed = [];
   const notes = [];
   if (progress !== 100) failed.push({ condition: "progress", detail: "the plan is at " + progress + "%" });
-  const tally = spawnSync(process.execPath, [path.join(__dirname, "run-checks.js"), "--plan", planAbs, "--tally"], { cwd: root, encoding: "utf8" });
+  const tally = nodeCaptured([path.join(__dirname, "run-checks.js"), "--plan", planAbs, "--tally"], root);
   let tj = null;
   try { tj = JSON.parse(tally.stdout); } catch { tj = null; }
   if (!tj || !Array.isArray(tj.steps)) return refuse("execute", "bad_shape", "run-checks.js --tally could not read " + planRel + ": " + (String(tally.stderr || "").trim().split("\n")[0] || "no output"));

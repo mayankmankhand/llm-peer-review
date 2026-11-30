@@ -3,7 +3,7 @@
 // build-plugin.js - emit the Claude Code plugin layout from the toolkit source.
 //
 //   node scripts/build-plugin.js [--source <dir>] [--out <dir>] [--version <v>]
-//                                [--check] [--quiet]
+//                                [--check] [--quiet] [--no-layout] [--self]
 //
 // The toolkit's one source is .claude/ (commands, agents, skills, scripts).
 // A Claude Code plugin is the same content in a different shape, fetched from
@@ -11,6 +11,13 @@
 // script is a maintainer-only generator (it lives beside bump-version.sh and
 // never ships to a project). Its output, plugin/, is committed and never
 // hand-edited; --check fails when plugin/ no longer matches the source.
+//
+// --self (#287) also gives this repository its own copy for Codex, the one a
+// project gets from setup: after the build it writes .agents/, .codex/ and the
+// toolkit block of AGENTS.md at the repository root, with a header above the
+// block saying the files are generated. All of it is ignored by git. A file
+// edited by hand is kept and named. It refuses, writing nothing, anywhere but
+// the toolkit's own repository.
 //
 // What it changes on the way through (issue #167, Step 4; #172, #173, #176):
 //   * Paths. A plugin lives at ${CLAUDE_PLUGIN_ROOT}, which Claude Code
@@ -89,12 +96,22 @@
 //   * Release notes (#257). CHANGELOG.md at the plugin root holds every released
 //     block of the repository's CHANGELOG.md from v6.0.0 up to the build's
 //     version, for /tk:upgrade to read; an Unreleased block never ships.
+//   * The layout for other agents (#287). agents-layout/ holds the toolkit's
+//     in-project copy for Codex, Antigravity and Gemini CLI, emitted by
+//     scripts/build-agents-layout.js from the same inventory, for the setup
+//     command to copy into a project that asks for it. It reads the same four
+//     source dirs (EMIT_DIRS) plus seed/agents-block.md, and --check covers it
+//     because it compares every file build() returns. build(src, version,
+//     { layout: false }) and --no-layout leave it out, and the plugin's other
+//     files are the same either way. Only a test fixture that plants plugin
+//     rewrite cases alone builds without it; a release build always carries it.
 //
 // Dependency-free by design, like every script under scripts/ and .claude/scripts/.
 
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const agentsLayout = require('./build-agents-layout.js');
 
 const PLUGIN_NAME = 'tk';
 const EMIT_DIRS = ['commands', 'agents', 'skills', 'scripts'];
@@ -269,7 +286,7 @@ const SITE_OVERRIDES = {
 };
 
 function parseArgs(argv) {
-  const o = { source: '', out: '', version: '', check: false, quiet: false };
+  const o = { source: '', out: '', version: '', check: false, quiet: false, layout: true, self: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--source') o.source = argv[++i];
@@ -277,6 +294,8 @@ function parseArgs(argv) {
     else if (a === '--version') o.version = argv[++i];
     else if (a === '--check') o.check = true;
     else if (a === '--quiet') o.quiet = true;
+    else if (a === '--no-layout') o.layout = false;
+    else if (a === '--self') o.self = true;
     else { console.error('build-plugin: unknown argument ' + a); process.exit(2); }
   }
   // A --version given with no value, or with a value of another shape, stops the
@@ -285,7 +304,63 @@ function parseArgs(argv) {
     console.error('build-plugin: --version needs a version such as 7.2.0, got ' + (o.version === undefined ? 'nothing' : JSON.stringify(o.version)));
     process.exit(2);
   }
+  if (o.self && (o.check || !o.layout)) {
+    console.error('build-plugin: --self writes the copy for Codex, so it cannot be combined with --check or --no-layout');
+    process.exit(2);
+  }
   return o;
+}
+
+// --- --self: this repository's own copy for Codex (#287) ----------------------
+// The header above the toolkit block in the generated AGENTS.md. The owner
+// approved this text on 2026-11-29. Codex's sandbox refuses writes to .agents/
+// and .codex/ (measured), so an agent there rebuilds plugin/ and asks the user
+// for the rest.
+const SELF_HEADER_TITLE = '# This is the toolkit\'s own repository';
+const SELF_HEADER = SELF_HEADER_TITLE + '\n\n'
+  + '`.claude/` and `seed/` are the source. `plugin/`, `.agents/`, `.codex/` and this file are generated: never edit them. '
+  + 'After you change the source, run `node scripts/build-plugin.js` to rebuild `plugin/`. '
+  + 'Your sandbox refuses writes to `.agents/` and `.codex/`, so ask the user to run `node scripts/build-plugin.js --self` in their own terminal to refresh those and this file.\n';
+const SELF_BLOCK_BEGIN = '<!-- tk:begin -->';
+// The lines this repository's .gitignore must hold before --self writes: every
+// path the copy lands on, so a generated file can never be committed.
+const SELF_IGNORE_LINES = ['/.agents/', '/.codex/', '/AGENTS.md'];
+
+// Why --self may not write at `root`, or null when it may: the marketplace
+// file must name this toolkit's plugin, and .gitignore must cover the copy.
+function selfRefusal(root) {
+  let market = null;
+  try { market = JSON.parse(fs.readFileSync(path.join(root, '.claude-plugin', 'marketplace.json'), 'utf8')); } catch (e) { market = null; }
+  const named = market && Array.isArray(market.plugins) && market.plugins.some(p => p && p.name === PLUGIN_NAME);
+  if (!named) return 'this is not the toolkit\'s own repository (.claude-plugin/marketplace.json does not name the ' + PLUGIN_NAME + ' plugin)';
+  let ignore = '';
+  try { ignore = fs.readFileSync(path.join(root, '.gitignore'), 'utf8'); } catch (e) { ignore = ''; }
+  const lines = ignore.split(/\r?\n/).map(l => l.trim());
+  const missing = SELF_IGNORE_LINES.filter(l => !lines.includes(l));
+  return missing.length ? '.gitignore does not ignore the copy (missing: ' + missing.join(', ') + ')' : null;
+}
+
+// Write the copy for Codex at `root` from the plugin just built at `out`, the
+// way setup writes it into a project, then the header. Returns the report's lines.
+function writeSelfCopy(root, src, out) {
+  const setup = require(path.join(src, 'scripts', 'setup-project.js'));
+  const agents = ['codex'];
+  // The copy here follows the source in this working copy, so it is written
+  // even over one a newer source built (after a switch to an older branch).
+  const plan = setup.planAgentsLayout(root, out, agents, true);
+  // Setup adds a line to a project's .gitignore for the file it keeps out of
+  // git; here selfRefusal has already found the whole copy ignored.
+  plan.ignoreAdd = [];
+  setup.applyAgentsLayout(root, plan);
+  const file = path.join(root, 'AGENTS.md');
+  const current = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  if (!current.startsWith(SELF_HEADER)) {
+    // An earlier header (this one's title, above the block) is replaced, never stacked.
+    const at = current.indexOf(SELF_BLOCK_BEGIN);
+    const rest = current.startsWith(SELF_HEADER_TITLE) && at !== -1 ? current.slice(at) : current;
+    fs.writeFileSync(file, SELF_HEADER + '\n' + rest);
+  }
+  return setup.agentsLayoutReport(plan, agents, false, true);
 }
 
 function walk(dir, rel, out) {
@@ -675,7 +750,8 @@ function releaseNotes(file, version) {
   return blocks.length ? head + '\n' + blocks.join('\n\n') + '\n' : head;
 }
 
-function build(src, version) {
+function build(src, version, opts) {
+  const withLayout = !(opts && opts.layout === false);
   const inv = inventory(src);
   const files = new Map(); // rel -> string | Buffer
   const unresolved = [];
@@ -853,6 +929,13 @@ function build(src, version) {
     const stamped = text.replace(TOOLKIT_STAMP, () => '<!-- Toolkit version: ' + version + ' |');
     put(rel, Buffer.isBuffer(content) ? Buffer.from(stamped, 'utf8') : stamped);
   }
+  // The layout for other agents (#287), every file under agents-layout/, with
+  // what it could not translate reported beside the plugin's own unresolved.
+  if (withLayout) {
+    const layout = agentsLayout.buildLayout({ src, version, inv, siteOverrides: SITE_OVERRIDES, seedInstallModes: SEED_INSTALL_MODES });
+    for (const [rel, content] of layout.files) put('agents-layout/' + rel, content);
+    for (const u of layout.unresolved) unresolved.push('agents-layout/' + u);
+  }
   // An override keyed to a file the build never emits could never report a
   // missing phrase, so the key itself is checked.
   for (const key of Object.keys(SITE_OVERRIDES)) {
@@ -928,8 +1011,13 @@ function main() {
   const out = path.resolve(opts.out || path.join(repo, 'plugin'));
   const versionFile = path.join(path.dirname(src), 'VERSION');
   const version = opts.version || (fs.existsSync(versionFile) ? fs.readFileSync(versionFile, 'utf8').trim() : '0.0.0');
-  const { files, unresolved } = build(src, version);
+  const { files, unresolved } = build(src, version, { layout: opts.layout });
   const log = (m) => { if (!opts.quiet) console.error(m); };
+  const root = path.dirname(src);
+  if (opts.self) {
+    const why = selfRefusal(root);
+    if (why) { console.error('build-plugin --self: ' + why + '; nothing written'); process.exit(1); }
+  }
 
   if (opts.check) {
     const diffs = diffTree(out, files);
@@ -945,8 +1033,9 @@ function main() {
   writeTree(out, files);
   for (const u of unresolved) log('build-plugin: unresolved reference left as is: ' + u);
   log('build-plugin: wrote ' + files.size + ' files to ' + path.relative(repo, out) + ' (version ' + version + ', ' + unresolved.length + ' unresolved)');
+  if (opts.self) for (const line of writeSelfCopy(root, src, out)) log(line);
   console.log(out);
 }
 
 if (require.main === module) main();
-module.exports = { build, rewriteText, injectAllowedTools, scriptRules, mapPath, inventory, seedProblems, gitignoreLineMatches, quoteInlineCats, unquotedInlineRoots, SITE_OVERRIDES, PLUGIN_NAME, HOST_ROWS, PLUGIN_ROOT_INSTALLS, STAMPED_FILES, HELPER_HASHES_FILE };
+module.exports = { build, rewriteText, injectAllowedTools, scriptRules, mapPath, inventory, seedProblems, gitignoreLineMatches, quoteInlineCats, unquotedInlineRoots, SITE_OVERRIDES, SEED_INSTALL_MODES, PLUGIN_NAME, HOST_ROWS, PLUGIN_ROOT_INSTALLS, STAMPED_FILES, HELPER_HASHES_FILE };

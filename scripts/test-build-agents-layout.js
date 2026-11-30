@@ -1,0 +1,473 @@
+#!/usr/bin/env node
+'use strict';
+// test-build-agents-layout.js - assertions for scripts/build-agents-layout.js
+// (issue #287): the toolkit's in-project copy for Codex, Antigravity and Gemini
+// CLI, which scripts/build-plugin.js emits under plugin/agents-layout/.
+//
+// Same shape as test-build-plugin.js: dependency-free, one line per check, every
+// failure detail kept to one line so the release gate's tail shows the case
+// names. The live .claude/ source is built in memory (never into plugin/); a
+// small FIXTURE source pins the include rule on both sides of its 3 KB line; and
+// one case writes the layout into a scratch project and runs three of its
+// scripts there. Every temp path is removed on exit, a crash included.
+//
+//   node scripts/test-build-agents-layout.js
+//
+// Exit codes: 0 every check passed, 1 at least one check failed.
+
+const { spawnSync } = require('child_process');
+const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const REPO = path.resolve(__dirname, '..');
+const SRC = path.join(REPO, '.claude');
+const LAYOUT = 'agents-layout/';
+
+const tempPaths = [];
+function tmpDir(prefix) {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempPaths.push(d);
+  return d;
+}
+process.on('exit', () => {
+  for (const p of tempPaths) { try { fs.rmSync(p, { recursive: true, force: true }); } catch (e) { /* best effort */ } }
+});
+process.on('SIGINT', () => process.exit(130));
+process.on('SIGTERM', () => process.exit(143));
+
+let passed = 0;
+const failures = [];
+const oneLine = (s) => String(s).replace(/\s+/g, ' ').trim().slice(0, 300);
+function check(name, condition, detail) {
+  if (condition) { passed++; console.log('  ok  ' + name); }
+  else { failures.push(name + (detail ? ' - ' + oneLine(detail) : '')); console.log('  FAIL ' + name + (detail ? ' - ' + oneLine(detail) : '')); }
+}
+function write(root, rel, content) {
+  const abs = path.join(root, rel);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, content);
+}
+const text = (c) => (c === undefined ? '' : Buffer.isBuffer(c) ? c.toString('utf8') : String(c));
+const sha = (c) => crypto.createHash('sha256').update(Buffer.isBuffer(c) ? c : Buffer.from(String(c), 'utf8')).digest('hex');
+
+// Values pinned here as literals, never read from the script under test.
+const STAGE_NEXT = { explore: 'create-plan', 'create-plan': 'execute', execute: 'review', review: 'document' };
+const PORTABLE_SCRIPTS = ['ask-gemini.js', 'ask-gpt.js', 'browse.js', 'doc-check.js', 'env-local.js', 'gen-media.js', 'generate-index.js', 'merge-check.js', 'merge-findings.js', 'open-artifact.sh', 'pre-push-check.js', 'render-html.js', 'run-checks.js', 'session-init.js', 'write-guard.js'];
+// The scripts that name a plugin path today, and why each still runs from the
+// layout: run-checks.js allows the plugin's script paths in a node check beside
+// .claude/scripts/ (a check naming .agents/tk/scripts/ is refused there, a known
+// limit); env-local.js, ask-gpt.js, ask-gemini.js and gen-media.js look for the
+// machine-wide key file ~/.claude/plugins/.env.local after the project's own;
+// browse.js and pre-push-check.js name them in usage text and comments only.
+const NAMES_PLUGIN_PATHS = ['ask-gemini.js', 'ask-gpt.js', 'browse.js', 'env-local.js', 'gen-media.js', 'pre-push-check.js', 'run-checks.js'];
+const CHEAP = { 'index-mapper': true, 'correction-extractor': true };
+const JUDGES = ['audit-skeptic', 'fix-verifier', 'plan-critic', 'design-critic', 'design-comparer', 'decision-checker'];
+
+let plugin = null;
+let layoutLib = null;
+let loadError = '';
+try { plugin = require(path.join(__dirname, 'build-plugin.js')); } catch (e) { loadError = 'build-plugin.js: ' + e.message; }
+try { layoutLib = require(path.join(__dirname, 'build-agents-layout.js')); } catch (e) { loadError += (loadError ? '; ' : '') + 'build-agents-layout.js: ' + e.message; }
+
+// The live build, in memory: the layout's files by their path under agents-layout/.
+let live = { files: new Map(), unresolved: [] };
+let liveAll = new Map();
+let version = '0.0.0';
+try {
+  version = fs.readFileSync(path.join(REPO, 'VERSION'), 'utf8').trim();
+  const built = plugin.build(SRC, version);
+  liveAll = built.files;
+  for (const [rel, content] of built.files) if (rel.startsWith(LAYOUT)) live.files.set(rel.slice(LAYOUT.length), content);
+  live.unresolved = built.unresolved.filter(u => u.startsWith(LAYOUT));
+} catch (e) { loadError += (loadError ? '; ' : '') + 'live build: ' + e.message; }
+const why = (extra) => (loadError ? loadError + (extra ? '; ' : '') : '') + (extra || '');
+const L = (rel) => text(live.files.get(rel));
+const has = (rel) => live.files.has(rel);
+const relsUnder = (prefix) => [...live.files.keys()].filter(r => r.startsWith(prefix)).sort();
+// Every prompt-shaped file the layout carries: its skills, shared fragments,
+// rules block and helper files (the scripts and the page shells are not prompts).
+const promptRels = () => [...live.files.keys()].filter(r => /\.(md|toml)$/.test(r) && !r.startsWith('tk/scripts/') && !r.startsWith('tk/skills/shared/shells/')).sort();
+const frontmatter = (t) => { const m = /^---\n([\s\S]*?)\n---\n/.exec(t); return m ? m[1] : null; };
+
+console.log('\nthe layout for Codex, Antigravity and Gemini CLI (live source, version ' + version + ')');
+
+// 1. Skills follow the Agent Skills standard: a header of name and description,
+//    the name equal to its folder's.
+{
+  const bad = [];
+  const skills = relsUnder('skills/').filter(r => /^skills\/[^/]+\/SKILL\.md$/.test(r));
+  for (const rel of skills) {
+    const fm = frontmatter(L(rel));
+    const keys = fm ? fm.split('\n').map(l => (/^([A-Za-z_-]+):/.exec(l) || [])[1]).filter(Boolean) : [];
+    const name = fm ? (/^name: (.+)$/m.exec(fm) || [])[1] : null;
+    if (keys.join(',') !== 'name,description' || name !== rel.split('/')[1]) bad.push(rel + ' [' + keys.join(',') + '] name ' + name);
+  }
+  check('287: every emitted skill header carries only name and description', skills.length >= 40 && bad.length === 0, why(skills.length + ' skills; ' + bad.slice(0, 4).join(' | ')));
+}
+
+// 2. Nothing Claude Code reads specially survives into a prompt file: no
+//    include line, no Skill( load, no plugin root, no tk: name (the rules
+//    block's own markers aside), no plugin reload.
+{
+  const hits = [];
+  for (const rel of promptRels()) {
+    const t = L(rel);
+    if (/^[ \t]*!`[^`\n]*`[ \t]*$/m.test(t)) hits.push(rel + ': include line');
+    if (t.includes('Skill(')) hits.push(rel + ': Skill(');
+    if (t.includes('CLAUDE_PLUGIN_ROOT')) hits.push(rel + ': plugin root');
+    if (/tk:/.test(t.replace(/<!-- tk:(begin|end) -->/g, ''))) hits.push(rel + ': tk: ' + (/.{0,40}tk:.{0,40}/.exec(t.replace(/<!-- tk:(begin|end) -->/g, '')) || [''])[0]);
+    if (t.includes('reload-plugins')) hits.push(rel + ': reload-plugins');
+  }
+  check('287: no include line, Skill( load, plugin root token, tk: name or /reload-plugins mention survives in the layout',
+    promptRels().length > 0 && hits.length === 0, why(hits.length + ' hit(s): ' + hits.slice(0, 4).join(' | ')));
+}
+
+// 3 and 4. The include rule, pinned on a fixture: a fragment over 3 KB becomes
+// a pointer to its copy, one under 3 KB is pasted where the include stood; and on
+// the live build every pointer's target exists.
+function makeFixture() {
+  const root = tmpDir('agents-layout-fixture-');
+  const src = path.join(root, '.claude');
+  write(root, 'VERSION', '9.9.9\n');
+  write(root, 'seed/agents-block.md', '## Outside Claude Code\n\nThe write-guard, the canary and the local page.\n');
+  write(src, 'rules/toolkit.md', '# Toolkit Rules\n\nThe rules.\n');
+  write(src, 'skills/shared/small.md', '# Small fragment\n\nSMALL-MARKER pasted in place.\n');
+  write(src, 'skills/shared/big.md', '# Big fragment\n\nBIG-MARKER\n' + 'A line of padding text for the big fragment.\n'.repeat(80));
+  write(src, 'skills/shared/html-viewing.md', '# HTML Viewing Rules\n\nIntro.\n\n## Viewing the Artifact\n\nThe gate.\n\n## Publishing the Artifact (the primary viewport)\n\nPublish it.\n');
+  write(src, 'skills/demo/SKILL.md', '---\nname: demo\ndescription: A demo skill.\nallowed-tools: Bash(node *)\n---\n\nBEFORE-LINE\n!`cat .claude/skills/shared/small.md`\nMIDDLE-LINE\n!`cat .claude/skills/shared/big.md`\nAFTER-LINE\n');
+  for (const s of ['explore', 'create-plan', 'execute', 'review', 'document']) write(src, 'commands/' + s + '.md', '# The ' + s + ' stage\n\nWork.\n');
+  return src;
+}
+let fixture = null;
+try {
+  const src = makeFixture();
+  const inv = plugin.inventory(src);
+  fixture = layoutLib.buildLayout({ src, version: '9.9.9', inv, siteOverrides: plugin.SITE_OVERRIDES, seedInstallModes: plugin.SEED_INSTALL_MODES });
+} catch (e) { loadError += (loadError ? '; ' : '') + 'fixture build: ' + e.message; }
+const demo = fixture ? text(fixture.files.get('skills/demo/SKILL.md')) : '';
+{
+  const pointer = /^Read `\.agents\/tk\/skills\/shared\/big\.md` in full now/m.test(demo) && !demo.includes('BIG-MARKER');
+  const targets = [];
+  for (const rel of promptRels()) for (const m of L(rel).matchAll(/Read `\.agents\/tk\/(skills\/shared\/[^`]+)` in full now/g)) targets.push(m[1]);
+  const missing = [...new Set(targets)].filter(t => !has('tk/' + t));
+  check('287: a fragment over 3 KB becomes a read-first pointer whose target exists in tk/skills/shared',
+    pointer && fixture && fixture.files.has('tk/skills/shared/big.md') && targets.length > 0 && missing.length === 0,
+    why('fixture pointer ' + pointer + '; live pointers ' + targets.length + ', missing targets ' + missing.join(', ')));
+}
+{
+  const inPlace = /BEFORE-LINE\n# Small fragment\n\nSMALL-MARKER pasted in place\.\n+MIDDLE-LINE/.test(demo) && !demo.includes('small.md');
+  // On the live build: the finding-id fragment (under 3 KB) lands in a criteria skill.
+  const idText = fs.existsSync(path.join(SRC, 'skills/shared/finding-id-system.md')) ? fs.readFileSync(path.join(SRC, 'skills/shared/finding-id-system.md'), 'utf8').split('\n')[0] : '\0';
+  check('287: a fragment under 3 KB is inlined in place', inPlace && L('skills/review-code-criteria/SKILL.md').includes(idText),
+    why('fixture in place ' + inPlace + '; ' + JSON.stringify(demo.slice(0, 160))));
+}
+
+// 5. Nothing hands off by itself outside Claude Code: each stage ends by naming
+//    the next command, and the last stage names none.
+{
+  const bad = [];
+  for (const stage of ['explore', 'create-plan', 'execute', 'review', 'document']) {
+    const lines = L('skills/' + stage + '/SKILL.md').replace(/\s+$/, '').split('\n');
+    const last = lines[lines.length - 1] || '';
+    const next = STAGE_NEXT[stage];
+    const ok = last.startsWith('**Next:**') && (next ? last.includes('`$' + next + '`') && last.includes('`/' + next + '`') : /\bnone\b/.test(last) && !last.includes('`$'));
+    if (!ok) bad.push(stage + ': ' + last.slice(0, 120));
+  }
+  check("287: each stage skill ends with a Next line naming the following stage's skill, and document names none", bad.length === 0, why(bad.join(' | ')));
+}
+
+// 6. The viewing rules in the layout: no page is published, every page opens
+//    locally, and the reader learns it above the first section, before the
+//    decision the rules open with.
+{
+  const t = L('tk/skills/shared/html-viewing.md');
+  const top = t.split(/^## /m)[0];
+  check('287: the emitted viewing rules say the session cannot publish and the page opens locally',
+    /cannot publish/.test(top) && top.includes('bash .agents/tk/scripts/open-artifact.sh') && !t.includes('## Publishing the Artifact (the primary viewport)'),
+    why('top says cannot publish ' + /cannot publish/.test(top) + ', opener ' + top.includes('open-artifact.sh') + ', publishing section ' + t.includes('(the primary viewport)')));
+}
+
+// 7. A helper file per tool for every agent, on the session's model, except the
+//    two cheap helpers where the tool names a cheap tier (Codex names none).
+const agentNames = fs.readdirSync(path.join(SRC, 'agents')).filter(n => n.endsWith('.md')).map(n => n.slice(0, -3)).sort();
+{
+  const bad = [];
+  for (const name of agentNames) {
+    const codex = L('codex/agents/' + name + '.toml');
+    const agy = L('antigravity/agents/' + name + '.md');
+    const gem = L('gemini/agents/' + name + '.md');
+    if (!codex || !agy || !gem) { bad.push(name + ': missing'); continue; }
+    if (!new RegExp('^name = "' + name + '"$', 'm').test(codex) || /^model = /m.test(codex) || !/^developer_instructions = '''$/m.test(codex)) bad.push(name + ': codex');
+    if (!new RegExp('^model: ' + (CHEAP[name] ? 'flash' : 'inherit') + '$', 'm').test(frontmatter(agy) || '')) bad.push(name + ': antigravity model');
+    if (!new RegExp('^model: ' + (CHEAP[name] ? 'gemini-3-flash-preview' : 'inherit') + '$', 'm').test(frontmatter(gem) || '')) bad.push(name + ': gemini model');
+  }
+  check('287: every helper in .claude/agents has a file for codex, antigravity and gemini, with inherit models except index-mapper and correction-extractor',
+    agentNames.length >= 16 && bad.length === 0, why(bad.slice(0, 5).join(' | ')));
+}
+
+// 7b. What a helper reads before its task: a finder its preloaded skills, a judge
+//     the canary rule; and each tool's allowlist holds no write tool.
+{
+  const bad = [];
+  for (const name of agentNames) {
+    const srcText = fs.readFileSync(path.join(SRC, 'agents', name + '.md'), 'utf8');
+    const preload = ((/^skills:\n((?:  - .+\n)+)/m.exec(srcText) || [])[1] || '').split('\n').map(l => l.replace(/^  - /, '').trim()).filter(Boolean);
+    for (const file of ['codex/agents/' + name + '.toml', 'antigravity/agents/' + name + '.md', 'gemini/agents/' + name + '.md']) {
+      const t = L(file);
+      for (const s of preload) if (!t.includes('`.agents/skills/' + s + '/SKILL.md`')) bad.push(file + ': no preload of ' + s);
+      if (JUDGES.includes(name) && !/CANARY/.test(t)) bad.push(file + ': no canary rule');
+      if (/^\s+- (write_file|replace|replace_file_content|write_to_file)$/m.test(frontmatter(t) || '')) bad.push(file + ': write tool');
+    }
+  }
+  check('287: each finder helper names the skills it preloads, each judge carries the canary rule, and no helper may write',
+    bad.length === 0, why(bad.slice(0, 5).join(' | ')));
+}
+
+// 8. The portable scripts, copied byte for byte; the plugin paths some of them
+//    name are pinned above, with the reason each still runs from the layout.
+{
+  const want = PORTABLE_SCRIPTS.concat(['package-lock.json', 'package.json']).sort();
+  const got = relsUnder('tk/scripts/').map(r => r.slice('tk/scripts/'.length));
+  const differ = got.filter(n => !fs.existsSync(path.join(SRC, 'scripts', n)) || !Buffer.from(live.files.get('tk/scripts/' + n)).equals(fs.readFileSync(path.join(SRC, 'scripts', n))));
+  const naming = PORTABLE_SCRIPTS.filter(n => /CLAUDE_PLUGIN_ROOT|~\/\.claude/.test(L('tk/scripts/' + n))).sort();
+  check('287: tk/scripts holds exactly the fifteen portable scripts and the package files, byte for byte, and only the named ones mention a plugin path',
+    got.join(',') === want.join(',') && differ.length === 0 && naming.join(',') === NAMES_PLUGIN_PATHS.join(','),
+    why('got ' + got.join(',') + '; differ ' + differ.join(',') + '; naming ' + naming.join(',')));
+}
+
+// 9. The scripts run from a project that holds only the layout: no plugin, no
+//    .claude/scripts, a scratch home.
+{
+  const project = tmpDir('agents-layout-project-');
+  const home = tmpDir('agents-layout-home-');
+  let detail = '';
+  let ok = false;
+  try {
+    const manifest = JSON.parse(L('tk/manifest.json'));
+    for (const [rel, entry] of Object.entries(manifest.files)) {
+      if (entry.tool === 'all' && !entry.block) write(project, entry.path, live.files.get(rel));
+    }
+    const env = Object.assign({}, process.env, { HOME: home, USERPROFILE: home, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' });
+    for (const k of ['CLAUDE_PLUGIN_ROOT', 'CLAUDE_PLUGIN_DATA', 'CLAUDE_PROJECT_DIR', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) delete env[k];
+    spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: project, env });
+    write(project, 'plans/PLAN-demo.md', '# Demo\n\n**Overall Progress:** `0%`\n\n## Tasks\n\n- [ ] 🟥 **Step 1: Demo** `[sequential]`\n  - Check target `demo`: `grep -c -F "demo" README.md` - before `{"match": "^0$"}` - after `{"match": "^[1-9]"}`\n');
+    write(project, 'data.json', JSON.stringify({ title: 'Demo plan', steps: [{ name: 'Demo', status: 'todo' }] }));
+    const run = (args) => spawnSync(process.execPath, args, { cwd: project, env, encoding: 'utf8', timeout: 60000 });
+    const render = run(['.agents/tk/scripts/render-html.js', '--shell', 'plan', '--name', 'PLAN-demo', '--out-dir', 'plans', '--stable', '--data', 'data.json']);
+    const init = run(['.agents/tk/scripts/session-init.js']);
+    const lint = run(['.agents/tk/scripts/run-checks.js', '--plan', 'plans/PLAN-demo.md', '--lint']);
+    let initJson = null; let lintJson = null;
+    try { initJson = JSON.parse(init.stdout); } catch (e) { /* reported below */ }
+    try { lintJson = JSON.parse(lint.stdout); } catch (e) { /* reported below */ }
+    ok = render.status === 0 && fs.existsSync(path.join(project, 'plans', 'PLAN-demo.html'))
+      && init.status === 0 && initJson && initJson.newestPlan === 'PLAN-demo.md'
+      && lint.status === 0 && lintJson && lintJson.summary && lintJson.summary.problems === 0;
+    detail = 'render ' + render.status + ' ' + (render.stderr || '').slice(0, 120) + '; session-init ' + init.status + ' ' + (init.stderr || '').slice(0, 120) + '; lint ' + lint.status + ' ' + (lint.stdout || lint.stderr || '').slice(0, 160);
+  } catch (e) { detail = e.message; }
+  check('287: render-html.js, session-init.js and run-checks.js --lint run from a scratch project holding only the layout', ok, why(detail));
+}
+
+// 10. The rules block every tool reads: the write-guard, the canary, the local
+//     page and the Next line, between the markers setup splices on.
+{
+  const t = L('AGENTS.md');
+  const block = fs.existsSync(path.join(REPO, 'seed', 'agents-block.md')) ? fs.readFileSync(path.join(REPO, 'seed', 'agents-block.md'), 'utf8').trim() : '\0';
+  const parts = {
+    markers: t.startsWith('<!-- tk:begin -->\n') && t.trimEnd().endsWith('<!-- tk:end -->'),
+    seedBlock: t.includes(block),
+    writeGuard: t.includes('node .agents/tk/scripts/write-guard.js begin <label>') && t.includes('node .agents/tk/scripts/write-guard.js end <label>') && /INVALID/.test(t),
+    canary: /CANARY/.test(t),
+    localPage: t.includes('bash .agents/tk/scripts/open-artifact.sh') && /cannot publish/.test(t),
+    next: t.includes('`Next:`'),
+    rules: /^## Toolkit Rules$/m.test(t),
+  };
+  check('287: the AGENTS block carries the write-guard, canary, local-page and Next-line rules',
+    Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
+}
+
+// 11. The version stamp and the hash manifest setup reads on a rerun.
+{
+  let v = null; let m = null;
+  try { v = JSON.parse(L('tk/version.json')); } catch (e) { /* reported below */ }
+  try { m = JSON.parse(L('tk/manifest.json')); } catch (e) { /* reported below */ }
+  const emitted = [...live.files.keys()].filter(r => r !== 'tk/manifest.json').sort();
+  const listed = m && m.files ? Object.keys(m.files).sort() : [];
+  const wrong = listed.filter(r => !live.files.has(r) || m.files[r].sha256 !== sha(live.files.get(r)) || !m.files[r].path || !['all', 'codex', 'antigravity', 'gemini'].includes(m.files[r].tool));
+  check('287: version.json names the build version and manifest.json hashes every emitted file',
+    v && v.version === version && m && m.version === version && listed.join('\n') === emitted.join('\n') && wrong.length === 0,
+    why('version ' + (v && v.version) + '; listed ' + listed.length + ' of ' + emitted.length + '; wrong ' + wrong.slice(0, 3).join(', ')));
+}
+
+// 12. What stays Claude Code only.
+{
+  const present = ['cloud', 'setup', 'upgrade'].filter(n => relsUnder('skills/' + n + '/').length > 0);
+  check('287: the cloud, setup and upgrade skills are not emitted', has('skills/explore/SKILL.md') && present.length === 0, why('present: ' + present.join(', ')));
+}
+
+// 13. The layout is an addition: the plugin's own files are the same with it or without it.
+{
+  let differ = ['(no build)'];
+  try {
+    const without = plugin.build(SRC, version, { layout: false }).files;
+    const others = [...liveAll.keys()].filter(r => !r.startsWith(LAYOUT));
+    differ = others.filter(r => !without.has(r) || !Buffer.from(liveAll.get(r)).equals(Buffer.from(without.get(r))));
+    for (const r of without.keys()) if (r.startsWith(LAYOUT) || !liveAll.has(r)) differ.push(r);
+    if (!others.length || live.files.size === 0) differ.push('(nothing emitted)');
+  } catch (e) { differ = [e.message]; }
+  check('287: building with and without the layout leaves every other plugin file byte-identical', differ.length === 0, why(differ.slice(0, 5).join(', ')));
+}
+
+// 14. Codex's sandbox: the one permission file the layout ships for Codex. The
+// values are literals measured on Codex's own sandbox on 2026-11-28 (its
+// built-in profile refuses a write inside .git, so no checkpoint lands; this
+// profile lets one land and keeps git's hooks and settings locked), never read
+// from the script under test. No rules file ships: a rule lets a command run
+// outside the sandbox and matches its words only, not its folder. The file is
+// marked local, the only one: saved in git it would reach every side copy,
+// where .git is a file and the two locked paths stop Codex's sandbox.
+{
+  const cfg = L('codex/config.toml');
+  let m = null;
+  try { m = JSON.parse(L('tk/manifest.json')); } catch (e) { /* reported below */ }
+  const entry = m && m.files ? m.files['codex/config.toml'] : null;
+  const parts = {
+    file: has('codex/config.toml'),
+    selected: /^default_permissions = "tk"$/m.test(cfg),
+    extendsWorkspace: /^\[permissions\.tk\]\nextends = ":workspace"$/m.test(cfg),
+    gitWritable: /^"\.git" = "write"$/m.test(cfg),
+    hooksLocked: /^"\.git\/hooks" = "read"$/m.test(cfg),
+    settingsLocked: /^"\.git\/config" = "read"$/m.test(cfg),
+    noNetwork: !/network/.test(cfg.replace(/^#.*$/gm, '')),
+    place: !!entry && entry.path === '.codex/config.toml' && entry.tool === 'codex' && entry.local === true,
+    noRules: relsUnder('codex/rules/').length === 0,
+    onlyLocal: !!m && !!m.files && Object.keys(m.files).filter(r => m.files[r].local).join(',') === 'codex/config.toml',
+  };
+  check('287: the Codex files carry the access route', Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
+}
+
+// 15. A project's own instructions reach the other agents, which read AGENTS.md
+// and no other file name.
+check('287: the AGENTS block says to read the project\'s CLAUDE.md',
+  /^- \*\*This project's own instructions\.\*\* When `CLAUDE\.md` exists at the project root, read it before you start: it holds this project's own instructions, and they apply to every agent\.$/m.test(L('AGENTS.md')),
+  why('the line is not in AGENTS.md'));
+
+// 16. Child programs. Inside Codex's sandbox a synchronous start fails with
+// EPERM whenever the child's stdin is a pipe, which is Node's default, and
+// works with stdin ignored, inherited or read from a file (measured
+// 2026-11-29; a practice run's build stage could not run its closing check, and
+// the review's citation checks failed without a word). So every synchronous
+// start in a portable script names its stdin, never as a pipe, and feeds no
+// `input`. browse.js is left out: the browser check does not run in Codex,
+// whose sandbox also blocks the local port the app would be served on.
+{
+  const offenders = [];
+  const nodePipes = [];
+  const CALL = /\b(spawnSync|execFileSync|execSync)\s*\(/g;
+  for (const name of PORTABLE_SCRIPTS.filter(n => n.endsWith('.js') && n !== 'browse.js')) {
+    const src = fs.readFileSync(path.join(SRC, 'scripts', name), 'utf8');
+    let m;
+    while ((m = CALL.exec(src))) {
+      const line = src.slice(0, m.index).split('\n').length;
+      if (/^\s*(\/\/|\*)/.test(src.split('\n')[line - 1])) continue;   // a mention in a comment
+      // The call's own text, by matching its parentheses outside strings.
+      let depth = 0; let i = m.index + m[0].length - 1; let quote = null;
+      for (; i < src.length; i++) {
+        const c = src[i];
+        if (quote) { if (c === '\\') i++; else if (c === quote) quote = null; continue; }
+        if (c === '"' || c === "'" || c === '`') { quote = c; continue; }
+        if (c === '(') depth++;
+        else if (c === ')' && --depth === 0) break;
+      }
+      const call = src.slice(m.index, i + 1);
+      const word = /stdio\s*:\s*['"](\w+)['"]/.exec(call);
+      const slot = /stdio\s*:\s*\[\s*([^,\]]+)/.exec(call);            // the stdin slot of an array
+      const stdinNamed = word ? word[1] !== 'pipe' : !!slot && !/pipe/.test(slot[1]);
+      if (!stdinNamed || /\binput\b\s*[:,}]/.test(call)) offenders.push(name + ':' + line);
+      // A Node child's output: in the same sandbox, what a Node child prints
+      // to a pipe never arrives, though it exits 0 (git and bash children are
+      // fine; measured the same day). Captured in files it arrives.
+      // The one exception is the runner's own question, a Node child whose two
+      // letters tell it whether this very thing works here.
+      const probe = name === 'run-checks.js' && call.includes('process.stdout.write("ok")');
+      if (!probe && /^\w+\s*\(\s*process\.execPath\b/.test(call) && /['"]pipe['"]/.test(call)) nodePipes.push(name + ':' + line);
+    }
+  }
+  check('287: no portable script starts a child program with a piped stdin', offenders.length === 0, why(offenders.join(', ')));
+  check('287: no portable script reads a Node child\'s output through a pipe', nodePipes.length === 0, why(nodePipes.join(', ')));
+}
+
+// 17. Helpers in Codex (a practice run, 2026-11-29). Codex keeps a finished
+// helper open and refused the review's fourteenth; and the review stopped when
+// the session saved a checkpoint of its own while a verifier's guard was open,
+// which the guard reads as the helper's commit. The Codex settings raise the
+// cap, and the rules block carries the two sentences the owner approved.
+{
+  const cfg = L('codex/config.toml');
+  const block = L('AGENTS.md');
+  const parts = {
+    cap: /^\[agents\]\nmax_concurrent_threads_per_session = 32$/m.test(cfg),
+    close: block.includes('When a helper\'s answer is saved, close that helper before you start the next one. Codex keeps a finished helper open and refuses to start another once too many are open.'),
+    handsOff: block.includes('Between a guard\'s begin and its end, change nothing yourself: no edit, no staged file, no commit. Run `end` first, then do your own work. A commit of your own made while a guard is open reads as the helper\'s, and the guard will say HEAD moved.'),
+    // A second practice run stopped at its last check: the test started a local
+    // web server, which Codex's sandbox refuses (measured 2026-11-29).
+    listener: block.includes('- **Local servers.** Codex\'s sandbox refuses a local network listener. In a test, call the code directly where you can. Where a check truly needs a server, say so and ask the user to run that one command outside the sandbox.'),
+  };
+  check('287: the Codex settings raise the helper cap, and the rules say to close a helper and to keep hands off under a guard', Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
+}
+
+// 18. No dangling script. The write-up skill named correction-ledger.js, which
+// the copy does not carry (it reads Claude Code's own session files), so the
+// stage could not run its corrections step in a practice run. That step and the
+// error-analysis skill are Claude Code only, and no emitted prompt file may
+// name a script under .agents/tk/scripts/ that the copy lacks.
+{
+  const carried = new Set(relsUnder('tk/scripts/').map(r => r.slice('tk/scripts/'.length)));
+  const dangling = [];
+  for (const [rel, content] of live.files) {
+    if (rel.startsWith('tk/scripts/') || Buffer.isBuffer(content)) continue;
+    for (const m of String(content).matchAll(/\.agents\/tk\/scripts\/([A-Za-z0-9_.-]+\.(?:js|sh))(?![A-Za-z0-9_-])/g)) if (!carried.has(m[1])) dangling.push(rel + ' -> ' + m[1]);
+  }
+  const doc = L('skills/document/SKILL.md');
+  const parts = {
+    noDangling: carried.size > 0 && dangling.length === 0,
+    noErrorAnalysis: relsUnder('skills/error-analysis/').length === 0,
+    correctionsNote: /^## 6\. Capture Corrections \(the ledger\)\n\nClaude Code only\./m.test(doc),
+    noTimeReport: !/correction-ledger/.test(doc) && doc.includes('Leave `timeBreakdown` out'),
+  };
+  check('287: the copy names no script it does not carry, and the corrections steps are marked Claude Code only', Object.values(parts).every(Boolean), why(JSON.stringify(parts) + ' ' + [...new Set(dangling)].slice(0, 4).join(', ')));
+}
+
+// 19. Reading in Codex (a practice run, 2026-11-29). Codex gives a helper no
+// Read, Grep or Glob tool: a file is read through the shell. The two judges'
+// files say those tools are granted and that the helper has no command access,
+// so six of nine double-check helpers refused to open the file they were
+// given. Every Codex helper file whose Claude Code tool list has no command
+// tool opens with how to read; the two that have one, and the other tools'
+// helper files (which have real read tools), do not carry it.
+{
+  const NOTE = 'Reading files in Codex: Codex has no separate Read, Grep or Glob tool, so read through the shell.';
+  const wrong = [];
+  let judged = 0;
+  for (const rel of relsUnder('codex/agents/')) {
+    const name = path.basename(rel, '.toml');
+    const source = fs.readFileSync(path.join(SRC, 'agents', name + '.md'), 'utf8');
+    const tools = ((/^tools:\s*(.*)$/m.exec(source) || [])[1] || '').split(',').map(s => s.trim());
+    const opens = L(rel).includes("developer_instructions = '''\n" + NOTE);
+    judged++;
+    if (opens === tools.includes('Bash')) wrong.push(name + (opens ? ' carries it' : ' lacks it'));
+  }
+  const elsewhere = [...relsUnder('antigravity/agents/'), ...relsUnder('gemini/agents/')].filter(r => L(r).includes('Reading files in Codex'));
+  check('287: a Codex helper with no command tool is told how to read a file', judged >= 16 && wrong.length === 0 && elsewhere.length === 0,
+    why(wrong.concat(elsewhere).slice(0, 6).join(', ') + ' of ' + judged));
+}
+
+// Every rewrite the layout could not settle is listed by the build, never shipped silently.
+check('287: the live layout builds with nothing unresolved', !loadError && live.unresolved.length === 0, why(live.unresolved.slice(0, 4).join(' | ')));
+
+console.log('');
+if (failures.length === 0) { console.log(passed + ' checks passed.\n'); process.exit(0); }
+console.log(failures.length + ' FAILED, ' + passed + ' passed:');
+failures.forEach(f => console.log('  - ' + f));
+process.exit(1);

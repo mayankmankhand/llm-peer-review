@@ -195,3 +195,24 @@ If you run multiple Claude Code sessions at the same time (in Cursor windows or 
 - **Commands and skills** - On the plugin, the toolkit's files are read-only in the plugin cache. Customize by adding your own command, skill, or agent in your project's `.claude/` folder: dispatch the toolkit's finders by scoped name (`subagent_type=tk:review-code-finder`), preload a criteria skill on your own agent with a `skills:` line, and refer to toolkit pieces by name rather than by path, which is what `/tk:upgrade` checks (see [docs/CONVENTIONS.md](CONVENTIONS.md)). On a copy-install each file in `.claude/commands/` and `.claude/skills/<name>/SKILL.md` is a copy you can edit until the next re-run of setup replaces it.
 - **LESSONS.md** - Lesson index that Claude reads each session so past lessons feed back into new work; full write-ups live in **LESSONS-detail.md**. Both are yours to customize.
 
+- **Codex and the other agents** - The copy of the toolkit that [`/tk:setup` can write for Codex](INSTALL.md#other-agents-codex-antigravity-and-gemini-cli) carries the toolkit's own commands only. Your `CLAUDE.md` is read there, and the copy reads the same files in `.claude/toolkit/` (this has not been run in Codex with one present). Your own commands, skills, agents and Claude Code hooks stay in Claude Code. To use one of your own skills in Codex, copy it by hand to `.agents/skills/<name>/SKILL.md`: setup and upgrade leave a file there alone when the toolkit did not write it.
+
+## Working on the Toolkit Itself in Codex
+
+This part is for people changing the toolkit's own repository, not for projects that use it.
+
+The repository runs its own commands in Claude Code straight from `.claude/`. To use Codex there, it needs the same copy a project gets. One command writes it:
+
+```bash
+node scripts/build-plugin.js --self
+```
+
+It rebuilds `plugin/` as usual. Then it writes `.agents/`, `.codex/` and the toolkit's part of `AGENTS.md` at the repository root, with a header saying those files are generated. Git ignores all of it: the committed form of the copy is `plugin/agents-layout/`.
+
+- **Run it once in every clone.** The copy is not saved in git, so a fresh clone has none, and neither does a clone made before this command existed. Until then Codex finds no toolkit commands in that folder.
+- **Run it again whenever `.claude/` or `seed/` changes,** by your own edit or by a pull. A second run with nothing changed reports every file as current.
+- **Run it in your own terminal.** Codex's sandbox cannot write `.agents/` or `.codex/`. From inside Codex only `plugin/` can be rebuilt, with the plain `node scripts/build-plugin.js`.
+- **A file you edited by hand in the copy is kept and named,** not overwritten.
+- **It refuses anywhere else.** In a folder that is not the toolkit's own repository it writes nothing and says why.
+
+Then open Codex in the main folder and type `$explore`. In Codex the commands start with a dollar sign.

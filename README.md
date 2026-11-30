@@ -65,12 +65,12 @@ Inside Claude Code, from any folder:
 
 Restart Claude Code, open your project, and run `/tk:setup`. It writes a short rules file and a few seed files; nothing else lands in your project, and your own files are never overwritten.
 
-Needs Claude Code 2.x with plugin support and Node.js 22 or newer. Cursor, Codex, and other editors use the copy-install in [docs/INSTALL.md](docs/INSTALL.md). API keys are needed only for the debates: [API-KEYS.md](API-KEYS.md).
+Needs Claude Code 2.x with plugin support and Node.js 22 or newer. Also use Codex? One answer at setup adds the toolkit for it: see [Other agents](docs/INSTALL.md#other-agents-codex-antigravity-and-gemini-cli). Cursor and other editors use the copy-install in [docs/INSTALL.md](docs/INSTALL.md). API keys are needed only for the debates: [API-KEYS.md](API-KEYS.md).
 
 ## Docs
 
 - [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md): the whole toolkit in pictures, one stop at a time
-- [docs/INSTALL.md](docs/INSTALL.md): install, update, go back to an earlier release, the copy-install for other editors
+- [docs/INSTALL.md](docs/INSTALL.md): install, update, go back to an earlier release, the toolkit in Codex, the copy-install for other editors
 - [docs/COMMANDS.md](docs/COMMANDS.md): how each command works, which review to use, how the debates run
 - [docs/EXTENDING.md](docs/EXTENDING.md): keep your own workflow, extend a stage, the file architecture, parallel worktrees
 - [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md): what to do when something fails

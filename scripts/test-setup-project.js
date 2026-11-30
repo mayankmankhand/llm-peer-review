@@ -112,7 +112,7 @@ function shellWords(s) {
 function undoOf(out) {
   const line = out.split('\n').find(l => l.startsWith('  Undo: '));
   if (!line) return null;
-  const u = { line, noGit: false, steps: [], del: [], dirs: [], checkout: [], restore: [], backupFrom: null, removeBackup: null, byHand: [], notRestored: [], unknown: [], thenOk: true };
+  const u = { line, noGit: false, steps: [], del: [], trees: [], dirs: [], checkout: [], restore: [], backupFrom: null, removeBackup: null, byHand: [], notRestored: [], unknown: [], thenOk: true };
   let actions = 0;
   for (const raw of line.slice('  Undo: '.length).split(' ; ')) {
     let c;
@@ -127,6 +127,7 @@ function undoOf(out) {
     else if ((c = /^copy back from the backup folder (.+?): (.+)$/.exec(clause))) { u.backupFrom = shellWords(c[1])[0]; u.restore = shellWords(c[2]); u.steps.push({ kind: 'restore', from: u.backupFrom, paths: u.restore }); }
     else if ((c = /^restore by hand \(git holds no copy of them as they were\): (.+)$/.exec(clause))) { u.byHand = shellWords(c[1]); u.steps.push({ kind: 'byHand', paths: u.byHand }); }
     else if ((c = /^remove the backup folder: (.+)$/.exec(clause))) { u.removeBackup = shellWords(c[1])[0]; u.steps.push({ kind: 'removeBackup', paths: [u.removeBackup] }); }
+    else if ((c = /^delete the new folders and everything in them: (.+)$/.exec(clause))) { u.trees = shellWords(c[1]); u.steps.push({ kind: 'trees', paths: u.trees }); }
     else if ((c = /^delete (.+)$/.exec(clause))) { u.del = shellWords(c[1]); u.steps.push({ kind: 'delete', paths: u.del }); }
     else u.unknown.push(raw);
   }
@@ -134,7 +135,8 @@ function undoOf(out) {
 }
 // Carry out an undo line literally, clause by clause in its order, the way a
 // user would: `git checkout --` with exactly the listed words, delete each listed
-// file, remove each listed folder when it is empty, copy each listed file back
+// file, delete each listed new folder with everything in it, remove each listed
+// folder when it is empty, copy each listed file back
 // from the named backup folder (creating its folder), put back by hand the bytes
 // the pre-run snapshot `before` holds for each by-hand file, remove the backup
 // folder. Throws when a clause cannot be done as written.
@@ -143,6 +145,7 @@ function applyUndo(root, u, before) {
   for (const s of u.steps) {
     if (s.kind === 'checkout') execFileSync('git', ['checkout', '--', ...s.paths], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
     else if (s.kind === 'delete') for (const rel of s.paths) fs.rmSync(path.join(root, rel));
+    else if (s.kind === 'trees') for (const rel of s.paths) fs.rmSync(path.join(root, rel), { recursive: true });
     else if (s.kind === 'dirs') for (const rel of s.paths) { const a = path.join(root, rel); if (fs.existsSync(a) && fs.readdirSync(a).length === 0) fs.rmdirSync(a); }
     else if (s.kind === 'restore') for (const rel of s.paths) { const dest = path.join(root, rel); fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.copyFileSync(path.join(root, s.from, rel), dest); }
     else if (s.kind === 'byHand') for (const rel of s.paths) {
@@ -1926,6 +1929,174 @@ console.log('\n4h. plugin cache rows are written with this machine\'s cache fold
   check('R1 from a plugin root outside the cache, no cache row is written', r.status === 0 && !allow.some(x => x.includes('plugins/cache') || x.includes('<tk-plugin-cache>')) && allow.some(x => x.includes('/plugins/data/tk-llm-peer-review/current/')), r.out.slice(0, 400));
   fs.rmSync(tmpR1, { recursive: true, force: true });
 }
+
+console.log('\n4i. the toolkit copy for other agents (issue #287)');
+// A small layout in the shape scripts/build-agents-layout.js emits: one file for
+// each kind of place, and a manifest naming each one's project path, tool and
+// sha256. Its push check is a stub that prints its arguments and blocks, so a
+// real push proves the hook reached it.
+const LAYOUT_SCAN_STUB = '#!/usr/bin/env node\nconsole.error("STUB-SCAN " + process.argv.slice(2).join(" "));\nprocess.exit(1);\n';
+function writeLayout(root, version, text) {
+  const files = {
+    'skills/explore/SKILL.md': ['.agents/skills/explore/SKILL.md', 'all', '---\nname: explore\ndescription: "Explore"\n---\n\n' + text + '\n'],
+    'tk/scripts/pre-push-check.js': ['.agents/tk/scripts/pre-push-check.js', 'all', LAYOUT_SCAN_STUB],
+    'tk/version.json': ['.agents/tk/version.json', 'all', JSON.stringify({ toolkit: 'llm-peer-review', version }) + '\n'],
+    'AGENTS.md': ['AGENTS.md', 'all', '<!-- tk:begin -->\n# LLM Peer Review toolkit\n\n' + text + '\n<!-- tk:end -->\n', true],
+    'codex/agents/review-code-finder.toml': ['.codex/agents/review-code-finder.toml', 'codex', 'name = "review-code-finder"\n# ' + text + '\n'],
+    'antigravity/agents/review-code-finder.md': ['.agents/agents/review-code-finder.md', 'antigravity', '---\nname: review-code-finder\n---\n' + text + '\n'],
+    'gemini/agents/review-code-finder.md': ['.gemini/agents/review-code-finder.md', 'gemini', '---\nname: review-code-finder\n---\n' + text + '\n'],
+    'gemini/GEMINI.md': ['GEMINI.md', 'gemini', '<!-- tk:begin -->\n@./AGENTS.md\n<!-- tk:end -->\n', true],
+  };
+  const manifest = { version, files: {} };
+  fs.rmSync(path.join(root, 'agents-layout'), { recursive: true, force: true });
+  for (const [rel, [dest, tool, content, block]] of Object.entries(files)) {
+    write(root, 'agents-layout/' + rel, content);
+    manifest.files[rel] = Object.assign({ path: dest, tool }, block ? { block: true } : {}, { sha256: crypto.createHash('sha256').update(content).digest('hex') });
+  }
+  write(root, 'agents-layout/tk/manifest.json', JSON.stringify(manifest, null, 2) + '\n');
+  return files;
+}
+const stateOf = (root) => { try { return JSON.parse(read(root, '.claude/.toolkit-state.json')); } catch (e) { return {}; } };
+// A file's text, or null when it is not there, so a missing copy fails its case.
+const readOr = (root, rel) => (exists(root, rel) ? read(root, rel) : null);
+const layoutPlugin = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-layout-plugin-'));
+fs.cpSync(pluginRoot, layoutPlugin, { recursive: true });
+const layoutV1 = writeLayout(layoutPlugin, '7.0.0', 'Layout text one.');
+const layoutRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-layout-'));
+initRepo(layoutRepo);
+write(layoutRepo, 'AGENTS.md', '# Our agents notes\n');
+commitAll(layoutRepo, 'init');
+const layoutSnap = fullSnapshot(layoutRepo);
+let lr = run(layoutRepo, layoutPlugin, ['--agents', 'codex,antigravity,gemini']);
+{
+  const placed = Object.values(layoutV1).filter(f => !f[3]).every(([dest, , content]) => exists(layoutRepo, dest) && read(layoutRepo, dest) === content);
+  const agentsMd = exists(layoutRepo, 'AGENTS.md') ? read(layoutRepo, 'AGENTS.md') : '';
+  const gemini = exists(layoutRepo, 'GEMINI.md') ? read(layoutRepo, 'GEMINI.md') : '';
+  const manifestCopied = exists(layoutRepo, '.agents/tk/manifest.json') && read(layoutRepo, '.agents/tk/manifest.json') === read(layoutPlugin, 'agents-layout/tk/manifest.json');
+  check('287: --agents codex,antigravity,gemini copies the layout into the project, writes the AGENTS.md block between markers and records the choice in the state file',
+    lr.status === 0 && placed && agentsMd === '# Our agents notes\n\n' + layoutV1['AGENTS.md'][2] && gemini === layoutV1['gemini/GEMINI.md'][2] && manifestCopied
+      && JSON.stringify(stateOf(layoutRepo).agents) === JSON.stringify(['codex', 'antigravity', 'gemini']) && lr.out.includes('.codex/agents/review-code-finder.toml'),
+    'status ' + lr.status + ' placed ' + placed + ' manifest ' + manifestCopied + ' agents ' + JSON.stringify(stateOf(layoutRepo).agents) + ' AGENTS.md ' + JSON.stringify(agentsMd.slice(0, 80)) + ' | ' + lr.out.slice(-400));
+}
+undoRestores('287 the copy for other agents', layoutRepo, layoutSnap, lr.out);
+
+{
+  const noneRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-layout-none-'));
+  initRepo(noneRepo);
+  write(noneRepo, 'README.md', '# app\n');
+  commitAll(noneRepo, 'init');
+  const r1 = run(noneRepo, layoutPlugin, ['--agents', 'none']);
+  const r2 = run(noneRepo, layoutPlugin);
+  const st = stateOf(noneRepo);
+  check('287: --agents none writes no layout and records none',
+    r1.status === 0 && r2.status === 0 && ['.agents', '.codex', '.gemini', 'AGENTS.md', 'GEMINI.md'].every(rel => !exists(noneRepo, rel)) && Array.isArray(st.agents) && st.agents.length === 0,
+    r1.out.slice(-300) + ' | state ' + JSON.stringify(st));
+  fs.rmSync(noneRepo, { recursive: true, force: true });
+}
+
+{
+  // The project edits one copied file and its own part of AGENTS.md; a newer
+  // plugin's layout arrives through a rerun with no --agents.
+  write(layoutRepo, '.agents/skills/explore/SKILL.md', 'My own edit.\n');
+  write(layoutRepo, 'AGENTS.md', read(layoutRepo, 'AGENTS.md').replace('# Our agents notes', '# Our agents notes, edited'));
+  const layoutPlugin2 = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-layout-plugin2-'));
+  fs.cpSync(layoutPlugin, layoutPlugin2, { recursive: true });
+  write(layoutPlugin2, '.claude-plugin/plugin.json', JSON.stringify({ name: 'tk', version: '7.0.1' }));
+  const layoutV2 = writeLayout(layoutPlugin2, '7.0.1', 'Layout text two.');
+  lr = run(layoutRepo, layoutPlugin2);
+  check('287: a rerun with a newer layout replaces unchanged files, keeps an edited one and names it',
+    lr.status === 0 && readOr(layoutRepo, '.agents/skills/explore/SKILL.md') === 'My own edit.\n' && /kept[^\n]*\.agents\/skills\/explore\/SKILL\.md/.test(lr.out)
+      && readOr(layoutRepo, '.agents/tk/version.json') === layoutV2['tk/version.json'][2] && readOr(layoutRepo, '.codex/agents/review-code-finder.toml') === layoutV2['codex/agents/review-code-finder.toml'][2]
+      && readOr(layoutRepo, 'AGENTS.md') === '# Our agents notes, edited\n\n' + layoutV2['AGENTS.md'][2] && readOr(layoutRepo, '.agents/tk/manifest.json') === read(layoutPlugin2, 'agents-layout/tk/manifest.json')
+      && JSON.stringify(stateOf(layoutRepo).agents) === JSON.stringify(['codex', 'antigravity', 'gemini']),
+    lr.out.slice(-500));
+  // An older plugin never puts its older copy back over a newer one: a second
+  // machine, or a teammate, that has not updated the plugin yet.
+  const COPY_FILES = ['.agents/tk/version.json', '.agents/tk/manifest.json', '.codex/agents/review-code-finder.toml', '.agents/agents/review-code-finder.md', 'AGENTS.md'];
+  const copyNow = () => COPY_FILES.map(rel => readOr(layoutRepo, rel)).join('\u0000');
+  const copyBefore = copyNow();
+  const older = run(layoutRepo, layoutPlugin);
+  check('287: an older plugin leaves a newer copy for other agents as it is and says to update the plugin',
+    older.status === 0 && copyNow() === copyBefore && /Toolkit copy for [^\n]*is at toolkit 7\.0\.1, newer than this plugin's \(7\.0\.0\), so nothing is written/.test(older.out),
+    'status ' + older.status + ' unchanged ' + (copyNow() === copyBefore) + ' | ' + older.out.slice(-500));
+  fs.rmSync(layoutPlugin2, { recursive: true, force: true });
+}
+fs.rmSync(layoutRepo, { recursive: true, force: true });
+
+{
+  // The hook runs for real: a push to a bare remote reaches the scan (the stub, which blocks).
+  const hookRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-layout-hook-'));
+  initRepo(hookRepo);
+  write(hookRepo, 'README.md', '# app\n');
+  commitAll(hookRepo, 'init');
+  const h = run(hookRepo, layoutPlugin, ['--agents', 'codex', '--git-hook']);
+  const hookFile = path.join(hookRepo, '.git', 'hooks', 'pre-push');
+  const hookText = fs.existsSync(hookFile) ? fs.readFileSync(hookFile, 'utf8') : '';
+  const executable = fs.existsSync(hookFile) && (fs.statSync(hookFile).mode & 0o111) !== 0;
+  const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-layout-bare-'));
+  execFileSync('git', ['init', '-q', '--bare', bare]);
+  git(hookRepo, ['remote', 'add', 'origin', bare]);
+  git(hookRepo, ['add', '-A']);
+  git(hookRepo, ['commit', '-qm', 'set up', '--allow-empty']);
+  const push = spawnSync('git', ['push', 'origin', 'HEAD:main'], { cwd: hookRepo, encoding: 'utf8' });
+  const blocked = push.status !== 0 && /STUB-SCAN --remote origin/.test(push.stderr || '');
+  // A hook already there is left byte for byte, and the report says so.
+  const ownRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-layout-ownhook-'));
+  initRepo(ownRepo);
+  write(ownRepo, 'README.md', '# app\n');
+  commitAll(ownRepo, 'init');
+  write(ownRepo, '.git/hooks/pre-push', '#!/bin/sh\nexit 0\n');
+  const o = run(ownRepo, layoutPlugin, ['--agents', 'codex', '--git-hook']);
+  const ownKept = readOr(ownRepo, '.git/hooks/pre-push') === '#!/bin/sh\nexit 0\n' && /pre-push hook already exists/.test(o.out);
+  check('287: --git-hook writes a pre-push hook that runs the scan, and says so when one already exists',
+    h.status === 0 && executable && /pre-push-check\.js/.test(hookText) && /--remote/.test(hookText) && /pre-push hook/.test(h.out) && blocked && o.status === 0 && ownKept,
+    'status ' + h.status + ' executable ' + executable + ' push ' + push.status + ' ' + String(push.stderr || '').slice(0, 160) + ' | own kept ' + ownKept + ' | ' + h.out.slice(-300));
+  for (const d of [hookRepo, bare, ownRepo]) fs.rmSync(d, { recursive: true, force: true });
+}
+
+{
+  // A file the manifest marks local (the Codex permission file) is for this
+  // copy only: written here, kept out of git by a line in .gitignore, and never
+  // written into a side copy, where .git is a file and the profile's locked
+  // paths stop Codex's sandbox (measured 2026-11-28).
+  const localPlugin = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-layout-local-plugin-'));
+  fs.cpSync(layoutPlugin, localPlugin, { recursive: true });
+  const CONFIG = 'default_permissions = "tk"\n';
+  write(localPlugin, 'agents-layout/codex/config.toml', CONFIG);
+  const mf = JSON.parse(read(localPlugin, 'agents-layout/tk/manifest.json'));
+  mf.files['codex/config.toml'] = { path: '.codex/config.toml', tool: 'codex', local: true, sha256: crypto.createHash('sha256').update(CONFIG).digest('hex') };
+  write(localPlugin, 'agents-layout/tk/manifest.json', JSON.stringify(mf, null, 2) + '\n');
+  const mainRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-layout-local-'));
+  initRepo(mainRepo);
+  write(mainRepo, 'README.md', '# app\n');
+  commitAll(mainRepo, 'init');
+  const first = run(mainRepo, localPlugin, ['--agents', 'codex']);
+  const ignoredByGit = spawnSync('git', ['check-ignore', '-q', '.codex/config.toml'], { cwd: mainRepo }).status === 0;
+  const helperTracked = spawnSync('git', ['check-ignore', '-q', '.codex/agents/review-code-finder.toml'], { cwd: mainRepo }).status === 1;
+  const again = run(mainRepo, localPlugin);
+  const ignoreLines = (readOr(mainRepo, '.gitignore') || '').split(/\r?\n/).filter(l => l === '/.codex/config.toml').length;
+  check('287: the Codex permission file is written for this copy only, and its ignore line is added once',
+    first.status === 0 && again.status === 0 && readOr(mainRepo, '.codex/config.toml') === CONFIG && ignoredByGit && helperTracked && ignoreLines === 1
+      // Named on its own line, never among the written files that join a commit.
+      && /^ {4}kept out of git[^\n]*\.codex\/config\.toml/m.test(first.out) && !/^ {6}[^\n]*\.codex\/config\.toml/m.test(first.out),
+    'status ' + first.status + '/' + again.status + ' ignored ' + ignoredByGit + ' helper tracked ' + helperTracked + ' ignore lines ' + ignoreLines + ' | ' + first.out.slice(-500));
+  // Setup itself refuses to run in a side copy, so the side copy is planned
+  // through the script's own functions, as the build's --self option does.
+  commitAll(mainRepo, 'set up');
+  const side = path.join(os.tmpdir(), 'setup-layout-side-' + process.pid);
+  fs.rmSync(side, { recursive: true, force: true });
+  git(mainRepo, ['worktree', 'add', '-q', side, '-b', 'side']);
+  const lib = require(SCRIPT);
+  const plan = lib.planAgentsLayout(side, localPlugin, ['codex']);
+  lib.applyAgentsLayout(side, plan);
+  const report = lib.agentsLayoutReport(plan, ['codex'], false, true).join('\n');
+  check('287: a side copy gets no Codex permission file, and the report says why',
+    !exists(side, '.codex/config.toml') && exists(side, '.codex/agents/review-code-finder.toml') && /side copy[^\n]*\.codex\/config\.toml/.test(report),
+    'file there ' + exists(side, '.codex/config.toml') + ' | ' + report.slice(-400));
+  git(mainRepo, ['worktree', 'remove', '--force', side]);
+  for (const d of [localPlugin, mainRepo]) fs.rmSync(d, { recursive: true, force: true });
+}
+fs.rmSync(layoutPlugin, { recursive: true, force: true });
 
 console.log('\n5. a project that is not a git repository');
 repo = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-nogit-'));

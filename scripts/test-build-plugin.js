@@ -247,7 +247,7 @@ function runBuild(args, cwd) {
 console.log('\n1. path and name rewrites');
 const fx = makeFixture();
 const out = path.join(fx.root, 'plugin');
-const b = runBuild(['--source', fx.src, '--out', out, '--quiet']);
+const b = runBuild(['--source', fx.src, '--no-layout', '--out', out, '--quiet']);
 check('build exits 0', b.status === 0, b.stderr);
 const review = read(out, 'commands/review.md');
 check('slash command becomes scoped', review.includes('`/tk:review`') && review.includes('`/tk:review-code`'), review);
@@ -422,7 +422,7 @@ check('a seam line adds no allowed-tools rule of its own', lib.scriptRules(SEAM_
 // nowhere in the source.
 check('a build at the VERSION file\'s version keeps each stamp at that version', STAMPED.every(rel => stampOf(read(out, rel)) === '9.9.9'), STAMPED.map(rel => rel + ': ' + stampOf(read(out, rel))).join(', '));
 const fxStamped = path.join(fx.root, 'plugin-stamped');
-const fxStampedRun = runBuild(['--source', fx.src, '--out', fxStamped, '--version', '1.2.3', '--quiet']);
+const fxStampedRun = runBuild(['--source', fx.src, '--no-layout', '--out', fxStamped, '--version', '1.2.3', '--quiet']);
 check('--version 1.2.3 stamps all three stamped files 1.2.3, as plugin.json says, with the rest of each file unchanged', fxStampedRun.status === 0
   && JSON.parse(read(fxStamped, '.claude-plugin/plugin.json')).version === '1.2.3'
   && STAMPED.every(rel => exists(fxStamped, rel) && stampOf(read(fxStamped, rel)) === '1.2.3' && read(fxStamped, rel) === read(out, rel).replace('<!-- Toolkit version: 9.9.9 |', '<!-- Toolkit version: 1.2.3 |')),
@@ -430,7 +430,7 @@ check('--version 1.2.3 stamps all three stamped files 1.2.3, as plugin.json says
 check('--version leaves the source stamps alone', stampOf(read(fx.src, 'rules/toolkit.md')) === '9.9.9' && stampOf(read(fx.src, 'skills/shared/html-outputs.md')) === '9.9.9' && stampOf(read(fx.src, 'skills/shared/toolkit-reference.md')) === '9.9.9');
 for (const [label, args] of [['a v-prefixed version', ['--version', 'v7.2.0']], ['a version with a stamp separator', ['--version', '7.2.0 | x']], ['no version after the flag', ['--version']]]) {
   const badOut = path.join(fx.root, 'plugin-bad-version');
-  const r = runBuild(['--source', fx.src, '--out', badOut, ...args]);
+  const r = runBuild(['--source', fx.src, '--no-layout', '--out', badOut, ...args]);
   check('--version with ' + label + ' exits 2, names the problem, and writes nothing', r.status === 2 && /--version needs a version such as 7\.2\.0/.test(r.stderr) && !exists(badOut, '.'), 'exit ' + r.status + ' ' + r.stderr);
 }
 check('the seed carries every project file the installer seeds', [...RAW_SEEDS, 'rules-toolkit.md'].every(r => exists(out, 'seed/' + r)));
@@ -457,7 +457,7 @@ for (const [emitted, sites] of Object.entries(lib.SITE_OVERRIDES)) {
   }
 }
 check('fixture: every kept override phrase survives and every replacement lands', overrideMisses.length === 0, overrideMisses.join('; '));
-const fxUnresolved = lib.build(fx.src, '9.9.9').unresolved;
+const fxUnresolved = lib.build(fx.src, '9.9.9', { layout: false }).unresolved;
 check('fixture build reports no unresolved reference', fxUnresolved.length === 0, fxUnresolved.join('; '));
 // The override placeholder must be written as an escape: a raw control byte is
 // invisible in editors and diffs, and once stripped the placeholder is a bare
@@ -466,17 +466,17 @@ check('build-plugin.js holds no raw control character (placeholders use the \\u0
 
 // --- 4. --check --------------------------------------------------------------
 console.log('\n4. --check');
-const c1 = runBuild(['--source', fx.src, '--out', out, '--check', '--quiet']);
+const c1 = runBuild(['--source', fx.src, '--no-layout', '--out', out, '--check', '--quiet']);
 check('--check is clean right after a build', c1.status === 0, c1.stderr);
 fs.appendFileSync(path.join(fx.src, 'commands', 'review.md'), '\nA new line.\n');
-const c2 = runBuild(['--source', fx.src, '--out', out, '--check', '--quiet']);
+const c2 = runBuild(['--source', fx.src, '--no-layout', '--out', out, '--check', '--quiet']);
 check('--check fails when the source moved on', c2.status === 1 && /differs: commands\/review\.md/.test(c2.stderr), c2.stderr);
 write(fx.src, 'commands/dangling.md', '# Dangling\n\nRead `.claude/rules/nope.md` and `.claude/skills/shared/html-outputs.md`.\n');
 fs.rmSync(path.join(fx.src, 'skills', 'shared', 'html-outputs.md'));
 write(fx.src, 'commands/dangling2.md', '# Dangling two\n\nRead `.claude/rules/html-outputs.md`.\n');
 write(fx.src, 'commands/homepath.md', '# Home\n\nKeys live in `~/.claude/plugins/.env.local`; the ledger is `~/.claude/correction-ledger.jsonl`; the stable path is `~/.claude/plugins/data/tk-x/current/skills/shared/toolkit-reference.md`.\n');
-runBuild(['--source', fx.src, '--out', out, '--quiet']);
-const c3 = runBuild(['--source', fx.src, '--out', out, '--check', '--quiet']);
+runBuild(['--source', fx.src, '--no-layout', '--out', out, '--quiet']);
+const c3 = runBuild(['--source', fx.src, '--no-layout', '--out', out, '--check', '--quiet']);
 check('--check fails on an unresolvable html-outputs reference when the fragment is absent', c3.status === 1 && /unresolved reference .*html-outputs\.md/.test(c3.stderr), c3.stderr);
 check('a project rules path other than html-outputs is kept, not reported', !/nope\.md/.test(c3.stderr), c3.stderr);
 check('a home-directory path (~/.claude/...) is neither rewritten nor reported', !/homepath/.test(c3.stderr) && read(out, 'commands/homepath.md').includes('`~/.claude/plugins/.env.local`') && read(out, 'commands/homepath.md').includes('~/.claude/plugins/data/tk-x/current/skills/shared/toolkit-reference.md'), c3.stderr);
@@ -622,8 +622,11 @@ check('live: the twelve loop files load Skill(tk:loop-rules) and Skill(tk:report
 check('live: the deps criteria audit the plugin root, not scripts/', read(live, 'skills/shared/criteria-deps.md').includes('--prefix "${CLAUDE_PLUGIN_ROOT}"') && !read(live, 'skills/shared/criteria-deps.md').includes('${CLAUDE_PLUGIN_ROOT}/scripts`'));
 // conventions.md (data the audit parses) and the release notes (#257, the
 // repository's CHANGELOG.md blocks as written) are not prompts, so the prompt
-// checks over liveMd skip them.
-const liveMd = walkFiles(live).filter(f => f.endsWith('.md') && !f.endsWith(path.join('shared', 'conventions.md')) && f !== path.join(live, 'CHANGELOG.md'));
+// checks over liveMd skip them. So is agents-layout/ (#287): Claude Code never
+// reads it, its names are bare on purpose, and test-build-agents-layout.js
+// checks it.
+const inLayout = (f) => path.relative(live, f).split(path.sep)[0] === 'agents-layout';
+const liveMd = walkFiles(live).filter(f => f.endsWith('.md') && !f.endsWith(path.join('shared', 'conventions.md')) && f !== path.join(live, 'CHANGELOG.md') && !inLayout(f));
 const liveUnquoted = liveMd.filter(f => UNQUOTED_CAT.test(fs.readFileSync(f, 'utf8'))).map(f => path.relative(live, f));
 const liveQuoted = liveMd.reduce((n, f) => n + (fs.readFileSync(f, 'utf8').match(QUOTED_CAT) || []).length, 0);
 check('live: every emitted inline cat is quoted', liveUnquoted.length === 0 && liveQuoted > 100, 'unquoted in ' + liveUnquoted.join(', ') + '; quoted ' + liveQuoted);
@@ -843,10 +846,12 @@ for (const [rel, script] of [['commands/ask-gpt.md', 'ask-gpt.js'], ['commands/a
   check('live: ' + rel + ' runs ' + call + ' and allows it', fm(read(live, rel)).includes(row) && read(live, rel).includes(call), fm(read(live, rel)));
 }
 // Stamps (#183): a scratch build made with --version is stamped with it in exactly the
-// three stamped files, and no emitted file keeps a stamp naming another version.
+// three stamped files, and no emitted file keeps a stamp naming another version. The
+// layout's copies under agents-layout/ (#287) follow the version too, which the
+// second check covers; the first counts the plugin's own files.
 const liveStamped = tmpDir('build-plugin-stamped-');
 const liveStampedRun = runBuild(['--out', liveStamped, '--version', '9.9.9', '--quiet']);
-const stampCarriers = walkFiles(liveStamped).filter(f => fs.readFileSync(f, 'utf8').includes('Toolkit version: 9.9.9')).map(f => path.relative(liveStamped, f).split(path.sep).join('/')).sort();
+const stampCarriers = walkFiles(liveStamped).filter(f => fs.readFileSync(f, 'utf8').includes('Toolkit version: 9.9.9')).map(f => path.relative(liveStamped, f).split(path.sep).join('/')).filter(r => !r.startsWith('agents-layout/')).sort();
 const otherStamps = walkFiles(liveStamped).flatMap(f => [...fs.readFileSync(f, 'utf8').matchAll(/<!-- Toolkit version: (\d[^ |]*) \|/g)].filter(m => m[1] !== '9.9.9').map(m => path.relative(liveStamped, f) + ': ' + m[1]));
 check('live: --version 9.9.9 stamps exactly the three stamped files, and plugin.json agrees', liveStampedRun.status === 0 && JSON.stringify(stampCarriers) === JSON.stringify(STAMPED)
   && JSON.parse(read(liveStamped, '.claude-plugin/plugin.json')).version === '9.9.9', stampCarriers.join(', ') + ' ' + liveStampedRun.stderr);
@@ -899,7 +904,7 @@ if (fullHistory()) {
 console.log('\n5b. the release notes ship with the plugin');
 const notesFx = makeFixture();
 const notesOut = path.join(notesFx.root, 'plugin-notes');
-const noNotes = runBuild(['--source', notesFx.src, '--out', notesOut, '--version', '8.0.0', '--quiet']);
+const noNotes = runBuild(['--source', notesFx.src, '--no-layout', '--out', notesOut, '--version', '8.0.0', '--quiet']);
 check('257 notes: a source with no CHANGELOG.md builds without one', noNotes.status === 0 && !exists(notesOut, 'CHANGELOG.md'), noNotes.stderr || 'CHANGELOG.md emitted');
 write(notesFx.root, 'CHANGELOG.md', [
   '# Changelog', '', '<!-- a maintainer note -->', '',
@@ -909,7 +914,7 @@ write(notesFx.root, 'CHANGELOG.md', [
   '## v6.0.0 - Floor (2026-08-30)', '', '- entry-v6', '',
   '## v5.9.0 - Below (2026-08-01)', '', '- entry-v59', '',
 ].join('\n'));
-const withNotes = runBuild(['--source', notesFx.src, '--out', notesOut, '--version', '8.0.0', '--quiet']);
+const withNotes = runBuild(['--source', notesFx.src, '--no-layout', '--out', notesOut, '--version', '8.0.0', '--quiet']);
 const notes = exists(notesOut, 'CHANGELOG.md') ? read(notesOut, 'CHANGELOG.md') : null;
 const notesLines = notes === null ? [] : notes.split('\n');
 const wantBlocks = '## v8.0.0 - Now (2026-10-01)\n\n### Added\n- entry-v8a\n  - entry-v8a-nested\n- entry-v8b\n\n## v6.0.0 - Floor (2026-08-30)\n\n- entry-v6\n';
@@ -1157,6 +1162,88 @@ function writeTmp(content) {
   const f = path.join(tmpDir('build-plugin-data-'), 'data.json');
   fs.writeFileSync(f, content);
   return f;
+}
+
+// --- --self: the toolkit's own repository gets its Codex copy (#287) ----------
+// This repository runs its own .claude/ prompts in Claude Code. --self writes
+// the same copy a project gets for Codex at the repository root, kept out of
+// git, with a header above the toolkit block that says the files are generated.
+// Each case runs on a throwaway copy of the source with a repository of its own.
+console.log('\n--self: the Codex copy at the repository root (#287)');
+{
+  const SELF_HEADER = '# This is the toolkit\'s own repository';
+  const selfEnv = Object.assign({}, process.env);
+  for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY', 'GIT_PREFIX']) delete selfEnv[k];
+  const gitIn = (cwd, args) => spawnSync('git', args, { cwd, env: selfEnv, encoding: 'utf8' });
+  const selfCopy = (marketplace) => {
+    const c = copyLiveSource();
+    if (marketplace !== null) write(c.root, '.claude-plugin/marketplace.json', marketplace);
+    write(c.root, '.gitignore', read(REPO, '.gitignore'));
+    gitIn(c.root, ['init', '-q']);
+    return c;
+  };
+  const selfBuild = (c) => runBuild(['--source', c.src, '--out', path.join(c.root, 'plugin'), '--self'], c.root);
+  const count = (hay, needle) => hay.split(needle).length - 1;
+
+  const own = selfCopy(read(REPO, '.claude-plugin/marketplace.json'));
+  const first = selfBuild(own);
+  const said = first.stdout + first.stderr;
+  const wrote = ['.agents/skills/explore/SKILL.md', '.agents/tk/manifest.json', '.codex/agents/audit-skeptic.toml', '.codex/config.toml', 'AGENTS.md'].filter(r => !exists(own.root, r));
+  check('287: --self writes the Codex copy at the repository root',
+    first.status === 0 && wrote.length === 0 && exists(own.root, 'plugin/agents-layout/tk/manifest.json')
+      && !exists(own.root, '.gemini') && !exists(own.root, '.agents/agents') && said.includes('Toolkit copy for codex'),
+    'exit ' + first.status + '; missing: ' + wrote.join(', ') + '; ' + said.slice(-300));
+
+  // Every path it wrote is ignored, and the ignore file itself was not touched.
+  const loose = gitIn(own.root, ['status', '--porcelain', '--untracked-files=all', '--', '.agents', '.codex', 'AGENTS.md']);
+  check('287: every path --self writes is ignored by git',
+    first.status === 0 && loose.status === 0 && loose.stdout.trim() === '' && exists(own.root, 'AGENTS.md') && read(own.root, '.gitignore') === read(REPO, '.gitignore'),
+    'exit ' + first.status + '; not ignored: ' + loose.stdout.trim().split('\n').slice(0, 4).join(' | ') + '; .gitignore ' + (read(own.root, '.gitignore') === read(REPO, '.gitignore') ? 'unchanged' : 'changed'));
+
+  // A file edited by hand is kept and named; the header is there once, above
+  // the block, after the first run and after the rerun.
+  const agentsFirst = exists(own.root, 'AGENTS.md') ? read(own.root, 'AGENTS.md') : '';
+  const edited = '.agents/skills/explore/SKILL.md';
+  if (exists(own.root, edited)) fs.appendFileSync(path.join(own.root, edited), '\nA line added by hand.\n');
+  const again = selfBuild(own);
+  const saidAgain = again.stdout + again.stderr;
+  check('287: --self keeps a file edited by hand and names it',
+    again.status === 0 && exists(own.root, edited) && read(own.root, edited).endsWith('\nA line added by hand.\n')
+      && /kept as they are[^\n]*\.agents\/skills\/explore\/SKILL\.md/.test(saidAgain),
+    'exit ' + again.status + '; ' + saidAgain.slice(-300));
+  const agentsAgain = exists(own.root, 'AGENTS.md') ? read(own.root, 'AGENTS.md') : '';
+  check('287: --self writes the header above the toolkit block once, and a rerun leaves one',
+    agentsFirst.startsWith(SELF_HEADER + '\n\n') && count(agentsFirst, SELF_HEADER) === 1 && agentsFirst.indexOf(SELF_HEADER) < agentsFirst.indexOf('<!-- tk:begin -->')
+      && agentsFirst.includes('ask the user to run `node scripts/build-plugin.js --self` in their own terminal')
+      && agentsAgain === agentsFirst,
+    'first ' + JSON.stringify(agentsFirst.slice(0, 120)) + '; headers after the rerun: ' + count(agentsAgain, SELF_HEADER));
+
+  // Setup never writes an older copy over a newer one. The maintainer build
+  // does: its copy follows the source in this working copy, so a copy a newer
+  // source left behind (a switch back to an older branch) is rewritten.
+  const ownManifest = '.agents/tk/manifest.json';
+  const builtManifest = exists(own.root, ownManifest) ? read(own.root, ownManifest) : '';
+  const helper = '.codex/agents/audit-skeptic.toml';
+  if (builtManifest) {
+    const newer = JSON.parse(builtManifest);
+    newer.version = '99.0.0';
+    fs.writeFileSync(path.join(own.root, ownManifest), JSON.stringify(newer, null, 2) + '\n');
+  }
+  if (exists(own.root, helper)) fs.rmSync(path.join(own.root, helper));
+  const overNewer = selfBuild(own);
+  check('287: --self rewrites its copy even when the one on disk names a newer version',
+    builtManifest !== '' && overNewer.status === 0 && exists(own.root, helper) && read(own.root, ownManifest) === builtManifest,
+    'exit ' + overNewer.status + '; ' + (overNewer.stdout + overNewer.stderr).slice(-300));
+
+  // Not the toolkit's own repository: no marketplace file, or one that names
+  // another plugin. Nothing is written, plugin/ included.
+  const refusals = [['no marketplace file', null], ['another plugin', JSON.stringify({ name: 'other', plugins: [{ name: 'other', source: './plugin' }] })]].map(([label, m]) => {
+    const c = selfCopy(m);
+    const r = selfBuild(c);
+    const left = ['.agents', '.codex', 'AGENTS.md', 'plugin'].filter(p => exists(c.root, p));
+    return r.status === 1 && left.length === 0 && /not the toolkit's own repository/.test(r.stderr) ? null : label + ': exit ' + r.status + ', wrote ' + (left.join(', ') || 'nothing') + ', ' + r.stderr.slice(-160);
+  }).filter(Boolean);
+  check('287: --self refuses in a project that is not the toolkit\'s own repository', refusals.length === 0, refusals.join(' | '));
 }
 
 // Temp paths are removed by the exit handler registered at the top.

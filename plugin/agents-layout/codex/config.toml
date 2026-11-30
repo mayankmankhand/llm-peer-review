@@ -1,0 +1,32 @@
+# The LLM Peer Review toolkit's permissions for Codex. The plugin's setup command
+# in Claude Code wrote this file into this copy of the project and keeps it out
+# of git. Codex reads it only in a project you have trusted in Codex.
+#
+# Codex's built-in workspace sandbox refuses every write inside .git, so no
+# checkpoint can be saved. This profile keeps every command inside the sandbox
+# and lets git's own storage be written, while its hooks and its settings file
+# stay locked.
+#
+# It is looser than Codex's default and not airtight. A command in the sandbox
+# can still write git's pointer file (.git/commondir), which makes git take its
+# settings and hooks from another folder at the next git command you run
+# yourself. Locking that file as well stops every checkpoint (measured on Codex
+# 0.172.0). Without this file Codex cannot save a checkpoint by itself.
+#
+# It is not saved in git because in a side copy (a git worktree) .git is a file,
+# and the two locked paths below then stop Codex's sandbox from starting.
+default_permissions = "tk"
+
+[permissions.tk]
+extends = ":workspace"
+
+[permissions.tk.filesystem.":workspace_roots"]
+".git" = "write"
+".git/hooks" = "read"
+".git/config" = "read"
+
+# The toolkit starts its helpers one at a time and closes each when its answer
+# is saved. Codex counts a finished helper as open until it is closed, and one
+# review starts more than a dozen, so the cap on open helpers is raised.
+[agents]
+max_concurrent_threads_per_session = 32

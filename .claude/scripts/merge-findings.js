@@ -346,7 +346,10 @@ const lineCount = (text) => (text.length === 0 ? 0 : text.split('\n').length - (
 // git inside the root, never through a shell: the path and the commit are
 // arguments, so nothing a finding carries can reach a shell.
 function git(root, args) {
-  const r = spawnSync('git', ['-C', root].concat(args), { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  // stdin is named, never left a pipe: a sandbox that blocks socket pairs
+  // (Codex's, measured 2026-11-29) refuses such a start, and every check
+  // below would read the refusal as a file that is not there.
+  const r = spawnSync('git', ['-C', root].concat(args), { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
   return r.error ? { status: -1, stdout: '' } : { status: r.status, stdout: r.stdout || '' };
 }
 function citationCheck(file, opts) {

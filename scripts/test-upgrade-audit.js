@@ -111,7 +111,8 @@
 // always exits 0, and C-7's receipt without its stamp half, plus a conventions
 // file without C-9 to C-11's every-upgrade bullets, each fail the check that
 // guards it. The offered-rows block must stay byte-identical to the one in
-// setup-project.js.
+// setup-project.js, and so must the copy-for-other-agents block (issue #287),
+// whose --stamp refresh is checked in section 7.
 //
 //   node scripts/test-upgrade-audit.js [--part <k>/4 [--tally <file>]]
 //
@@ -2241,6 +2242,45 @@ if (OWN('7')) {
 st = spawnSync('node', stampWithRows([SCRIPT, '--project', STAMP, '--plugin-root', PLUGIN, '--stamp']), { encoding: 'utf8' });
 check('--stamp refuses to lower a newer auditedVersion: one line, exit 0, nothing written', st.status === 0 && read(path.join(STAMP, '.claude', '.toolkit-state.json')) === NEWER && /not stamping/.test(st.stderr) && outLines(st.stderr).length === 1 && st.stdout === '', st.stderr);
 }
+if (OWN('7')) {
+{
+  // Issue #287: the toolkit copy for other agents follows the stamp. The plugin
+  // root's agents-layout/ is the one the build wrote at 7.1.0. The project
+  // chose Codex and holds an older copy: the explore skill as the last copy
+  // wrote it (its hash in the project's manifest), a Codex helper edited here,
+  // and an AGENTS.md of its own with no toolkit block yet.
+  const LAYOUT = path.join(PLUGIN, 'agents-layout');
+  const layoutManifest = JSON.parse(read(path.join(LAYOUT, 'tk', 'manifest.json')));
+  const skill = layoutManifest.files['skills/explore/SKILL.md'];
+  const [codexRel, codex] = Object.entries(layoutManifest.files).find(([, e]) => e.tool === 'codex');
+  const proj = path.join(TMP, 'stamp-agents');
+  const ownAgents = '# Our project\n\nOur own notes for agents.\n';
+  const oldSkill = '---\nname: explore\ndescription: an older copy\n---\n';
+  const oldFiles = Object.assign({}, layoutManifest.files, { 'skills/explore/SKILL.md': Object.assign({}, skill, { sha256: crypto.createHash('sha256').update(oldSkill).digest('hex') }) });
+  write(proj, '.claude/.toolkit-state.json', JSON.stringify({ version: '7.0.0', auditedVersion: '7.0.0', path: 'plugin', agents: ['codex'] }));
+  write(proj, '.agents/tk/manifest.json', JSON.stringify({ version: '7.0.0', files: oldFiles }, null, 2) + '\n');
+  write(proj, skill.path, oldSkill);
+  write(proj, codex.path, read(path.join(LAYOUT, codexRel)) + '# edited here\n');
+  write(proj, 'AGENTS.md', ownAgents);
+  const sa = spawnSync('node', stampWithRows([SCRIPT, '--project', proj, '--plugin-root', PLUGIN, '--stamp']), { encoding: 'utf8' });
+  const agentsText = read(path.join(proj, 'AGENTS.md'));
+  check('287: --stamp rewrites the toolkit copy for the agents the state file records: the last copy\'s file is replaced, a new one written, the AGENTS.md block appended to the project\'s own text',
+    sa.status === 0 && read(path.join(proj, skill.path)) === read(path.join(LAYOUT, 'skills', 'explore', 'SKILL.md'))
+    && fs.existsSync(path.join(proj, '.agents', 'skills', 'review', 'SKILL.md'))
+    && agentsText.startsWith(ownAgents + '\n<!-- tk:begin -->') && agentsText.trimEnd().endsWith('<!-- tk:end -->')
+    && read(path.join(proj, '.agents', 'tk', 'manifest.json')) === read(path.join(LAYOUT, 'tk', 'manifest.json'))
+    && JSON.parse(read(path.join(proj, '.agents', 'tk', 'version.json'))).version === '7.1.0', sa.stderr);
+  check('287: --stamp keeps the helper edited here, writes nothing for a tool not chosen, and says both on stderr',
+    read(path.join(proj, codex.path)).endsWith('# edited here\n') && !fs.existsSync(path.join(proj, '.gemini')) && !fs.existsSync(path.join(proj, '.agents', 'agents')) && !fs.existsSync(path.join(proj, 'GEMINI.md'))
+    && /upgrade-audit: Toolkit copy for codex \(toolkit 7\.1\.0\), as the state file records:/.test(sa.stderr)
+    && new RegExp('upgrade-audit: +kept as they are[^\\n]*' + codex.path.split('.').join('\\.')).test(sa.stderr)
+    && /upgrade-audit: +written \(\d+, with \.agents\/tk\/manifest\.json recording them\):/.test(sa.stderr), sa.stderr);
+  const none = path.join(TMP, 'stamp-agents-none');
+  write(none, '.claude/.toolkit-state.json', JSON.stringify({ version: '7.0.0', auditedVersion: '7.0.0', path: 'plugin', agents: [] }));
+  const sn = spawnSync('node', stampWithRows([SCRIPT, '--project', none, '--plugin-root', PLUGIN, '--stamp']), { encoding: 'utf8' });
+  check('287: --stamp writes no toolkit copy and no copy line when the state file records none', sn.status === 0 && !fs.existsSync(path.join(none, '.agents')) && !fs.existsSync(path.join(none, 'AGENTS.md')) && !/Toolkit copy/.test(sn.stderr), sn.stderr);
+}
+}
 if (OWN('7b')) {
 
 // --- 7b. C-7 compares the rules text, not only the stamp (review fix R4) ----------------
@@ -2617,6 +2657,9 @@ console.log('\n9. copies of shared code match their sources');
 const OFFERED_OPEN = '// >>> offered permission rows (issue #180) >>>';
 const OFFERED_CLOSE = '// <<< offered permission rows <<<';
 const offeredBlock = (text) => { const a = text.indexOf(OFFERED_OPEN); const b = text.indexOf(OFFERED_CLOSE); return a < 0 || b < a || text.indexOf(OFFERED_OPEN, a + 1) >= 0 ? null : text.slice(a, b + OFFERED_CLOSE.length); };
+const LAYOUT_OPEN = '// >>> the toolkit copy for other agents (issue #287) >>>';
+const LAYOUT_CLOSE = '// <<< the toolkit copy for other agents <<<';
+const layoutBlock = (text) => { const a = text.indexOf(LAYOUT_OPEN); const b = text.indexOf(LAYOUT_CLOSE); return a < 0 || b < a || text.indexOf(LAYOUT_OPEN, a + 1) >= 0 || text.indexOf(LAYOUT_CLOSE, b + 1) >= 0 ? null : text.slice(a, b + LAYOUT_CLOSE.length); };
 if (OWN('9')) {
 {
   const block = read(path.join(REPO, '.claude', 'scripts', 'session-start.js')).replace(/\r\n/g, '\n');
@@ -2637,6 +2680,11 @@ if (OWN('9')) {
   check('the offered-rows block, markers included, is byte for byte the one in setup-project.js (issue #180)', auditBlock !== null && setupBlock !== null && auditBlock === setupBlock && /function permissionRowKey\(/.test(auditBlock) && /function readOfferedRows\(/.test(auditBlock), auditBlock === null ? 'no block in upgrade-audit.js' : setupBlock === null ? 'no block in setup-project.js' : 'the copies differ');
   const drift = mutant('block-drift', 'const OFFERED_ROWS_VERSION = 1;', 'const OFFERED_ROWS_VERSION = 1; ');
   check('  a copy with one byte added inside the block fails that comparison', drift.applied && offeredBlock(read(drift.path)) !== setupBlock);
+  const auditLayout = layoutBlock(read(SCRIPT));
+  const setupLayout = layoutBlock(setupText);
+  check('the copy-for-other-agents block, markers included, is byte for byte the one in setup-project.js (issue #287)', auditLayout !== null && setupLayout !== null && auditLayout === setupLayout && /function planAgentsLayout\(/.test(auditLayout) && /function applyAgentsLayout\(/.test(auditLayout) && /function agentsLayoutReport\(/.test(auditLayout), auditLayout === null ? 'no block in upgrade-audit.js' : setupLayout === null ? 'no block in setup-project.js' : 'the copies differ');
+  const layoutDrift = mutant('layout-drift', "const LAYOUT_DIR = 'agents-layout';", "const LAYOUT_DIR = 'agents-layout'; ");
+  check('  a copy with one byte added inside that block fails that comparison', layoutDrift.applied && layoutBlock(read(layoutDrift.path)) !== setupLayout);
 }
 }
 if (OWN('7d')) {

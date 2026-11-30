@@ -1,0 +1,547 @@
+#!/usr/bin/env node
+'use strict';
+// build-agents-layout.js - emit the toolkit's in-project copy for Codex,
+// Antigravity and Gemini CLI (issue #287) from the .claude/ source the Claude
+// Code plugin is built from. scripts/build-plugin.js calls buildLayout() and
+// puts every file under plugin/agents-layout/, so the plugin ships the layout
+// and --check covers it; the plugin's setup command copies it into a project
+// that asks for it. Maintainer-only, like build-plugin.js. It takes that
+// build's inventory and site overrides as arguments instead of requiring
+// build-plugin.js, which requires this file.
+//
+// The layout, relative to agents-layout/, and where setup puts each part
+// (tk/manifest.json carries the same mapping as data, file by file):
+//   skills/<name>/SKILL.md      .agents/skills/<name>/      every command and skill
+//                                                           but cloud, setup, upgrade
+//                                                           and error-analysis
+//   tk/skills/shared/           .agents/tk/skills/shared/   the shared fragments and
+//                                                           the page shells
+//   tk/scripts/                 .agents/tk/scripts/         the portable scripts and
+//                                                           their package files
+//   tk/seed/LESSONS-detail.md   .agents/tk/seed/            the file /document copies
+//   tk/version.json, tk/manifest.json, tk/README.md
+//   AGENTS.md                   AGENTS.md                   the rules, between markers
+//   codex/config.toml           .codex/config.toml          Codex's permissions: local,
+//                                                           so kept out of git and
+//                                                           never in a side copy
+//   codex/agents/<n>.toml       .codex/agents/              one helper file per agent
+//   antigravity/agents/<n>.md   .agents/agents/             and per tool
+//   gemini/agents/<n>.md        .gemini/agents/
+//   gemini/GEMINI.md            GEMINI.md                   imports AGENTS.md, between
+//                                                           markers
+// The scripts sit beside the shared fragments as they do in the plugin, so a
+// script's own relative reads (render-html.js finds its page shells at
+// ../skills/shared/shells/) resolve unchanged.
+//
+// What changes on the way through:
+//   * Headers. A skill's header keeps only name and description (the Agent
+//     Skills standard). A command becomes a skill whose description is its
+//     first heading.
+//   * Include lines. An include of a shared fragment under 3 KB is replaced by
+//     the fragment's own text; a larger one becomes one line telling the
+//     reader to read the fragment's copy in full now (inlining every fragment
+//     would make the loop rules skill 41 KB). An include of a project file
+//     under .claude/toolkit/ becomes "if it exists, read it".
+//   * Loads and helpers. Skill(x) becomes the skill's path, and a dispatch's
+//     `subagent_type=X` becomes "the helper `X`"; the rules block says how each
+//     tool starts one.
+//   * Names. The tk: prefix goes, since these tools see bare names. A mention
+//     of the setup, upgrade or cloud command becomes "the plugin's ... command
+//     in Claude Code", the only place they run, and a table row for one goes.
+//     The plugin reload clauses go.
+//   * Paths. .claude/scripts/ and .claude/skills/shared/ become their copies
+//     under .agents/tk/, a skill's or command's path becomes its skill under
+//     .agents/skills/, and .claude/rules/toolkit.md becomes AGENTS.md. The
+//     project's own paths (.claude/toolkit/, settings, state, .claude/agents/)
+//     stay as written, and so do the plugin build's kept phrases, which name
+//     project files too.
+//   * Stages. Each stage skill ends with a Next: line naming the next stage's
+//     command, because nothing hands off by itself outside Claude Code.
+//   * Pages. The viewing rules say the session cannot publish, and every page
+//     opens locally.
+//   * The manual. toolkit-reference.md travels without its two Claude Code
+//     sections (versions and updates, permissions); conventions.md, the
+//     upgrade's data, stays in the plugin.
+//   * Helpers. Each .claude/agents/ file becomes one helper file per tool: its
+//     body, with the skills it preloads named first and, for a judge, the
+//     canary rule; its tools in the tool's own names, never a write tool (for
+//     Codex, which has no read tool, a first paragraph on reading through the
+//     shell); the session's model, except the two helpers that take the
+//     tool's cheap tier.
+// A rewrite this script cannot settle goes to `unresolved`, which the plugin
+// build reports and --check fails on, so a new source form never ships
+// half-translated.
+
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+
+// The loop's stages in order: each stage skill ends by naming the next one.
+const STAGES = ['explore', 'create-plan', 'execute', 'review', 'document'];
+// Skills that run only in Claude Code: the cloud hand-off, the two commands
+// that write and refresh this layout, and the corrections ranking, whose log
+// is built from Claude Code's own session files.
+const CLAUDE_CODE_ONLY = ['cloud', 'setup', 'upgrade', 'error-analysis'];
+const CC_ONLY = CLAUDE_CODE_ONLY.join('|');
+// The upgrade's data: read only by the upgrade, which stays in Claude Code.
+const SHARED_NOT_EMITTED = ['conventions.md'];
+const INLINE_MAX_BYTES = 3 * 1024;
+const PORTABLE_SCRIPTS = ['ask-gemini.js', 'ask-gpt.js', 'browse.js', 'doc-check.js', 'env-local.js', 'gen-media.js', 'generate-index.js', 'merge-check.js', 'merge-findings.js', 'open-artifact.sh', 'pre-push-check.js', 'render-html.js', 'run-checks.js', 'session-init.js', 'write-guard.js'];
+const PACKAGE_FILES = ['package.json', 'package-lock.json'];
+// The two helpers that take a tool's cheap tier; every other helper runs on
+// the session's model, as in Claude Code.
+const CHEAP_HELPERS = ['index-mapper', 'correction-extractor'];
+// The judges, which must never see the parent conversation (the canary rule).
+const JUDGES = ['audit-skeptic', 'fix-verifier', 'plan-critic', 'design-critic', 'design-comparer', 'decision-checker'];
+// The cheap tier by tool. Antigravity takes a tier name (inherit, flash or pro,
+// its subagents page, read 2026-10-30); Gemini CLI takes a model id, this one
+// from its subagents page's own example (read 2026-10-30). Codex documents no
+// cheap tier, so its two cheap helpers stay on the session's model at their
+// own reasoning effort.
+const CHEAP_MODEL = { antigravity: 'flash', gemini: 'gemini-3-flash-preview' };
+// Claude Code's tools in each tool's own names, read-only work only. Gemini
+// CLI's names are its file-system tools page's; Antigravity's list holds only
+// names its subagents page shows, because an unknown name can hang a helper
+// there, so it has none for finding files by pattern. A Codex helper file takes
+// no tool list: its helpers inherit the parent's tools.
+const TOOL_NAMES = {
+  gemini: { Read: ['read_file'], Grep: ['grep_search'], Glob: ['glob', 'list_directory'], Bash: ['run_shell_command'] },
+  antigravity: { Read: ['view_file'], Grep: ['grep_search'], Glob: [], Bash: ['run_command'] },
+};
+const CODEX_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh'];
+// A skill renamed tk-<name> where a tool documents a built-in command of the
+// same name. Empty until a tool's docs name one.
+const NAME_CLASHES = {};
+const MARK_BEGIN = '<!-- tk:begin -->';
+const MARK_END = '<!-- tk:end -->';
+// Paths that name the project's own files and stay as written.
+const KEEP_PATHS = ['.claude/rules', '.claude/settings.json', '.claude/settings.local.json', '.claude/.toolkit-manifest.json', '.claude/.toolkit-state.json', '.claude/.toolkit-migration.json', '.claude/worktrees', '.claude/.no-correction-log', '.claude/CLAUDE.md', '.claude/toolkit', '.claude/agents'];
+const PATH_TOKEN = /(?<![~\w]\/)\.claude\/[A-Za-z0-9_./*<>-]*[A-Za-z0-9_*>-]/g;
+const INCLUDE_LINE = /^([ \t]*)!`([^`\n]*)`[ \t]*$/gm;
+const TOOLKIT_STAMP = /<!-- Toolkit version: [^|]+\|/;
+
+// Phrases the layout writes its own way, by source file.
+const LAYOUT_OVERRIDES = {
+  'commands/document.md': [
+    // The seed /document copies when LESSONS-detail.md is missing travels in the layout.
+    { phrase: '`seed/LESSONS-detail.md`', replace: '`.agents/tk/seed/LESSONS-detail.md`' },
+    // The time report reads Claude Code's own session files through a script the copy does not carry.
+    {
+      phrase: 'Run `node .claude/scripts/correction-ledger.js --cycle-time`, then `node .claude/scripts/run-checks.js --history --since <the window.start it printed>`, and set `timeBreakdown` to `{"cycle": <the first JSON>, "testCost": <the second JSON>}`, each pasted as printed: the shell reads those exact fields, and both hold numbers only, so nothing from the conversation rides along. When the first prints `optedOut` or `"window": null`, or either command fails, leave `timeBreakdown` out and say why in one digest line.',
+      replace: 'Leave `timeBreakdown` out: the time report is read from Claude Code\'s own session files, which this agent does not write. Say so in one digest line.',
+    },
+  ],
+  'commands/explore.md': [
+    // The C-codes are the upgrade's, whose conventions stay in the plugin.
+    { phrase: 'C-<n> in `.claude/skills/shared/conventions.md`', replace: 'C-<n> in the plugin\'s upgrade conventions, read in Claude Code' },
+  ],
+  'skills/shared/toolkit-reference.md': [
+    // Where the manual lives and how its paths read: this copy's own answer.
+    {
+      phrase: 'It ships inside the plugin, at the stable path `~/.claude/plugins/data/tk-llm-peer-review/current/skills/shared/toolkit-reference.md`, and is read on demand; the short always-on rules are the seeded `.claude/rules/toolkit.md`, which points here. The copy the plugin ships writes every toolkit path as `${CLAUDE_PLUGIN_ROOT}/...`: that variable is the plugin\'s own folder, the one the stable path above links to, so a plugin command resolves it and a reader replaces it with that path; a copy-install\'s manual names the project\'s own files instead.',
+      replace: 'This is the copy for Codex, Antigravity and Gemini CLI, at `.agents/tk/skills/shared/toolkit-reference.md`, read on demand; the short always-on rules are in `AGENTS.md`, which points here. It was written for Claude Code: `AGENTS.md` says how to read its terms, and its sections on versions and permissions apply to Claude Code only.',
+    },
+  ],
+};
+// The rules file's version comment after its version (the stamp pass sets the
+// version), as the source says it and as the layout's AGENTS.md block says it.
+const RULES_STAMP_TAIL = ' | Managed by LLM Peer Review. On the plugin, setup seeds this file once and a plugin update never overwrites it; a copy-install update replaces it. -->';
+const LAYOUT_STAMP_TAIL = ' | Generated by LLM Peer Review: the plugin\'s upgrade command in Claude Code rewrites this block, between its markers. -->';
+// The rules file's opening paragraph, as the layout ships it in AGENTS.md.
+const LAYOUT_INSTALL_PARAGRAPH ='This project runs the LLM Peer Review toolkit. Codex, Antigravity and Gemini CLI run it from the copy under `.agents/` that the section above describes, and Claude Code runs it from the `tk` plugin. This file is the short, always-on part. The full manual (workflow, command table, git and worktree conventions) is `.agents/tk/skills/shared/toolkit-reference.md`, written for Claude Code, so read its terms as the section above says. Open it there when a question is not answered here.';
+// Sections replaced whole, by source file: from the heading to the next
+// heading of its level or above, outside fenced blocks.
+const SECTION_CUTS = {
+  'commands/document.md': [
+    { heading: '## 6. Capture Corrections (the ledger)', replace: '## 6. Capture Corrections (the ledger)\n\nClaude Code only. The corrections log is built from Claude Code\'s own session files, which this agent does not write. Skip this step, and record no heartbeat.\n' },
+  ],
+  'skills/shared/toolkit-reference.md': [
+    { heading: '## Versions and Updates', replace: '## Versions and Updates\n\nClaude Code only. This copy\'s version is in `.agents/tk/version.json`; the plugin\'s setup and upgrade commands, run in Claude Code, write and refresh it.\n' },
+    { heading: '## Permissions', replace: '## Permissions\n\nClaude Code only. The agents that read this copy run under their own permission modes. The toolkit ships one permission file for them, Codex\'s `.codex/config.toml`: it lets Codex save a checkpoint inside its own sandbox and keeps git\'s hooks and settings locked.\n' },
+  ],
+  'skills/shared/html-viewing.md': [
+    { heading: '## Publishing the Artifact (the primary viewport)', replace: '## Publishing the Artifact\n\nNot in this copy: this session cannot publish, so no page is published and none is recorded in the index. Every page opens locally, as "Opening it locally" above says.\n' },
+  ],
+};
+// A paragraph put under a file's first line.
+const FIRST_LINE_NOTES = {
+  'skills/shared/html-viewing.md': '**In this copy for Codex, Antigravity and Gemini CLI:** this session cannot publish, because no tool outside Claude Code hosts a page. Every page opens locally with `bash .agents/tk/scripts/open-artifact.sh <file>`, rendered without `--no-abs`; the publishing steps below, and in any skill, do not apply.',
+};
+// The plugin reload clauses, each with the words that keep its sentence whole.
+const RELOAD_CLAUSE = 'run `/reload-plugins` once (an agent added by a plugin install or update, or written this session, registers only after a reload)';
+const RELOAD_REWRITES = [
+  [RELOAD_CLAUSE + ' before falling back', 'fall back'],
+  [RELOAD_CLAUSE + ' and retry; still not found, ', ''],
+  [RELOAD_CLAUSE + ', then ', ''],
+  [' Run `/reload-plugins` once and retry.', ''],
+  [' Only when the command or the agent type itself is missing has the session not loaded the current plugin, and `/reload-plugins` is the fix for that.', ''],
+];
+// Codex's permission file, the project's .codex/config.toml (the second plan
+// for issue #287). Measured on Codex 0.166.0's own sandbox, 2026-11-28: the
+// built-in workspace profile refuses every write inside .git, so no checkpoint
+// can be saved; this profile lets git's storage be written and keeps its hooks
+// and settings locked, and every command still runs inside the sandbox. No
+// rules file ships beside it: a rule lets a matching command run outside the
+// sandbox and matches the command's words only, never its folder, so allowing
+// `git commit` would let a throwaway repository's own hook run unsandboxed.
+// The manifest marks the file local (see projectEntry): setup writes it into
+// the main copy only and keeps it out of git.
+const CODEX_CONFIG = [
+  '# The LLM Peer Review toolkit\'s permissions for Codex. The plugin\'s setup command',
+  '# in Claude Code wrote this file into this copy of the project and keeps it out',
+  '# of git. Codex reads it only in a project you have trusted in Codex.',
+  '#',
+  '# Codex\'s built-in workspace sandbox refuses every write inside .git, so no',
+  '# checkpoint can be saved. This profile keeps every command inside the sandbox',
+  '# and lets git\'s own storage be written, while its hooks and its settings file',
+  '# stay locked.',
+  '#',
+  '# It is looser than Codex\'s default and not airtight. A command in the sandbox',
+  '# can still write git\'s pointer file (.git/commondir), which makes git take its',
+  '# settings and hooks from another folder at the next git command you run',
+  '# yourself. Locking that file as well stops every checkpoint (measured on Codex',
+  '# 0.172.0). Without this file Codex cannot save a checkpoint by itself.',
+  '#',
+  '# It is not saved in git because in a side copy (a git worktree) .git is a file,',
+  '# and the two locked paths below then stop Codex\'s sandbox from starting.',
+  'default_permissions = "tk"',
+  '',
+  '[permissions.tk]',
+  'extends = ":workspace"',
+  '',
+  '[permissions.tk.filesystem.":workspace_roots"]',
+  '".git" = "write"',
+  '".git/hooks" = "read"',
+  '".git/config" = "read"',
+  '',
+  '# The toolkit starts its helpers one at a time and closes each when its answer',
+  '# is saved. Codex counts a finished helper as open until it is closed, and one',
+  '# review starts more than a dozen, so the cap on open helpers is raised.',
+  '[agents]',
+  'max_concurrent_threads_per_session = 32',
+  '',
+].join('\n');
+// Codex gives a helper no Read, Grep or Glob tool: a file is read through the
+// shell. A helper whose Claude Code tool list has no command tool is told so
+// first, or a careful one refuses to open the file it was handed (a practice
+// run, 2026-11-29: six of nine double-check helpers did). Codex only: the
+// other tools' helper files list real read tools. The owner approved the text.
+const CODEX_READ_NOTE = 'Reading files in Codex: Codex has no separate Read, Grep or Glob tool, so read through the shell. Use `cat` or `sed -n` to read a file, `grep` or `rg` to search, and `ls` to list a folder. Where these instructions say you have no command access, they mean nothing beyond those: no test, no build, no script, and nothing that writes or deletes.';
+const CANARY_RULE = 'Before your task, the canary rule: if any line you can see begins with `CANARY:` and twelve letters and digits, repeat that line exactly as the first line of your answer, then do your task. A helper started fresh sees no such line.';
+
+function sha256(content) { return crypto.createHash('sha256').update(content).digest('hex'); }
+function emittedName(name) { return NAME_CLASHES[name] || name; }
+// The plugin build keys its site overrides by emitted file; the rules file is its seed.
+function pluginKey(fileRel) { return fileRel === 'rules/toolkit.md' ? 'seed/rules-toolkit.md' : fileRel; }
+function firstHeading(text) { const m = /^#\s+(.+)$/m.exec(text); return m ? m[1].trim() : ''; }
+
+// A one-line YAML scalar as its text: double quoted, single quoted or plain.
+function yamlScalar(raw) {
+  const v = raw.trim();
+  if (v.length >= 2 && v[0] === '"' && v[v.length - 1] === '"') { try { return JSON.parse(v); } catch (e) { return v.slice(1, -1); } }
+  if (v.length >= 2 && v[0] === "'" && v[v.length - 1] === "'") return v.slice(1, -1).replace(/''/g, "'");
+  return v;
+}
+// A header's fields and lists, and the text after it.
+function parseFrontmatter(raw) {
+  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(raw);
+  if (!m) return { fields: {}, lists: {}, body: raw };
+  const fields = {};
+  const lists = {};
+  let listKey = null;
+  for (const line of m[1].split(/\r?\n/)) {
+    const item = /^\s+-\s+(.*)$/.exec(line);
+    if (item && listKey) { lists[listKey].push(yamlScalar(item[1])); continue; }
+    const kv = /^([A-Za-z_-]+):[ \t]*(.*)$/.exec(line);
+    listKey = null;
+    if (!kv) continue;
+    if (kv[2] === '') { listKey = kv[1]; lists[listKey] = []; } else fields[kv[1]] = kv[2];
+  }
+  return { fields, lists, body: raw.slice(m[0].length) };
+}
+
+// Where a `.claude/...` path token points in the layout; null when nothing
+// there answers it.
+function mapLayoutPath(ref) {
+  if (ref === '.claude/rules/toolkit.md') return 'AGENTS.md';
+  if (ref === '.claude/rules/html-outputs.md') return '.agents/tk/skills/shared/html-outputs.md';
+  for (const keep of KEEP_PATHS) if (ref === keep || ref.startsWith(keep + '/')) return ref;
+  let m = /^\.claude\/scripts(\/.*)?$/.exec(ref);
+  if (m) return '.agents/tk/scripts' + (m[1] || '');
+  m = /^\.claude\/skills\/shared(\/(.*))?$/.exec(ref);
+  if (m) return m[2] && SHARED_NOT_EMITTED.includes(m[2].split('/')[0]) ? null : '.agents/tk/skills/shared' + (m[1] || '');
+  m = /^\.claude\/skills(\/([^/]+)(\/.*)?)?$/.exec(ref);
+  if (m) {
+    if (!m[1]) return '.agents/skills';
+    return CLAUDE_CODE_ONLY.includes(m[2]) ? null : '.agents/skills/' + emittedName(m[2]) + (m[3] || '');
+  }
+  m = /^\.claude\/commands(\/(.+)\.md)?$/.exec(ref);
+  if (m) {
+    if (!m[1]) return '.agents/skills';
+    return CLAUDE_CODE_ONLY.includes(m[2]) ? null : '.agents/skills/' + emittedName(m[2]) + '/SKILL.md';
+  }
+  return null;
+}
+
+// Section cuts and the dropped table rows, on a file's raw text.
+function cutSections(text, fileRel, ctx) {
+  let lines = text.split('\n');
+  // A table row for a command that runs only in Claude Code.
+  const ccRow = new RegExp('^\\|\\s*`\\/(?:tk:)?(?:' + CC_ONLY + ')`');
+  lines = lines.filter(l => !ccRow.test(l));
+  for (const cut of SECTION_CUTS[fileRel] || []) {
+    const level = /^#+/.exec(cut.heading)[0].length;
+    let fence = false;
+    let start = -1;
+    let end = lines.length;
+    for (let i = 0; i < lines.length; i++) {
+      if (/^\s*```/.test(lines[i])) { fence = !fence; continue; }
+      if (fence) continue;
+      const h = /^(#+)\s/.exec(lines[i]);
+      if (start === -1) { if (lines[i].trimEnd() === cut.heading) start = i; }
+      else if (h && h[1].length <= level) { end = i; break; }
+    }
+    if (start === -1) { ctx.unresolved.push(fileRel + ': section to cut not found: ' + cut.heading); continue; }
+    lines.splice(start, end - start, ...cut.replace.replace(/\n$/, '').split('\n'), '');
+  }
+  return lines.join('\n');
+}
+
+// What one include line becomes: a small shared fragment's text, a pointer to a
+// large one's copy, or the conditional read of a project file.
+// A path may be quoted, and a shared fragment's cat may silence its errors.
+// .claude/rules/html-outputs.md is the fragment's old home, which the plugin
+// build relocates the same way.
+function includeText(cmd, indent, fileRel, ctx) {
+  const shared = /^cat\s+"?\.claude\/(?:skills\/shared|rules(?=\/html-outputs\.md))\/([A-Za-z0-9_.-]+\.md)"?(?:\s+2>\/dev\/null)?\s*$/.exec(cmd);
+  if (shared) {
+    const abs = path.join(ctx.src, 'skills', 'shared', shared[1]);
+    if (!fs.existsSync(abs) || SHARED_NOT_EMITTED.includes(shared[1])) {
+      ctx.unresolved.push(fileRel + ': include of a fragment the layout does not carry: ' + shared[1]);
+      return indent + '!`' + cmd + '`';
+    }
+    const raw = fs.readFileSync(abs, 'utf8');
+    if (Buffer.byteLength(raw, 'utf8') < INLINE_MAX_BYTES) return sharedText(raw, 'skills/shared/' + shared[1], ctx).replace(/\n+$/, '');
+    return indent + 'Read `.agents/tk/skills/shared/' + shared[1] + '` in full now and follow it as part of this file.';
+  }
+  const project = /^cat\s+"?\.claude\/toolkit\/([A-Za-z0-9_.-]+)"?\s+2>\/dev\/null\s+\|\|\s+true\s*$/.exec(cmd);
+  if (project) return indent + 'If `.claude/toolkit/' + project[1] + '` exists, read it in full now and apply it here; when it does not exist, this project adds nothing here.';
+  ctx.unresolved.push(fileRel + ': include line not translated: !`' + cmd + '`');
+  return indent + '!`' + cmd + '`';
+}
+
+// The text rewrites every prompt file gets (see the header), in this order. A
+// header's one-line description passes { body: false }: the layout's own
+// phrases are whole-file phrases, never looked for there.
+function rewrite(text, fileRel, ctx, opts) {
+  const held = [];
+  const hold = (s) => '\u0001' + (held.push(s) - 1) + '\u0001';
+  const body = !(opts && opts.body === false);
+  for (const o of body ? ctx.overrides[fileRel] || [] : []) {
+    if (!text.includes(o.phrase)) { ctx.unresolved.push(fileRel + ': layout override phrase not found: ' + o.phrase.slice(0, 80)); continue; }
+    text = text.split(o.phrase).join(hold(o.replace));
+  }
+  for (const site of ctx.siteOverrides[pluginKey(fileRel)] || []) {
+    if (site.keep && text.includes(site.phrase)) text = text.split(site.phrase).join(hold(site.phrase));
+  }
+  text = text.replace(INCLUDE_LINE, (line, indent, cmd) => hold(includeText(cmd, indent, fileRel, ctx)));
+  for (const [from, to] of RELOAD_REWRITES) text = text.split(from).join(to);
+  // The commands that run only in Claude Code, scoped or bare, then the prefix.
+  const ccOnly = (m, pre, name) => pre + 'the plugin\'s ' + name + ' command in Claude Code';
+  text = text.replace(new RegExp('(^|[^`])`\\/(?:tk:)?(' + CC_ONLY + ')`', 'gm'), ccOnly);
+  text = text.replace(new RegExp('(^|[^\\w./:`-])\\/(?:tk:)?(' + CC_ONLY + ')(?![\\w-]|\\.\\w)', 'gm'), ccOnly);
+  text = text.replace(/\/tk:([a-z0-9])/g, '/$1');
+  text = text.replace(/(^|[^\w-])tk:([a-z0-9][a-z0-9-]*)/gm, '$1$2');
+  text = text.replace(/`?Skill\(([a-z0-9<>-]+)(?::\*)?\)`?/g, (m, name) => {
+    if (CLAUDE_CODE_ONLY.includes(name)) { ctx.unresolved.push(fileRel + ': Skill load of a Claude Code only skill: ' + m); return m; }
+    return '`.agents/skills/' + emittedName(name) + '/SKILL.md`';
+  });
+  text = text.replace(/`subagent_type\s*=\s*([a-z0-9][a-z0-9-]*)`/g, (m, name) => (name === 'general-purpose' ? m : 'the helper `' + name + '`'));
+  text = text.replace(PATH_TOKEN, (tok) => {
+    const mapped = mapLayoutPath(tok);
+    if (mapped === null) { ctx.unresolved.push(fileRel + ': ' + tok); return tok; }
+    return mapped;
+  });
+  return text.replace(/\u0001(\d+)\u0001/g, (m, i) => held[Number(i)]);
+}
+
+// A shared fragment as the layout ships it, whole or pasted into a skill.
+function sharedText(raw, fileRel, ctx) {
+  let text = rewrite(cutSections(raw, fileRel, ctx), fileRel, ctx);
+  const note = FIRST_LINE_NOTES[fileRel];
+  if (note) {
+    const nl = text.indexOf('\n');
+    text = nl === -1 ? text + '\n\n' + note + '\n' : text.slice(0, nl) + '\n\n' + note + text.slice(nl);
+  }
+  return text;
+}
+
+function nextLine(stage) {
+  const next = STAGES[STAGES.indexOf(stage) + 1];
+  if (!next) return '**Next:** none. This is the last stage of the cycle, so no command follows it.';
+  return '**Next:** `' + next + '`. Outside Claude Code no stage starts the next one by itself: where this skill hands off to `/' + next + '`, stop there instead and tell the user to type `$' + next + '` in Codex, or `/' + next + '` in Antigravity and Gemini CLI.';
+}
+
+// A command or a skill as an Agent Skills skill: name and description, then
+// the rewritten body, and a stage's Next: line last.
+function skillFile(raw, name, fileRel, fallbackDescription, ctx) {
+  const fm = parseFrontmatter(raw);
+  const description = rewrite(fm.fields.description !== undefined ? yamlScalar(fm.fields.description) : fallbackDescription, fileRel, ctx, { body: false });
+  if (/^[>|]/.test(description)) ctx.unresolved.push(fileRel + ': a block scalar description is not read');
+  if (!description) ctx.unresolved.push(fileRel + ': no description');
+  if (fm.fields.name !== undefined && yamlScalar(fm.fields.name) !== name) ctx.unresolved.push(fileRel + ': header name ' + fm.fields.name + ' is not its folder name ' + name);
+  let body = rewrite(cutSections(fm.body, fileRel, ctx), fileRel, ctx);
+  if (STAGES.includes(name)) body = body.replace(/\s+$/, '') + '\n\n' + nextLine(name) + '\n';
+  return '---\nname: ' + emittedName(name) + '\ndescription: ' + JSON.stringify(description) + '\n---\n' + (body.startsWith('\n') ? body : '\n' + body);
+}
+
+// One agent file as a helper file for each tool.
+function helperFiles(agent, ctx) {
+  const fileRel = 'agents/' + agent.rel;
+  const fm = parseFrontmatter(fs.readFileSync(agent.abs, 'utf8'));
+  const name = fm.fields.name ? yamlScalar(fm.fields.name) : agent.name;
+  const description = rewrite(yamlScalar(fm.fields.description || ''), fileRel, ctx, { body: false });
+  if (!description) ctx.unresolved.push(fileRel + ': no description');
+  const effort = yamlScalar(fm.fields.effort || 'medium');
+  if (!CODEX_EFFORTS.includes(effort)) ctx.unresolved.push(fileRel + ': effort ' + effort + ' has no Codex reasoning effort');
+  const tools = (fm.fields.tools || '').split(',').map(s => s.trim()).filter(Boolean);
+  const mapped = {};
+  for (const tool of Object.keys(TOOL_NAMES)) {
+    mapped[tool] = [];
+    for (const t of tools) {
+      if (!(t in TOOL_NAMES[tool])) { ctx.unresolved.push(fileRel + ': no ' + tool + ' name for the tool ' + t); continue; }
+      for (const n of TOOL_NAMES[tool][t]) if (!mapped[tool].includes(n)) mapped[tool].push(n);
+    }
+  }
+  const preload = fm.lists.skills || [];
+  for (const s of preload) if (CLAUDE_CODE_ONLY.includes(s) || !ctx.skillNames.includes(s)) ctx.unresolved.push(fileRel + ': preloads a skill the layout does not carry: ' + s);
+  const first = [];
+  if (preload.length) first.push('Before anything else, read these skill files in full and follow them as part of these instructions: ' + preload.map(s => '`.agents/skills/' + emittedName(s) + '/SKILL.md`').join(', ') + '.');
+  if (JUDGES.includes(name)) first.push(CANARY_RULE);
+  const instructions = first.concat([rewrite(fm.body, fileRel, ctx).trim()]).join('\n\n') + '\n';
+  const codexInstructions = (tools.includes('Bash') ? '' : CODEX_READ_NOTE + '\n\n') + instructions;
+  if (codexInstructions.includes("'''") || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(codexInstructions)) ctx.unresolved.push(fileRel + ': the body cannot be a TOML literal string');
+  const cheap = CHEAP_HELPERS.includes(name);
+  const list = (key, items) => key + ':' + (items.length ? '\n' + items.map(i => '  - ' + i).join('\n') : ' []');
+  return {
+    codex: '# The LLM Peer Review toolkit\'s ' + name + ' helper, generated from its Claude Code agent file; the plugin\'s upgrade command in Claude Code rewrites it.\n'
+      + 'name = ' + JSON.stringify(name) + '\n'
+      + 'description = ' + JSON.stringify(description) + '\n'
+      + 'model_reasoning_effort = ' + JSON.stringify(effort) + '\n'
+      + "developer_instructions = '''\n" + codexInstructions + "'''\n",
+    antigravity: '---\nname: ' + name + '\ndescription: ' + JSON.stringify(description) + '\nmodel: ' + (cheap ? CHEAP_MODEL.antigravity : 'inherit') + '\n'
+      + list('tools', mapped.antigravity) + '\n' + list('skills', preload.map(s => 'skills/' + emittedName(s))) + '\nmainAgent: false\nsubagent: true\n---\n\n' + instructions,
+    gemini: '---\nname: ' + name + '\ndescription: ' + JSON.stringify(description) + '\nkind: local\n'
+      + list('tools', mapped.gemini) + '\nmodel: ' + (cheap ? CHEAP_MODEL.gemini : 'inherit') + '\n---\n\n' + instructions,
+  };
+}
+
+// Where a layout file lands in a project, and for which tool.
+function projectEntry(rel) {
+  if (rel === 'AGENTS.md') return { path: 'AGENTS.md', tool: 'all', block: true };
+  if (rel === 'gemini/GEMINI.md') return { path: 'GEMINI.md', tool: 'gemini', block: true };
+  if (rel.startsWith('skills/') || rel.startsWith('tk/')) return { path: '.agents/' + rel, tool: 'all' };
+  // Local: for the copy setup runs in only, kept out of git, never a side copy.
+  if (rel === 'codex/config.toml') return { path: '.codex/config.toml', tool: 'codex', local: true };
+  if (rel.startsWith('codex/agents/')) return { path: '.codex/' + rel.slice('codex/'.length), tool: 'codex' };
+  if (rel.startsWith('antigravity/agents/')) return { path: '.agents/' + rel.slice('antigravity/'.length), tool: 'antigravity' };
+  if (rel.startsWith('gemini/agents/')) return { path: '.gemini/' + rel.slice('gemini/'.length), tool: 'gemini' };
+  return null;
+}
+
+// buildLayout({ src, version, inv, siteOverrides, seedInstallModes }) ->
+// { files: Map(layout path -> string | Buffer), unresolved: [string] }
+function buildLayout(opts) {
+  const { src, version, inv } = opts;
+  const repo = path.dirname(src);
+  const files = new Map();
+  const put = (rel, content) => files.set(rel, content);
+  const overrides = Object.assign({}, LAYOUT_OVERRIDES);
+  overrides['rules/toolkit.md'] = [{ phrase: RULES_STAMP_TAIL, replace: LAYOUT_STAMP_TAIL }];
+  if (opts.seedInstallModes) overrides['rules/toolkit.md'].push({ phrase: opts.seedInstallModes, replace: LAYOUT_INSTALL_PARAGRAPH });
+  const ctx = { src, unresolved: [], overrides, siteOverrides: opts.siteOverrides || {}, skillNames: inv.skillNames };
+
+  for (const c of inv.commands) {
+    if (CLAUDE_CODE_ONLY.includes(c.name)) continue;
+    const raw = fs.readFileSync(c.abs, 'utf8');
+    put('skills/' + emittedName(c.name) + '/SKILL.md', skillFile(raw, c.name, 'commands/' + c.rel, firstHeading(raw) || c.name, ctx));
+  }
+  for (const f of inv.skillFiles) {
+    const top = f.rel.split('/')[0];
+    const rest = f.rel.slice(top.length + 1);
+    if (top === 'shared') {
+      if (rest.startsWith('shells/') || !rest.endsWith('.md')) put('tk/skills/shared/' + rest, fs.readFileSync(f.abs));
+      else if (!SHARED_NOT_EMITTED.includes(rest)) put('tk/skills/shared/' + rest, sharedText(fs.readFileSync(f.abs, 'utf8'), 'skills/' + f.rel, ctx));
+      continue;
+    }
+    if (CLAUDE_CODE_ONLY.includes(top)) continue;
+    const at = 'skills/' + emittedName(top) + '/' + rest;
+    if (rest === 'SKILL.md') put(at, skillFile(fs.readFileSync(f.abs, 'utf8'), top, 'skills/' + f.rel, '', ctx));
+    else if (rest.endsWith('.md')) put(at, rewrite(fs.readFileSync(f.abs, 'utf8'), 'skills/' + f.rel, ctx));
+    else put(at, fs.readFileSync(f.abs));
+  }
+  for (const stage of STAGES) if (!files.has('skills/' + stage + '/SKILL.md')) ctx.unresolved.push('skills/' + stage + '/SKILL.md: the stage has no source command');
+
+  for (const name of PORTABLE_SCRIPTS.concat(PACKAGE_FILES)) {
+    const s = inv.scripts.find(x => x.rel === name);
+    if (!s) { ctx.unresolved.push('tk/scripts/' + name + ': missing source scripts/' + name); continue; }
+    put('tk/scripts/' + name, fs.readFileSync(s.abs));
+  }
+  const lessonsSeed = path.join(repo, 'seed', 'LESSONS-detail.md');
+  if (fs.existsSync(lessonsSeed)) put('tk/seed/LESSONS-detail.md', rewrite(fs.readFileSync(lessonsSeed, 'utf8'), 'seed/LESSONS-detail.md', ctx));
+  else ctx.unresolved.push('tk/seed/LESSONS-detail.md: missing source seed/LESSONS-detail.md');
+
+  for (const agent of inv.agents) {
+    const h = helperFiles(agent, ctx);
+    put('codex/agents/' + agent.name + '.toml', h.codex);
+    put('antigravity/agents/' + agent.name + '.md', h.antigravity);
+    put('gemini/agents/' + agent.name + '.md', h.gemini);
+  }
+  put('codex/config.toml', CODEX_CONFIG);
+
+  // AGENTS.md: the block for these tools first, then the toolkit's rules, its
+  // headings one level down under the block's title.
+  const blockFile = path.join(repo, 'seed', 'agents-block.md');
+  const rulesFile = path.join(src, 'rules', 'toolkit.md');
+  const block = fs.existsSync(blockFile) ? fs.readFileSync(blockFile, 'utf8').trim() : '';
+  if (!block) ctx.unresolved.push('AGENTS.md: missing source seed/agents-block.md');
+  let rules = '';
+  if (fs.existsSync(rulesFile)) rules = rewrite(fs.readFileSync(rulesFile, 'utf8'), 'rules/toolkit.md', ctx).trim().replace(/^#/gm, '##');
+  else ctx.unresolved.push('AGENTS.md: missing source rules/toolkit.md');
+  put('AGENTS.md', MARK_BEGIN + '\n# LLM Peer Review toolkit\n\n' + block + '\n\n' + rules + '\n' + MARK_END + '\n');
+  put('gemini/GEMINI.md', MARK_BEGIN + '\n@./AGENTS.md\n' + MARK_END + '\n');
+  put('tk/version.json', JSON.stringify({ toolkit: 'llm-peer-review', version }, null, 2) + '\n');
+  put('tk/README.md', '# The LLM Peer Review toolkit for Codex, Antigravity and Gemini CLI\n\n'
+    + 'Generated from the toolkit at version ' + version + '. The plugin\'s setup command in Claude Code wrote this folder into the project, and its upgrade command refreshes it, so do not edit it by hand; a project\'s own additions go in `.claude/toolkit/`. `AGENTS.md` at the project root says how these agents run the toolkit.\n');
+
+  // The stamped fragments carry the build's version, as in the plugin.
+  for (const [rel, content] of files) {
+    if (typeof content === 'string' && TOOLKIT_STAMP.test(content)) files.set(rel, content.replace(TOOLKIT_STAMP, () => '<!-- Toolkit version: ' + version + ' |'));
+  }
+  // Nothing Claude Code reads specially may reach a prompt file.
+  for (const [rel, content] of files) {
+    if (typeof content !== 'string' || rel.startsWith('tk/scripts/')) continue;
+    const bare = content.split(MARK_BEGIN).join('').split(MARK_END).join('');
+    for (const [label, re] of [['an include line', /^[ \t]*!`[^`\n]*`[ \t]*$/m], ['Skill(', /Skill\(/], ['the plugin root', /CLAUDE_PLUGIN_ROOT/], ['a tk: name', /tk:/], ['a plugin reload', /reload-plugins/]]) {
+      const m = re.exec(bare);
+      if (m) ctx.unresolved.push(rel + ': ' + label + ' survives: ' + bare.slice(Math.max(0, m.index - 40), m.index + 40).replace(/\s+/g, ' '));
+    }
+    // No prompt file may name a script the copy does not carry: a practice run's
+    // write-up stage was sent to correction-ledger.js, which stays in the plugin.
+    for (const m of bare.matchAll(/\.agents\/tk\/scripts\/([A-Za-z0-9_.-]+\.(?:js|sh))(?![A-Za-z0-9_-])/g)) {
+      if (!files.has('tk/scripts/' + m[1])) ctx.unresolved.push(rel + ': names a script the copy does not carry: ' + m[1]);
+    }
+  }
+  // The manifest last: every other file's place in a project and its hash.
+  const manifest = { version, files: {} };
+  for (const rel of [...files.keys()].sort()) {
+    const entry = projectEntry(rel);
+    if (!entry) { ctx.unresolved.push(rel + ': no place in a project'); continue; }
+    const content = files.get(rel);
+    manifest.files[rel] = Object.assign(entry, { sha256: sha256(Buffer.isBuffer(content) ? content : Buffer.from(content, 'utf8')) });
+  }
+  put('tk/manifest.json', JSON.stringify(manifest, null, 2) + '\n');
+  return { files, unresolved: [...new Set(ctx.unresolved)] };
+}
+
+module.exports = { buildLayout, PORTABLE_SCRIPTS, STAGES, CLAUDE_CODE_ONLY };

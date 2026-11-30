@@ -40,7 +40,10 @@
 // never when the text differs, and a rerun finds nothing left to raise. Last,
 // it writes the permission rows C-9 offers back as lost into the offered-rows
 // record (see recordLostRowOffers), so none is offered again in this working
-// copy; the audit run itself writes nothing.
+// copy, and, when the state file records other agents chosen in /tk:setup
+// (issue #287), it rewrites the project's toolkit copy for them at the plugin
+// version, the same way a setup rerun does, keeping and naming any file edited
+// here (see refreshAgentsLayout); the audit run itself writes nothing.
 //
 // `--release-notes` (issue #257) prints, as one JSON object, the release-note
 // entries in the audit's own range (after the recorded version, or --from, up
@@ -348,6 +351,198 @@ function fillPluginCache(rows, pluginRoot) {
   });
 }
 // <<< offered permission rows <<<
+
+// >>> the toolkit copy for other agents (issue #287) >>>
+// Byte-identical in setup-project.js and upgrade-audit.js, from this marker to
+// the closing one. Each script runs on its own (there is no shared module), so
+// the block is copied; scripts/test-upgrade-audit.js fails when the copies drift.
+// setup-project.js writes the copy for the tools --agents names (its header has
+// the whole story), and upgrade-audit.js --stamp rewrites it after a plugin
+// update for the tools the state file records, so both write it the same way.
+// The block reads files through isJsonObject, readIfFile, readJson and
+// validVersion, which each script defines alike.
+// A file the manifest marks `local` (the Codex permission file) is for this
+// copy only: it is written here, kept out of git by a line this block adds to
+// .gitignore, and never written into a side copy. There `.git` is a file, and
+// that profile's locked paths under it stop Codex's sandbox from starting
+// (measured 2026-11-28, Codex 0.166.0).
+const AGENT_TOOLS = ['codex', 'antigravity', 'gemini'];
+const LAYOUT_DIR = 'agents-layout';
+const LAYOUT_MANIFEST = 'tk/manifest.json';
+const PROJECT_LAYOUT_MANIFEST = '.agents/tk/manifest.json';
+const BLOCK_BEGIN = '<!-- tk:begin -->';
+const BLOCK_END = '<!-- tk:end -->';
+// The tools a state file records, or null when it records no choice.
+function recordedAgents(state) {
+  return isJsonObject(state) && Array.isArray(state.agents) ? AGENT_TOOLS.filter(t => state.agents.includes(t)) : null;
+}
+// The sha256 a layout manifest records (the build hashes text with LF line
+// endings) of these bytes with every carriage return dropped, so a checkout
+// that turned LF into CRLF never reads as an edit.
+function sha256Lf(buf) {
+  return crypto.createHash('sha256').update(Buffer.from(buf.toString('latin1').replace(/\r/g, ''), 'latin1')).digest('hex');
+}
+// A manifest path that stays inside the project: relative, forward slashes,
+// no drive, and no empty, `.` or `..` part.
+function safeLayoutPath(rel) {
+  return typeof rel === 'string' && rel !== '' && !rel.startsWith('/') && !/\\|^[A-Za-z]:/.test(rel) && rel.split('/').every(s => s !== '' && s !== '.' && s !== '..');
+}
+// The toolkit block in a file's text, [start, end) from its begin marker to the
+// end of its end marker, or null when the text holds no whole block.
+function toolkitBlockSpan(text) {
+  const start = text.indexOf(BLOCK_BEGIN);
+  if (start === -1) return null;
+  const end = text.indexOf(BLOCK_END, start);
+  return end === -1 ? null : [start, end + BLOCK_END.length];
+}
+// What copying the plugin's layout would do for the chosen tools:
+//   { layout (false when the plugin carries none), version, manifest (its
+//     bytes), files: [{ rel, dest, next, status, block }], kept-aside lists }
+// status is new (nothing there), update (the last copy's file, unedited), same
+// (already current) or kept (edited here, or not the toolkit's, so never
+// overwritten). The last copy is what the project's .agents/tk/manifest.json
+// recorded. A block entry (AGENTS.md, GEMINI.md) is judged on the text between
+// its markers and merged into the project's own file: appended when the file
+// has no block, replaced in place when it has one. `stale` names files the
+// last copy wrote that this layout no longer carries; `unchosen`, files for a
+// tool no longer chosen that the last copy wrote. Both are left in place.
+function planAgentsLayout(project, pluginRoot, agents, anyVersion) {
+  const plan = { layout: false, version: null, newer: null, manifest: null, files: [], stale: [], unchosen: [], problems: [], sideCopy: [], ignoreAdd: [] };
+  if (!agents || !agents.length) return plan;
+  const root = path.join(pluginRoot, LAYOUT_DIR);
+  const manifestBytes = readIfFile(path.join(root, LAYOUT_MANIFEST));
+  let manifest = null;
+  try { manifest = manifestBytes === null ? null : JSON.parse(manifestBytes.toString('utf8')); } catch (e) { manifest = null; }
+  if (!isJsonObject(manifest) || !isJsonObject(manifest.files)) return plan;
+  plan.layout = true;
+  plan.version = validVersion(manifest.version);
+  plan.manifest = manifestBytes;
+  const oldManifest = readJson(path.join(project, PROJECT_LAYOUT_MANIFEST), null);
+  const oldFiles = isJsonObject(oldManifest) && isJsonObject(oldManifest.files) ? oldManifest.files : {};
+  // A copy a newer plugin wrote is left exactly as it is: this plugin's older
+  // files would move every agent in the project back a version (a second
+  // machine, or a teammate, that has not updated the plugin yet). The
+  // maintainer build passes anyVersion: the toolkit's own copy follows the
+  // source in that working copy, whichever way its version moved.
+  const lastVersion = isJsonObject(oldManifest) ? validVersion(oldManifest.version) : null;
+  if (!anyVersion && plan.version !== null && lastVersion !== null && compareVersions(lastVersion, plan.version) === 1) { plan.newer = lastVersion; return plan; }
+  const oldEntry = (rel) => (isJsonObject(oldFiles[rel]) && typeof oldFiles[rel].sha256 === 'string' ? oldFiles[rel] : null);
+  // What `.git` is here: a folder in a main copy, a file in a side copy, and
+  // nothing outside a repository.
+  let dotGit = null;
+  try { dotGit = fs.statSync(path.join(project, '.git')); } catch (e) { dotGit = null; }
+  for (const rel of Object.keys(manifest.files).sort()) {
+    const entry = manifest.files[rel];
+    if (!isJsonObject(entry)) continue;
+    if (!safeLayoutPath(rel) || !safeLayoutPath(entry.path)) { plan.problems.push(rel + ' (not a path inside the project)'); continue; }
+    const dest = entry.path;
+    const current = readIfFile(path.join(project, dest));
+    const last = oldEntry(rel);
+    if (entry.tool !== 'all' && !agents.includes(entry.tool)) {
+      if (!entry.block && current !== null && last !== null && sha256Lf(current) === last.sha256) plan.unchosen.push(dest);
+      continue;
+    }
+    if (entry.local === true && dotGit !== null && dotGit.isFile()) { plan.sideCopy.push(dest); continue; }
+    const source = readIfFile(path.join(root, rel));
+    if (source === null) { plan.problems.push(rel + ' (missing from the plugin\'s layout)'); continue; }
+    let next = source;
+    let status;
+    if (entry.block) {
+      const text = current === null ? null : current.toString('utf8');
+      const span = text === null ? null : toolkitBlockSpan(text);
+      const block = source.toString('utf8').replace(/\n+$/, '');
+      if (span && text.slice(span[0], span[1]) === block) status = 'same';
+      else if (span && last !== null && sha256Lf(Buffer.from(text.slice(span[0], span[1]) + '\n', 'utf8')) !== last.sha256) status = 'kept';
+      else {
+        status = current === null ? 'new' : 'update';
+        next = Buffer.from(text === null ? block + '\n'
+          : span ? text.slice(0, span[0]) + block + text.slice(span[1])
+          : text + (text === '' || text.endsWith('\n') ? '' : '\n') + (text === '' ? '' : '\n') + block + '\n', 'utf8');
+      }
+    } else if (current !== null && sha256Lf(current) === sha256Lf(source)) status = 'same';
+    else if (current === null) status = 'new';
+    else if (last !== null && sha256Lf(current) === last.sha256) status = 'update';
+    else status = 'kept';
+    plan.files.push({ rel, dest, next, status, block: entry.block === true, local: entry.local === true });
+  }
+  for (const rel of Object.keys(oldFiles).sort()) {
+    const last = oldEntry(rel);
+    if (manifest.files[rel] !== undefined || last === null || last.block || !safeLayoutPath(last.path)) continue;
+    if (fs.existsSync(path.join(project, last.path))) plan.stale.push(last.path);
+  }
+  // A local file this copy holds is kept out of git: in a repository, each
+  // one's line is added to .gitignore unless it is already there.
+  const localHere = plan.files.filter(f => f.local && f.status !== 'kept').map(f => f.dest);
+  if (localHere.length && dotGit !== null) {
+    const ignore = readIfFile(path.join(project, '.gitignore'));
+    const lines = ignore === null ? [] : ignore.toString('utf8').split(/\r?\n/).map(l => l.trim());
+    plan.ignoreAdd = localHere.filter(d => !lines.includes('/' + d) && !lines.includes(d)).map(d => '/' + d);
+  }
+  return plan;
+}
+// Write what the plan says: each new or updated file, then the manifest's copy,
+// which tells the next run what this one wrote. Returns the paths written.
+function applyAgentsLayout(project, plan) {
+  const written = [];
+  if (plan.newer) return written;
+  for (const f of plan.files) {
+    if (f.status !== 'new' && f.status !== 'update') continue;
+    fs.mkdirSync(path.dirname(path.join(project, f.dest)), { recursive: true });
+    fs.writeFileSync(path.join(project, f.dest), f.next);
+    written.push(f.dest);
+  }
+  if (plan.layout) {
+    const abs = path.join(project, PROJECT_LAYOUT_MANIFEST);
+    const current = readIfFile(abs);
+    if (current === null || !current.equals(plan.manifest)) {
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, plan.manifest);
+      written.push(PROJECT_LAYOUT_MANIFEST);
+    }
+  }
+  if (plan.ignoreAdd.length) {
+    const abs = path.join(project, '.gitignore');
+    const current = readIfFile(abs);
+    const text = current === null ? '' : current.toString('utf8');
+    fs.writeFileSync(abs, text + (text === '' || text.endsWith('\n') ? '' : '\n') + (text === '' ? '' : '\n')
+      + '# Added by the LLM Peer Review toolkit: written into this copy only, never saved in git\n' + plan.ignoreAdd.join('\n') + '\n');
+    written.push('.gitignore');
+  }
+  return written;
+}
+// The report's lines for the copy. `agents` is null when the project never
+// chose (no lines), `recorded` says the choice came from the state file, and
+// `done` says the files were already written. Every file written is named, one
+// line per folder.
+function agentsLayoutReport(plan, agents, recorded, done) {
+  if (agents === null) return [];
+  if (!agents.length) return ['  Toolkit copy for other agents: none' + (recorded ? ' (the state file records none)' : ' chosen') + '.'];
+  const who = agents.join(', ');
+  if (!plan.layout) return ['  Toolkit copy for ' + who + ': this plugin carries no such copy (no ' + LAYOUT_DIR + '/ folder), so nothing is written; update the plugin to one that does.'];
+  if (plan.newer) return ['  Toolkit copy for ' + who + ': the copy in this project is at toolkit ' + plan.newer + ', newer than this plugin\'s (' + plan.version + '), so nothing is written. Update the plugin, then run this again.'];
+  const lines = ['  Toolkit copy for ' + who + ' (toolkit ' + (plan.version || 'of an unknown version') + ')' + (recorded ? ', as the state file records' : '') + ':'];
+  const by = (s) => plan.files.filter(f => f.status === s);
+  const writes = by('new').concat(by('update')).filter(f => !f.local);
+  lines.push('    ' + (done ? 'written' : 'to write') + ' (' + writes.length + (writes.length ? ', with ' + PROJECT_LAYOUT_MANIFEST + ' recording them' : '') + ')' + (writes.length ? ':' : ': nothing, every file is current'));
+  const folders = new Map();
+  for (const f of writes) {
+    const key = f.block ? f.dest : f.dest.split('/').slice(0, 2).join('/') + '/';
+    if (!folders.has(key)) folders.set(key, []);
+    folders.get(key).push(f.dest + (f.block ? ' (the toolkit block between its markers)' : ''));
+  }
+  for (const list of folders.values()) lines.push('      ' + list.join(', '));
+  const localHere = plan.files.filter(f => f.local && f.status !== 'kept');
+  if (localHere.length) lines.push('    kept out of git, for this copy only (Codex reads it only in a project you have trusted in Codex)'
+    + (plan.ignoreAdd.length ? '; .gitignore gains its line, and that file joins the commit' : '') + ': ' + localHere.map(f => f.dest).join(', '));
+  if (plan.sideCopy.length) lines.push('    not written in a side copy, where it would stop Codex\'s sandbox: ' + plan.sideCopy.join(', '));
+  if (by('same').length) lines.push('    already current: ' + by('same').length);
+  if (by('kept').length) lines.push('    kept as they are, edited here or not the toolkit\'s (its copy is not written): ' + by('kept').map(f => f.dest).join(', '));
+  if (plan.stale.length) lines.push('    no longer in the toolkit, left in place (remove them by hand when unwanted): ' + plan.stale.join(', '));
+  if (plan.unchosen.length) lines.push('    for a tool no longer chosen, left in place (remove them by hand when unwanted): ' + plan.unchosen.join(', '));
+  if (plan.problems.length) lines.push('    not copied: ' + plan.problems.join(', '));
+  return lines;
+}
+// <<< the toolkit copy for other agents <<<
 
 // >>> refuted finding keys (issue #213) >>>
 // The refuted record lists the keys of findings the /tk:upgrade audit killed
@@ -917,6 +1112,9 @@ function git(args, cwd) {
 function readJson(abs, fallback) { try { return JSON.parse(fs.readFileSync(abs, 'utf8')); } catch (e) { return fallback; } }
 function readLines(abs) { try { return fs.readFileSync(abs, 'utf8').split(/\r?\n/); } catch (e) { return null; } }
 function readText(abs) { try { return fs.readFileSync(abs, 'utf8'); } catch (e) { return null; } }
+// The same two helpers setup-project.js has, for the copy-for-other-agents block.
+const isJsonObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const readIfFile = (abs) => { try { return fs.statSync(abs).isFile() ? fs.readFileSync(abs) : null; } catch (e) { return null; } };
 
 // The seeded rules file's stamp (C-7): the first line carrying
 // `<!-- Toolkit version: X`, the match the stamp check has always read.
@@ -1626,6 +1824,22 @@ function recordLostRowOffers(P, project, pluginRoot) {
     + (fresh.length === 1 ? 'it' : 'them') + ' again');
 }
 
+// The end of a clean /tk:upgrade, after --stamp recorded the version (issue
+// #287): a project whose state file records other agents gets its toolkit copy
+// for them rewritten from this plugin's layout, and each stderr line says what
+// was written, what was already current and what was kept because it was edited
+// here. A project that never chose, or chose none, gets nothing and no line.
+function refreshAgentsLayout(project, pluginRoot, state) {
+  const agents = recordedAgents(state);
+  if (agents === null || !agents.length) return;
+  const plan = planAgentsLayout(project, pluginRoot, agents);
+  try { applyAgentsLayout(project, plan); } catch (e) {
+    console.error('upgrade-audit: could not write the toolkit copy for ' + agents.join(', ') + ' (' + (e.code || e.message) + '); run /tk:setup in this project to write it');
+    return;
+  }
+  for (const line of agentsLayoutReport(plan, agents, true, true)) console.error('upgrade-audit: ' + line.replace(/^ {2}/, ''));
+}
+
 // --rollback-to <x.y.z> (issue #183): the one path that lowers the recorded
 // version. Run it from the project root while this release is still the running
 // plugin and before the older release is reinstalled. That older release reads
@@ -2082,6 +2296,7 @@ function main() {
     restampRules(P, pluginRoot, toVersion);
     recordLostRowOffers(P, project, pluginRoot);
     recordRefutedKeys(project, refutedKeys);
+    refreshAgentsLayout(project, pluginRoot, state);
     return;
   }
   // A default run prints call-back receipts, which reach this script through
