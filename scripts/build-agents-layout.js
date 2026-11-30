@@ -142,6 +142,9 @@ const ROUTES = [
   { name: 'side-copies', script: 'sidecopy.js', ships: true, rules: routeRules('side copies', 'sidecopy.js',
     ['Codex\'s sandbox keeps git\'s folder locked, so a side copy (a git worktree under', '.claude/worktrees/) cannot be made, renamed or removed inside it.'],
     'side-copy script', 'it makes, renames or removes a side copy of this project and refuses anything else') },
+  { name: 'host-reads', script: 'host-read.js', ships: true, rules: routeRules('reading from the host', 'host-read.js',
+    ['Codex\'s sandbox keeps the network off, so reading an issue or a pull request,', '`git fetch` and `npm audit` fail inside it.'],
+    'host-read script', 'it reads an issue or a pull request, fetches from origin or scans this project\'s packages, changes nothing on the host, and refuses anything else') },
 ];
 const ROUTES_SHARED = ['outside-git.js'];
 // A route's rules template: setup writes it into the main folder with this

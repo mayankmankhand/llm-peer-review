@@ -699,6 +699,39 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   check('314: the rules block says how to work in a side copy', Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
 }
 
+// Issue #314, pass 2: the route for reading from the host. When it ships, the
+// copy carries its script and its rules template, and the rules block says how
+// to use it, right after the side-copies bullet. When the sandbox test broke
+// it, none of that is in the copy, the manifest names the route withheld, and
+// the block says Codex asks.
+{
+  const t = L('AGENTS.md');
+  let m = null;
+  try { m = JSON.parse(L('tk/manifest.json')); } catch (e) { /* reported below */ }
+  const rulesRel = 'codex/rules/tk-host-reads.rules';
+  const state = m && m.routes ? m.routes['host-reads'] : undefined;
+  const entry = m && m.files ? m.files[rulesRel] : null;
+  const after = t.indexOf('- **Reading from the host.**') > t.indexOf('- **Side copies.**') && t.indexOf('- **Side copies.**') !== -1 && t.indexOf('- **Reading from the host.**') < t.indexOf('- **Local servers.**');
+  const parts = state === 'carried' ? {
+    scripts: has('tk/scripts/host-read.js') && has('tk/scripts/outside-git.js'),
+    rules: has(rulesRel) && L(rulesRel).includes('\nprefix_rule(\n    pattern = [{{node}}, {{script:host-read.js}}],\n    decision = "allow",\n'),
+    place: !!entry && entry.path === '.codex/rules/tk-host-reads.rules' && entry.tool === 'codex' && entry.local === true && entry.template === true,
+    after,
+    block: t.includes('- **Reading from the host.** Codex\'s sandbox keeps the network off. To read an issue, a pull request, the list of pull requests, a pull request\'s changes or the newest landing, to fetch from `origin`, or to scan packages, run `node .agents/tk/scripts/host-read.js where` once and type the command it prints, on a line of its own, with `issue <n>`, `pr <n>`, `pr-list`, `pr-diff <n>`, `merged`, `fetch [<branch>]` or `audit`.')
+      && t.includes('It prints what the matching `gh`, `glab`, `git fetch` or `npm audit --json` call prints. Where a skill names one of those calls, use this instead.')
+      && t.includes('Every other call on the network still asks. This is for Codex only.'),
+    // Measured in the sandbox: `merge-check.js --pr <n>` cannot reach the host there, and `--pr-body <file>` works.
+    savedPr: t.includes('Where a skill runs `merge-check.js` with `--pr <n>`, run `pr <n>` first, save what it prints to a file, and pass `--pr-body <file>` in place of `--pr <n>`')
+      && t.includes('In place of `merge-check.js --wait`, run `pr <n>` again until it shows the pull request can merge at the pushed head.'),
+  } : {
+    withheld: state === 'withheld',
+    noScript: !has('tk/scripts/host-read.js') && !has(rulesRel),
+    after,
+    block: t.includes('- **Reading from the host.** Codex\'s sandbox keeps the network off, so reading an issue or a pull request, fetching and scanning packages each need the user\'s yes through Codex\'s own prompt. Say in one line why the call is needed.'),
+  };
+  check('314: the rules block says how to read from the host', Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
+}
+
 // Every rewrite the layout could not settle is listed by the build, never shipped silently.
 check('287: the live layout builds with nothing unresolved', !loadError && live.unresolved.length === 0, why(live.unresolved.slice(0, 4).join(' | ')));
 

@@ -5,7 +5,7 @@
       "path": "AGENTS.md",
       "tool": "all",
       "block": true,
-      "sha256": "9168fe1c9e5c654fefc7e948be7b8c03fe484e13ce8f9ba9063f68fc45cd34aa"
+      "sha256": "dc45c518291be14385ebda36f5ee9d357e6ef784a1c50543930d115229e69767"
     },
     "antigravity/agents/audit-skeptic.md": {
       "path": ".agents/agents/audit-skeptic.md",
@@ -178,6 +178,13 @@
       "local": true,
       "template": true,
       "sha256": "ee05cedea3a5f5ca80170ce5f07b412153733818c375e5dbbcfb84619ff76ae2"
+    },
+    "codex/rules/tk-host-reads.rules": {
+      "path": ".codex/rules/tk-host-reads.rules",
+      "tool": "codex",
+      "local": true,
+      "template": true,
+      "sha256": "9c6294a941dc8a977d242dc6a892176eaf76a111792cbc6c9a155b6dc8b5c43b"
     },
     "codex/rules/tk-side-copies.rules": {
       "path": ".codex/rules/tk-side-copies.rules",
@@ -652,6 +659,11 @@
       "tool": "all",
       "sha256": "f13262b4f8e27c91201ecdc776ebf6a08d88f771155e6b14e32d5d3cf54afa76"
     },
+    "tk/scripts/host-read.js": {
+      "path": ".agents/tk/scripts/host-read.js",
+      "tool": "all",
+      "sha256": "e88d4c4490be0a1c1bc5900005162626d2639ccd8299edad3d71acea455f434b"
+    },
     "tk/scripts/merge-check.js": {
       "path": ".agents/tk/scripts/merge-check.js",
       "tool": "all",
@@ -914,6 +926,7 @@
     }
   },
   "routes": {
-    "side-copies": "carried"
+    "side-copies": "carried",
+    "host-reads": "carried"
   }
 }
