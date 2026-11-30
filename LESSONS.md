@@ -613,3 +613,11 @@
 - **A committed copy meets plugins of every age: a writer older than the copy leaves it and says so.**
 - **Before telling the owner what to type in another tool, look at that tool's own command list.**
 - **A helper file that names one tool's tools stops the helper in another: test each file where it runs.**
+
+## Issue 314 (the loop in Codex, pass 1)
+
+- **A hand-written undo deletes only what it can rebuild: test it on every kind of entry git can hold, submodules too.**
+- **A script let out of a sandbox starts every program by its full path, never by a bare name.**
+- **A rule for a command that must be typed alone says so: the first real run joined it to another command.**
+- **Write a break-in test as a script with controls: helpers asked to break a sandbox are stopped by the safety filter.**
+- **A practice run's first line answers what the stage will ask and forbids nothing by accident.**
