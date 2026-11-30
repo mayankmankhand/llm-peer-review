@@ -623,7 +623,7 @@
     "tk/scripts/checkpoint.js": {
       "path": ".agents/tk/scripts/checkpoint.js",
       "tool": "all",
-      "sha256": "174c089fcc0636c4b9425f8a8500d034e7c1789cd612d73e6bf1a7527cd43b05"
+      "sha256": "ca1bc8a6cf412fede89d6e193d19d0461c46b34995bdd878de0f42c6fb6d9079"
     },
     "tk/scripts/doc-check.js": {
       "path": ".agents/tk/scripts/doc-check.js",
@@ -693,7 +693,7 @@
     "tk/scripts/write-guard.js": {
       "path": ".agents/tk/scripts/write-guard.js",
       "tool": "all",
-      "sha256": "eb965836f57c698ce6c86302866a95c8ef2b2b687e36e455dd7eee33ab8ee800"
+      "sha256": "47d93262e77a32723613b8d45ed6ef739d77b058add7089a268e5bab392633ba"
     },
     "tk/seed/LESSONS-detail.md": {
       "path": ".agents/tk/seed/LESSONS-detail.md",

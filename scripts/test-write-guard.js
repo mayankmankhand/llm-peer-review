@@ -291,6 +291,42 @@ console.log('\nthe write-guard around a helper');
     'end ' + show(end) + '; index unchanged ' + fs.readFileSync(index).equals(indexBefore) + '; tool back ' + toolBack + '; status ' + JSON.stringify(status(repo)));
 }
 
+// A submodule is a repository inside this one: the last checkpoint holds a link
+// to one of its commits, not a file. The guard cannot put one back, and it must
+// never delete one, because work in there that was never pushed has no other
+// copy. It leaves the folder as the helper left it, still undoes the files it
+// can, and names the submodule in the verdict and in a note.
+{
+  const repo = makeRepo();
+  const sub = path.join(repo, 'vendor', 'lib');
+  fs.mkdirSync(sub, { recursive: true });
+  git(sub, ['init', '-q', '-b', 'main']);
+  write(sub, 'lib.txt', 'lib committed\n');
+  git(sub, ['add', '-A']);
+  git(sub, ['commit', '-q', '-m', 'lib start']);
+  git(repo, ['add', 'vendor/lib']);
+  git(repo, ['commit', '-q', '-m', 'add a submodule']);
+  const link = () => git(repo, ['ls-files', '-s', 'vendor/lib']).out;
+  const linkBefore = link();
+  const begin = guard(repo, 'begin', 'sub-finder');
+  write(sub, 'lib.txt', 'lib changed by the helper\n');
+  write(sub, 'unpushed.txt', 'work only this folder holds\n');
+  write(repo, 'a.txt', 'a changed by the helper\n');
+  const end = guard(repo, 'end', 'sub-finder');
+  const kept = exists(repo, 'vendor/lib/.git') && exists(repo, 'vendor/lib/unpushed.txt') && read(sub, 'unpushed.txt') === 'work only this folder holds\n';
+  check('314: end never deletes a submodule a helper wrote in, and names it',
+    /^160000 /.test(linkBefore) && begin.status === 0 && end.status === 0
+      && end.stdout === 'INVALID: reverted 1 change(s): a.txt (and could not put back 1 submodule(s): vendor/lib)'
+      && /vendor\/lib/.test(end.stderr) && /submodule/.test(end.stderr) && kept
+      && read(repo, 'a.txt') === 'a committed\n' && link() === linkBefore && resultOf(repo, 'sub-finder') === end.stdout + '\n',
+    'link ' + JSON.stringify(linkBefore) + '; end ' + show(end) + '; submodule kept ' + kept + '; link after ' + JSON.stringify(link()));
+  // The same submodule, already changed when the next helper starts, is that
+  // helper's starting point: a helper that writes nothing reads CLEAN.
+  guard(repo, 'begin', 'sub-finder-2');
+  const next = guard(repo, 'end', 'sub-finder-2');
+  check('314: a submodule changed before begin does not make the next helper INVALID', next.status === 0 && next.stdout === 'CLEAN' && kept, show(next));
+}
+
 // --- a batch: helpers a stage starts together, under one guard (issue #314) ------
 // One begin names every helper, one end judges them all. The guard cannot tell
 // whose change a change was, so any change makes every helper of the batch
@@ -348,6 +384,33 @@ const verdictFolders = (repo) => {
   const bad = [['--batch', ''], ['--batch', 'a,,b'], ['--batch', 'a,a'], ['--batch', '../x,y'], ['--batch'], ['--other', 'x'], ['--batch', 'a,b', 'extra']]
     .map(extra => guard(repo, 'begin', 'r2-bad', null, extra)).filter(r => r.status !== 2 || !/usage/.test(r.stderr));
   check('314: begin refuses a batch whose names it cannot use', bad.length === 0 && !fs.existsSync(stateDir(repo, 'r2-bad')), bad.map(show).join(' | '));
+}
+// A batch writes each helper's verdict to a folder named <label>-<name>, a name
+// a guard could also be given as its own label. Begin refuses the clash from
+// either side, so a verdict on record is never written over by another guard.
+{
+  const repo = makeRepo();
+  guard(repo, 'begin', 'r4-finders', null, ['--batch', 'code-finder,ux-finder']);
+  write(repo, 'a.txt', 'a changed while the batch ran\n');
+  guard(repo, 'end', 'r4-finders');
+  const line = 'INVALID: reverted 1 change(s): a.txt';
+  const clash = guard(repo, 'begin', 'r4-finders-code-finder');
+  check('314: begin refuses a label that is a batch helper\'s result folder',
+    clash.status === 2 && /r4-finders-code-finder/.test(clash.stderr) && /another label/.test(clash.stderr)
+      && resultOf(repo, 'r4-finders-code-finder') === line + '\n' && !fs.existsSync(path.join(stateDir(repo, 'r4-finders-code-finder'), 'state.json')),
+    show(clash) + '; result ' + JSON.stringify(resultOf(repo, 'r4-finders-code-finder')));
+  // The other way round: a guard's own folder is never taken for a batch helper's.
+  guard(repo, 'begin', 'r5-finders-ux-finder');
+  const own = guard(repo, 'end', 'r5-finders-ux-finder');
+  const batchClash = guard(repo, 'begin', 'r5-finders', null, ['--batch', 'code-finder,ux-finder']);
+  check('314: begin refuses a batch whose helper folder is a guard\'s own',
+    own.stdout === 'CLEAN' && batchClash.status === 2 && /r5-finders-ux-finder/.test(batchClash.stderr) && /another label/.test(batchClash.stderr)
+      && !fs.existsSync(stateDir(repo, 'r5-finders')) && resultOf(repo, 'r5-finders-ux-finder') === 'CLEAN\n',
+    'own ' + show(own) + '; batch ' + show(batchClash));
+  // The same batch, begun again under its own label, is no clash.
+  const again = guard(repo, 'begin', 'r4-finders', null, ['--batch', 'code-finder,ux-finder']);
+  const againEnd = guard(repo, 'end', 'r4-finders');
+  check('314: a batch begins again under its own label', again.status === 0 && againEnd.stdout === 'code-finder: CLEAN\nux-finder: CLEAN', 'begin ' + show(again) + '; end ' + show(againEnd));
 }
 // The single form is what it was: one helper, one line, one result file in the label's own folder.
 {

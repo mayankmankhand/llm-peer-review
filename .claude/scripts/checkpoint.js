@@ -42,7 +42,9 @@
 //   * Its child programs get a cleaned environment: every GIT_ and NODE_
 //     variable it inherited is dropped, and PATH keeps only full paths that are
 //     outside the project and outside the temp folder, so a program named git
-//     planted where the sandbox can write is never the one started.
+//     planted where the sandbox can write is never the one started. Git itself
+//     is started by its full path, found on that PATH, never by its bare name,
+//     which Windows would look for in the project folder first.
 //   * No hook runs. It refuses when the project has a hook git would run at a
 //     commit, or keeps its hooks in a folder named by core.hooksPath, because a
 //     hook is project code and would run out here; and it starts git with hooks
@@ -117,6 +119,28 @@ function childEnv(env, root) {
   return out;
 }
 
+// A program by its full path: the first file of that name, on the PATH given,
+// that this process may run. Git is started by this path and never by its bare
+// name: Windows looks for a bare name in the folder the child starts in, which
+// is the project, before it looks along PATH, and a sandboxed agent can write
+// a program named git there. Null when there is none.
+function findProgram(name, env) {
+  const pathKey = Object.keys(env).find(k => k.toUpperCase() === 'PATH') || 'PATH';
+  const names = process.platform === 'win32' ? [name + '.exe', name + '.com'] : [name];
+  for (const dir of String(env[pathKey] || '').split(path.delimiter).filter(Boolean)) {
+    if (!path.isAbsolute(dir)) continue;
+    for (const n of names) {
+      const file = path.join(dir, n);
+      try {
+        if (!fs.statSync(file).isFile()) continue;
+        fs.accessSync(file, fs.constants.X_OK);
+        return file;
+      } catch (e) { /* not here, or not a program this process may run */ }
+    }
+  }
+  return null;
+}
+
 function main() {
   // --- the project: where this copy sits ---------------------------------------
   const self = realOrNull(__filename);
@@ -129,7 +153,14 @@ function main() {
   // Hooks and the file-system monitor are programs git starts by itself; both
   // are switched off for every git started here, and for the gits those start.
   const QUIET = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
-  const start = (args) => spawnSync('git', args, { cwd: root, env: ENV, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
+  // Git by its full path (see findProgram), looked up at its first use, so
+  // `where`, which starts nothing, never needs it.
+  let gitProgram;
+  const start = (args) => {
+    if (gitProgram === undefined) gitProgram = findProgram('git', ENV);
+    if (gitProgram === null) refuse('no git program was found on the search path, outside the project and the temp folder, so nothing was changed');
+    return spawnSync(gitProgram, args, { cwd: root, env: ENV, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
+  };
   const git = (args) => start(QUIET.concat(args));
   // A question about the project as it really is, asked without the two
   // switches above: with them, git would name /dev/null as the hooks folder.
@@ -272,4 +303,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { childEnv };
+module.exports = { childEnv, findProgram };

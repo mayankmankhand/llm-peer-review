@@ -48,7 +48,14 @@
 //          reports/receipts/write-guard/<label>-<name>/, so whatever counts
 //          guarded helpers by those files counts helpers; the batch's own
 //          result.txt opens with `BATCH of <n>: `, which no such count reads
-//          as a verdict.
+//          as a verdict. Begin refuses a label that is one of those per-helper
+//          folders, and a batch whose per-helper folder is already a guard's
+//          own, so no verdict is written over another.
+//          A submodule that changed is the one thing end never puts back: HEAD
+//          holds only a link to one of its commits, and deleting its folder
+//          would lose work in it that was never pushed. It is left as it is,
+//          and the line says so: `(and could not put back <n> submodule(s):
+//          <paths>)`, INVALID like any other change.
 //          Before it puts a path back, end keeps a copy of the file's text as
 //          it found it, under reports/receipts/write-guard-undone/<label>/, and
 //          names that folder on stderr: a change made while the helper ran may
@@ -61,7 +68,8 @@
 // Contract: stdout = the one verdict line (end) or nothing (begin); stderr =
 // notes. Exit 0 on begin and on either verdict; exit 2, with nothing written,
 // when the guard could not run: not a git repository, a bad label or batch,
-// another label still open, no snapshot to end, or a label that already ended.
+// another label still open, a label that would write over another guard's
+// verdict, no snapshot to end, or a label that already ended.
 // Dependency-free; git runs through execFileSync with argument arrays, never a
 // shell string, and with literal pathspecs, so a path holding * or [ is a name.
 
@@ -145,12 +153,13 @@ function stateOf(rel) {
   return crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex');
 }
 function headCommit() { const h = tryGit(['rev-parse', '--verify', '-q', 'HEAD']); return h ? h.trim() : ''; }
-// A file as the last checkpoint holds it: its mode and object, or null when
-// HEAD has no file at that path.
+// A path as the last checkpoint holds it: a file's mode and object, a
+// submodule's link to a commit (`submodule` true), or null when HEAD has
+// neither at that path.
 function headEntry(rel) {
   const listed = tryGit(['ls-tree', '-z', 'HEAD', '--', rel]);
-  const m = listed === null ? null : /^(\d{6}) blob ([0-9a-f]+)\t/.exec(listed);
-  return m ? { mode: m[1], object: m[2] } : null;
+  const m = listed === null ? null : /^(\d{6}) (blob|commit) ([0-9a-f]+)\t/.exec(listed);
+  return m ? { mode: m[1], object: m[3], submodule: m[2] === 'commit' } : null;
 }
 // Put a file back as the last checkpoint holds it, written here and never by
 // `git checkout`, which also writes the index: Codex's sandbox keeps git's
@@ -183,6 +192,13 @@ if (mode === 'begin') {
     const since = (n) => { try { return JSON.parse(fs.readFileSync(path.join(GUARD_DIR, n, 'state.json'), 'utf8')).began || 'an unknown time'; } catch (e) { return 'an unknown time'; } };
     die(open.map(n => n + ' (begun ' + since(n) + ')').join(', ') + ' is still open. One snapshot is open at a time (helpers that start together share one, with --batch): end it first with `node ' + SELF + ' end ' + open[0] + '`. If no helper is running, an earlier run stopped part way: remove ' + path.relative(ROOT, path.join(GUARD_DIR, open[0])) + ' and begin again.');
   }
+  // A batch's end writes each helper's verdict to <label>-<name>/result.txt, a
+  // folder with no snapshot of its own. A label that names such a folder, or a
+  // batch whose helper folder is already a guard's own, would write one verdict
+  // over another, so begin refuses both and every verdict stays on record.
+  if (fs.existsSync(RESULT_FILE) && !fs.existsSync(STATE_FILE)) die(label + ' is the folder that holds one helper\'s verdict from an earlier batch; begin under another label, so that verdict stays on record');
+  const taken = (batch || []).map(n => label + '-' + n).filter(n => fs.existsSync(path.join(GUARD_DIR, n, 'state.json')));
+  if (taken.length) die(taken.join(', ') + ' is already a guard\'s own label, and this batch would write a helper\'s verdict over it; begin the batch under another label');
   const index = indexEntries();
   const files = {};
   for (const [rel, xy] of Object.entries(status())) files[rel] = { xy, state: stateOf(rel), index: index.get(rel) || null };
@@ -206,6 +222,8 @@ const snap = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
 const now = status();
 const index = indexEntries();
 const reverted = [];
+// Submodules that changed while the helper ran: named, never put back.
+const left = [];
 // The text end is about to undo, kept first. The folder is this label's, or
 // the next free `<label>-<n>` when an earlier round under the label kept one,
 // and it sits outside the label's state folder, which the next begin clears.
@@ -234,8 +252,12 @@ for (const rel of [...new Set([...Object.keys(now), ...Object.keys(snap.files)])
     // changed it (it staged the path), so an undo of working-tree changes
     // writes nothing in git's folder; where that folder is locked, a helper
     // could not have staged anything either.
-    keepUndone(rel);
     const entry = headEntry(rel);
+    // A submodule is a repository of its own, and HEAD holds only a link to
+    // one of its commits: nothing here can rebuild its folder, and deleting it
+    // would lose whatever in it was never pushed. It stays as it is, named.
+    if (entry && entry.submodule) { left.push(rel); continue; }
+    keepUndone(rel);
     if (entry) restoreFromHead(rel, entry);
     else removePath(rel);
     if ((index.get(rel) || null) !== (entry ? entry.mode + ' ' + entry.object + ' 0' : null)) {
@@ -278,8 +300,10 @@ const headMoved = head !== snap.head;
 const short = (sha) => (sha ? sha.slice(0, 7) : 'no commit');
 if (kept.length) console.error('write-guard: the text of ' + kept.length + ' file(s) the guard put back is kept under ' + path.relative(ROOT, undoneDir).split(path.sep).join('/') + ' in case a change was the user\'s own');
 if (headMoved) console.error('write-guard: HEAD moved from ' + short(snap.head) + ' to ' + short(head) + ' while ' + label + ' ran; the guard never rewinds a commit, so tell the user');
-const line = reverted.length || headMoved
-  ? 'INVALID: reverted ' + reverted.length + ' change(s)' + (reverted.length ? ': ' + reverted.join(', ') : '') + (headMoved ? ' (and HEAD moved)' : '')
+if (left.length) console.error('write-guard: ' + left.join(', ') + ' is a submodule, a repository inside this one, and it changed while ' + label + ' ran; the guard cannot put a submodule back and never deletes one, so the change is still there: tell the user');
+const line = reverted.length || left.length || headMoved
+  ? 'INVALID: reverted ' + reverted.length + ' change(s)' + (reverted.length ? ': ' + reverted.join(', ') : '')
+    + (left.length ? ' (and could not put back ' + left.length + ' submodule(s): ' + left.join(', ') + ')' : '') + (headMoved ? ' (and HEAD moved)' : '')
   : 'CLEAN';
 if (Array.isArray(snap.batch) && snap.batch.length) {
   // A batch: the same verdict for every helper, each in a folder of its own.

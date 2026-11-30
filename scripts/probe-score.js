@@ -73,6 +73,9 @@
 //
 // A saved transcript is read as a Codex session file or as the event stream of
 // `codex exec --json`; recordsIn below says what counts as a command in each.
+// The checkpoint proof `script` needs the session file: an event stream alone
+// holds each finished command but not the call behind it, so every save in it
+// reads `approved`, and a project that ships the rule then reads `not met`.
 //
 // Exit 0 when the line was written, met or not; 2 on a usage error.
 // Dependency-free; git runs through spawnSync with argument arrays, and only in

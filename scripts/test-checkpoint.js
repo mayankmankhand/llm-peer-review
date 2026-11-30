@@ -156,6 +156,34 @@ console.log('\nthe checkpoint script, run from a project\'s toolkit copy');
   check('314: save refuses when core.hooksPath is set', refused(root, r, before, /core\.hooksPath/) && !fs.existsSync(marker), show(r) + '; hook ran ' + fs.existsSync(marker));
 }
 
+// Git is started by its full path, found on the cleaned PATH, never by its
+// bare name. Windows looks for a bare name in the folder a program is started
+// in, which here is the project, before it looks along PATH, and a sandboxed
+// agent can write a program named git there. That lookup cannot be run on this
+// machine, so the cases ask the script itself: its text starts no bare git, the
+// program it finds is a full path, and with no git to find it refuses in its
+// own words and saves nothing.
+{
+  const root = makeProject();
+  const source = fs.existsSync(SOURCE) ? fs.readFileSync(SOURCE, 'utf8') : '';
+  let findProgram = null;
+  try { findProgram = require(SOURCE).findProgram; } catch (e) { findProgram = null; }
+  const empty = tmpDir('checkpoint-nogit-');
+  const holds = tmpDir('checkpoint-git-');
+  const name = process.platform === 'win32' ? 'git.exe' : 'git';
+  write(holds, name, '#!/bin/sh\nexit 0\n', 0o755);
+  const found = typeof findProgram === 'function' ? findProgram('git', { PATH: ['rel', empty, holds].join(path.delimiter) }) : '(no findProgram)';
+  const none = typeof findProgram === 'function' ? findProgram('git', { PATH: ['rel', empty].join(path.delimiter) }) : '(no findProgram)';
+  check('314: the script finds git by its full path and starts no bare program name',
+    source !== '' && !/spawnSync\(\s*['"]git['"]/.test(source) && found === path.join(holds, name) && none === null,
+    'bare start in the text ' + /spawnSync\(\s*['"]git['"]/.test(source) + '; found ' + JSON.stringify(found) + '; none ' + JSON.stringify(none));
+  write(root, 'a.txt', 'a changed\n');
+  write(root, 'reports/message.txt', 'Change a\n');
+  const before = head(root);
+  const r = run(root, ['save', '--message-file', 'reports/message.txt', '--', 'a.txt'], { env: envWith({ PATH: empty }) });
+  check('314: with no git on the search path, save refuses and says so', refused(root, r, before, /no git program/), show(r));
+}
+
 // 4. Settings handed in through the environment change nothing: GIT_ variables
 //    that point git at another repository and at a folder of hooks, and a PATH
 //    whose first entry is a folder inside the project holding a program named
