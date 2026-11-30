@@ -202,6 +202,8 @@ You should see Codex work through the explore stage and end by naming the next c
 
 Antigravity's helpers go to `.agents/agents/` and Gemini CLI's to `.gemini/agents/`.
 
+The push check hook runs a script from the project's own copy, `.agents/tk/scripts/pre-push-check.js`, and the plugin's script when the project has none. So it trusts that file. Codex's sandbox refuses writes to `.agents/`, so a command there cannot change it (measured on Codex 0.172.0). Antigravity and Gemini CLI have not been measured.
+
 ### Typing a command in Codex
 
 A toolkit command starts with a dollar sign in Codex, not a slash.
