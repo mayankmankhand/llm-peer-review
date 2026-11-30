@@ -5,7 +5,7 @@
       "path": "AGENTS.md",
       "tool": "all",
       "block": true,
-      "sha256": "9932733fb76fb5e5393727eee69ea38a6578444d22411bde5c7a4fa05678fcfb"
+      "sha256": "d644c9c158f4be7e8d15a844b479de125a8789af5cc88a0db60a246b73d0110c"
     },
     "antigravity/agents/audit-skeptic.md": {
       "path": ".agents/agents/audit-skeptic.md",
@@ -192,6 +192,11 @@
       "local": true,
       "template": true,
       "sha256": "0b58c0934890595335dab4147bd6340ff15f9f5d798059aa0473dab4927d0591"
+    },
+    "codex/rules/tk-sends.rules": {
+      "path": ".codex/rules/tk-sends.rules",
+      "tool": "codex",
+      "sha256": "7ecfcebdcbba4dbec56960eb1589a6cedc69ed52973c0927c4790ca1ccf38739"
     },
     "codex/rules/tk-side-copies.rules": {
       "path": ".codex/rules/tk-side-copies.rules",

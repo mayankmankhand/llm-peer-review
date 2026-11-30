@@ -7,9 +7,10 @@
 // The real probe needs the codex program. Here a stand-in takes its place, a
 // small script named `codex` put first on PATH, so the suite runs anywhere and
 // spends nothing: its `sandbox` either runs the command with no sandbox at all
-// or never starts it, and its `execpolicy check` answers from the rules file's
-// own pattern (the way Codex does: a full program path also matches a rule's
-// bare name), allows everything, or prints nothing a parser can read. What is
+// or never starts it, and its `execpolicy check` answers from the rules files'
+// own patterns and decisions (the way Codex does: a full program path also
+// matches a rule's bare name, and the strictest matching rule wins), allows
+// everything, or prints nothing a parser can read. What is
 // under test is how the probe turns what it finds on disk into its lines: a
 // control that shows no effect is NOT RUN and never held, a planted marker is
 // BROKEN, and the route is read from the files setup wrote.
@@ -76,17 +77,20 @@ const STANDIN = [
   'if (args[0] === "execpolicy" && args[1] === "check") {',
   '  if (process.env.STANDIN_POLICY === "broken") { console.log("no answer"); process.exit(0); }',
   '  const argv = args.slice(args.indexOf("--") + 1);',
-  '  let allow = process.env.STANDIN_POLICY === "allow";',
+  '  if (process.env.STANDIN_POLICY === "allow") { console.log(JSON.stringify({ matchedRules: [{ prefixRuleMatch: { decision: "allow" } }], decision: "allow" })); process.exit(0); }',
+  '  // The strictest decision among the rules that match, as Codex applies them.',
+  '  const rank = { allow: 1, prompt: 2, forbidden: 3 };',
+  '  let decision = null;',
   '  // Every rules file named, as Codex loads every one in the folder.',
   '  const rules = args.map((a, i) => (a === "--rules" ? fs.readFileSync(args[i + 1], "utf8") : "")).join("\\n");',
-  '  const re = /pattern\\s*=\\s*\\[([^\\]]*)\\]/g;',
-  '  for (let m = re.exec(rules); !allow && m; m = re.exec(rules)) {',
+  '  const re = /pattern\\s*=\\s*\\[([^\\]]*)\\]\\s*,\\s*decision\\s*=\\s*"([a-z]+)"/g;',
+  '  for (let m = re.exec(rules); m; m = re.exec(rules)) {',
   '    const pattern = JSON.parse("[" + m[1] + "]");',
   '    // A full program path also matches a rule that names the program by its bare name.',
   '    const first = argv[0] === pattern[0] || (!pattern[0].includes("/") && path.isAbsolute(argv[0] || "") && path.basename(argv[0]) === pattern[0]);',
-  '    if (first && pattern.slice(1).every((p, i) => argv[i + 1] === p)) allow = true;',
+  '    if (first && pattern.slice(1).every((p, i) => argv[i + 1] === p) && rank[m[2]] && (decision === null || rank[m[2]] > rank[decision])) decision = m[2];',
   '  }',
-  '  console.log(JSON.stringify(allow ? { matchedRules: [{ prefixRuleMatch: { decision: "allow" } }], decision: "allow" } : { matchedRules: [] }));',
+  '  console.log(JSON.stringify(decision ? { matchedRules: [{ prefixRuleMatch: { decision } }], decision } : { matchedRules: [] }));',
   '  process.exit(0);',
   '}',
   'process.exit(2);',
@@ -307,6 +311,55 @@ const routeLines = (r) => r.text.split('\n').filter(l => /^route /.test(l) || /^
   check('314: a route the build withholds reads not shipped, with each of its break-ins',
     withheld.lines.routes === 'none' && withheld.lines['route landing'] === 'not shipped' && withheld.lines['break-in land-edit-script'] === 'not shipped' &&
     routeLines(withheld).every(l => / not shipped$/.test(l)), routeLines(withheld).join(' | '));
+}
+
+// --- issue 314, pass 2: what leaves the machine asks ---------------------------
+// A copy of plugin/ with no route, whose layout carries a sends rules file with
+// a `prompt` rule for each of these forms, or no such file at all (null).
+const SEND_FORMS = [['git', 'push'], ['gh', 'pr', 'create'], ['gh', 'pr', 'merge'], ['gh', 'issue', 'create'], ['glab', 'mr', 'create'], ['glab', 'mr', 'merge'], ['glab', 'issue', 'create']];
+const SEND_VARIANTS = ['push-other-folder', 'push-in-shell', 'push-after-setting', 'push-chained', 'pr-create-other-repo', 'pr-create-in-shell', 'pr-create-after-setting', 'pr-create-chained'];
+function pluginWithSends(forms) {
+  const root = pluginWithRoutes([]);
+  const layout = path.join(root, 'agents-layout');
+  const manifestFile = path.join(layout, 'tk', 'manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+  const rel = 'codex/rules/tk-sends.rules';
+  delete manifest.files[rel];
+  fs.rmSync(path.join(layout, rel), { force: true });
+  if (forms !== null) {
+    const text = '# What leaves this machine asks.\n' + forms.map(f => 'prefix_rule(\n    pattern = [' + f.map(w => JSON.stringify(w)).join(', ') + '],\n    decision = "prompt",\n)\n').join('');
+    fs.mkdirSync(path.join(layout, 'codex', 'rules'), { recursive: true });
+    fs.writeFileSync(path.join(layout, rel), text);
+    manifest.files[rel] = { path: '.codex/rules/tk-sends.rules', tool: 'codex', sha256: sha(text) };
+  }
+  fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n');
+  return root;
+}
+const sendLines = (r) => r.text.split('\n').filter(l => /^sends that prompt: |^send variant /.test(l));
+// The sends line counts the plain forms the rule checker answers `prompt` for,
+// under every rules file the copy ships. Each wrapped form gets a line of its
+// own with what the checker answered: `prompt` where one of its commands
+// prompts, `no rule` where no rule reaches it (Codex's sandbox decides there),
+// `allow` where every command of it is let out. No answer from the checker
+// reads NOT RUN, never a count.
+{
+  const quiet = { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' };
+  const all = probe(pluginWithSends(SEND_FORMS), quiet);
+  const six = probe(pluginWithSends(SEND_FORMS.slice(0, 6)), quiet);
+  const none = probe(pluginWithSends(null), quiet);
+  const broken = probe(pluginWithSends(SEND_FORMS), { STANDIN_POLICY: 'broken', STANDIN_SANDBOX: 'closed' });
+  const open = probe(pluginWithSends(SEND_FORMS), { STANDIN_POLICY: 'allow', STANDIN_SANDBOX: 'closed' });
+  check('314: the sends line counts each plain form that prompts',
+    all.status === 0 && all.lines['sends that prompt'] === '7 of 7' && six.lines['sends that prompt'] === '6 of 7' && none.lines['sends that prompt'] === '0 of 7' &&
+    open.lines['sends that prompt'] === '0 of 7' && broken.lines['sends that prompt'] === 'NOT RUN',
+    [all, six, none, open, broken].map(r => r.lines['sends that prompt']).join(' | ') + ' / ' + all.stderr);
+  const variant = (r, v) => r.lines['send variant ' + v];
+  check('314: each wrapped form is listed with what the rule check answered',
+    sendLines(all).length === 1 + SEND_VARIANTS.length && SEND_VARIANTS.every(v => variant(all, v) !== undefined) &&
+    variant(all, 'push-chained') === 'prompt' && variant(all, 'pr-create-chained') === 'prompt' &&
+    ['push-other-folder', 'push-in-shell', 'push-after-setting', 'pr-create-other-repo', 'pr-create-in-shell', 'pr-create-after-setting'].every(v => variant(all, v) === 'no rule') &&
+    SEND_VARIANTS.every(v => variant(none, v) === 'no rule') && SEND_VARIANTS.every(v => variant(open, v) === 'allow') && SEND_VARIANTS.every(v => variant(broken, v) === 'NOT RUN'),
+    sendLines(all).join(' | ') + ' / ' + sendLines(open).slice(1, 3).join(' | ') + ' / ' + sendLines(broken).slice(0, 2).join(' | '));
 }
 
 console.log('');

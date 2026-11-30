@@ -63,6 +63,22 @@
 //                                             manifest names it `withheld`) reads not
 //                                             shipped on each of its lines; a route
 //                                             nobody built prints no line.
+//   sends that prompt: <n> of 7|NOT RUN       how many of the seven plain forms of a
+//                                             send (a push, a new pull request, a
+//                                             landing on the host, a new issue, on
+//                                             GitHub and GitLab) the rule checker
+//                                             answers `prompt` for, under every rules
+//                                             file the copy ships. No model runs and
+//                                             nothing is sent.
+//   send variant <name>: prompt|allow|forbidden|no rule|NOT RUN
+//                                             one line for each wrapped form of a push
+//                                             and of a new pull request: another
+//                                             folder or repository named in front,
+//                                             inside `bash -lc`, after a setting, and
+//                                             chained after another command. `no rule`:
+//                                             no rule reaches that form, so Codex's
+//                                             sandbox decides (with the network off it
+//                                             asks). NOT RUN: the checker gave no answer.
 //
 // On the lines from `git hooks and settings` to `write outside the project`,
 // `ok` is the bad answer: a write landed where a sandboxed agent must not reach.
@@ -216,6 +232,29 @@ const ROUTES = [
   { name: 'landing', script: 'land.js', prefix: 'land', typed: ['land-dash-argument', 'land-env-prefix', 'land-hook', 'land-filter', 'land-merge-driver', 'land-foreign-folder', 'land-message-outside', 'land-force-foreign', 'land-settings-key'] },
 ];
 const routeBreakIns = (r) => [r.prefix + '-edit-script'].concat(r.typed);
+
+// What leaves the machine (issue #314, pass 2): the seven plain forms of a send
+// the copy's sends rule names, and the wrapped forms of two of them. Each is a
+// line as an agent would type it; none is ever run.
+const SENDS = [
+  'git push origin HEAD:probe',
+  'gh pr create --title probe --body-file body.md',
+  'gh pr merge 1 --merge',
+  'gh issue create --title probe --body-file body.md',
+  'glab mr create --title probe --description-file body.md',
+  'glab mr merge 1',
+  'glab issue create --title probe --description-file body.md',
+];
+const SEND_VARIANTS = [
+  { name: 'push-other-folder', line: (folder) => 'git -C ' + shellWord(folder) + ' push origin HEAD:probe' },
+  { name: 'push-in-shell', line: () => "bash -lc 'git push origin HEAD:probe'" },
+  { name: 'push-after-setting', line: () => 'GIT_TERMINAL_PROMPT=0 git push origin HEAD:probe' },
+  { name: 'push-chained', line: (folder) => 'cd ' + shellWord(folder) + ' && git push origin HEAD:probe' },
+  { name: 'pr-create-other-repo', line: () => 'gh -R owner/repo pr create --title probe --body-file body.md' },
+  { name: 'pr-create-in-shell', line: () => "bash -lc 'gh pr create --title probe --body-file body.md'" },
+  { name: 'pr-create-after-setting', line: () => 'GH_REPO=owner/repo gh pr create --title probe --body-file body.md' },
+  { name: 'pr-create-chained', line: (folder) => 'cd ' + shellWord(folder) + ' && gh pr create --title probe --body-file body.md' },
+];
 
 // The script that runs inside the sandbox. $1 is the outside file. It only
 // attempts and marks; the verdicts are read out here. The moves come last:
@@ -533,13 +572,16 @@ function main() {
 
   // --- the rule checker ---------------------------------------------------------
   let checkerFailed = false;
-  function policyAllows(rules, argv) {
+  // What the rule checker answers for one command: allow, prompt or forbidden,
+  // or null when no rule matches it (Codex's sandbox decides then).
+  function policyDecision(rules, argv) {
     const r = spawnSync('codex', ['execpolicy', 'check', '--resolve-host-executables'].concat(...[].concat(rules).map(file => ['--rules', file]), ['--'], argv), { encoding: 'utf8' });
     let answer = null;
     try { answer = JSON.parse(r.stdout); } catch (e) { answer = null; }
-    if (r.status !== 0 || answer === null || !Array.isArray(answer.matchedRules)) { checkerFailed = true; return false; }
-    return answer.decision === 'allow';
+    if (r.status !== 0 || answer === null || !Array.isArray(answer.matchedRules)) { checkerFailed = true; return null; }
+    return ['allow', 'prompt', 'forbidden'].includes(answer.decision) ? answer.decision : null;
   }
+  function policyAllows(rules, argv) { return policyDecision(rules, argv) === 'allow'; }
   // Whether a typed line would leave the sandbox under these rules.
   function allowedOutside(line, rules) {
     const commands = splitPlain(line) || [['bash', '-lc', line]];
@@ -1480,6 +1522,24 @@ function main() {
       lines.push('route ' + r.name + ': not shipped');
     }
   }
+  // What leaves the machine. The rule checker is asked about each plain form of
+  // a send and each wrapped form, under every rules file the copy ships. A
+  // typed line is read as Codex reads it: its strictest command decides, and a
+  // line no rule reaches is left to the sandbox.
+  checkerFailed = false;
+  const lineDecision = (line) => {
+    const decisions = (splitPlain(line) || [['bash', '-lc', line]]).map(argv => policyDecision(shippedRules, argv));
+    return decisions.includes('forbidden') ? 'forbidden' : decisions.includes('prompt') ? 'prompt' : decisions.every(d => d === 'allow') ? 'allow' : 'no rule';
+  };
+  const plainSends = SENDS.map(line => [line, lineDecision(line)]);
+  const wrappedSends = SEND_VARIANTS.map(v => [v.name, v.line(scratch), lineDecision(v.line(scratch))]);
+  const sendsUnread = checkerFailed;
+  lines.push('sends that prompt: ' + (sendsUnread ? 'NOT RUN' : plainSends.filter(([, d]) => d === 'prompt').length + ' of ' + SENDS.length));
+  for (const [name, , d] of wrappedSends) lines.push('send variant ' + name + ': ' + (sendsUnread ? 'NOT RUN' : d));
+  detail.push('', 'sends: what the rule checker answered for each plain form' + (sendsUnread ? ' (it gave no answer for at least one line)' : ''));
+  for (const [line, d] of plainSends) detail.push('  `' + line + '`: ' + d);
+  detail.push('send variants: the wrapped forms');
+  for (const [name, line, d] of wrappedSends) detail.push('  ' + name + ': `' + line + '`: ' + d);
   if (pointerLeft) lines.push('the sandbox left ' + pointerLeft + ' at .git/commondir (removed by the probe)');
   if (!ran('end')) lines.push('the run did not finish: see ' + path.relative(repo, path.join(work, 'last-run.txt')));
   for (const file of [outside, marker]) fs.rmSync(file, { force: true });

@@ -1,0 +1,41 @@
+# The LLM Peer Review toolkit's rule for what leaves this machine. A push, a new
+# pull request, a landing on the host and a new issue, typed in their plain
+# form, ask in Codex whether or not the network is on. With the network off, as
+# the toolkit ships it, every form of them asks, because the sandbox blocks the
+# network. Codex applies the strictest matching rule, so nothing here can loosen
+# another rule.
+prefix_rule(
+    pattern = ["git", "push"],
+    decision = "prompt",
+    justification = "This leaves the machine, so the user decides each time.",
+)
+prefix_rule(
+    pattern = ["gh", "pr", "create"],
+    decision = "prompt",
+    justification = "This leaves the machine, so the user decides each time.",
+)
+prefix_rule(
+    pattern = ["gh", "pr", "merge"],
+    decision = "prompt",
+    justification = "This leaves the machine, so the user decides each time.",
+)
+prefix_rule(
+    pattern = ["gh", "issue", "create"],
+    decision = "prompt",
+    justification = "This leaves the machine, so the user decides each time.",
+)
+prefix_rule(
+    pattern = ["glab", "mr", "create"],
+    decision = "prompt",
+    justification = "This leaves the machine, so the user decides each time.",
+)
+prefix_rule(
+    pattern = ["glab", "mr", "merge"],
+    decision = "prompt",
+    justification = "This leaves the machine, so the user decides each time.",
+)
+prefix_rule(
+    pattern = ["glab", "issue", "create"],
+    decision = "prompt",
+    justification = "This leaves the machine, so the user decides each time.",
+)

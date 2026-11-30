@@ -28,6 +28,10 @@
 //   codex/config.toml           .codex/config.toml          Codex's settings: the cap
 //                                                           on open helpers, nothing
 //                                                           else (issue #314)
+//   codex/rules/tk-sends.rules       .codex/rules/          the rule that makes a push, a new
+//                                                           pull request, a landing on the host
+//                                                           and a new issue ask in Codex; the
+//                                                           same on every machine, saved in git
 //   codex/rules/tk-checkpoint.rules  .codex/rules/          the rule that lets the
 //                                                           checkpoint script run
 //                                                           outside Codex's sandbox:
@@ -602,6 +606,29 @@ function helperFiles(agent, ctx) {
   };
 }
 
+// What leaves the machine asks (issue #314, pass 2). One rules file, the same
+// on every machine and saved in git: a `prompt` rule for each plain form of a
+// send, so Codex asks for it whether or not the network is on. A wrapped form
+// (git with -C in front, a send inside `bash -lc`, one after a setting) matches
+// no rule here; with the network off, as the copy ships, Codex's sandbox still
+// asks for it. The maintainer's sandbox test prints what the rule checker
+// answers for each plain form and each wrapped one.
+const SENDS = [['git', 'push'], ['gh', 'pr', 'create'], ['gh', 'pr', 'merge'], ['gh', 'issue', 'create'], ['glab', 'mr', 'create'], ['glab', 'mr', 'merge'], ['glab', 'issue', 'create']];
+const SENDS_RULES = [
+  '# The LLM Peer Review toolkit\'s rule for what leaves this machine. A push, a new',
+  '# pull request, a landing on the host and a new issue, typed in their plain',
+  '# form, ask in Codex whether or not the network is on. With the network off, as',
+  '# the toolkit ships it, every form of them asks, because the sandbox blocks the',
+  '# network. Codex applies the strictest matching rule, so nothing here can loosen',
+  '# another rule.',
+].concat(SENDS.map(words => [
+  'prefix_rule(',
+  '    pattern = [' + words.map(w => JSON.stringify(w)).join(', ') + '],',
+  '    decision = "prompt",',
+  '    justification = "This leaves the machine, so the user decides each time.",',
+  ')',
+].join('\n')), ['']).join('\n');
+
 // Where a layout file lands in a project, and for which tool.
 function projectEntry(rel) {
   if (rel === 'AGENTS.md') return { path: 'AGENTS.md', tool: 'all', block: true };
@@ -681,6 +708,7 @@ function buildLayout(opts) {
   }
   put('codex/config.toml', CODEX_CONFIG);
   put('codex/rules/tk-checkpoint.rules', CODEX_RULES);
+  put('codex/rules/tk-sends.rules', SENDS_RULES);
   // Each route that ships: its script, what the routes' scripts share, and its rule.
   const shipping = ROUTES.filter(r => r.ships);
   for (const name of shipping.map(r => r.script).concat(shipping.length ? ROUTES_SHARED : [])) {

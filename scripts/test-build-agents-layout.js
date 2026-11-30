@@ -762,6 +762,34 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   check('314: the rules block says how to land', Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
 }
 
+// Issue #314, pass 2: what leaves the machine asks. The copy carries one more
+// rules file, the same on every machine and saved in git, with a `prompt` rule
+// for each plain form of a send and no other decision, and the rules block
+// says to type a send in its plain form, right after the push check's bullet.
+{
+  const t = L('AGENTS.md');
+  let m = null;
+  try { m = JSON.parse(L('tk/manifest.json')); } catch (e) { /* reported below */ }
+  const rel = 'codex/rules/tk-sends.rules';
+  const text = has(rel) ? L(rel) : '';
+  const entry = m && m.files ? m.files[rel] : null;
+  const FORMS = [['git', 'push'], ['gh', 'pr', 'create'], ['gh', 'pr', 'merge'], ['gh', 'issue', 'create'], ['glab', 'mr', 'create'], ['glab', 'mr', 'merge'], ['glab', 'issue', 'create']];
+  const rule = (words) => 'prefix_rule(\n    pattern = [' + words.map(w => JSON.stringify(w)).join(', ') + '],\n    decision = "prompt",\n    justification = "This leaves the machine, so the user decides each time.",\n)';
+  const comment = text.split('\n').filter(l => l.startsWith('#')).map(l => l.replace(/^# ?/, '')).join(' ');
+  const bullets = t.split('\n').filter(l => l.startsWith('- **'));
+  const at = bullets.findIndex(l => l.startsWith('- **The push check.**'));
+  const parts = {
+    file: has(rel),
+    rules: FORMS.every(f => text.includes(rule(f))) && (text.match(/prefix_rule\(/g) || []).length === FORMS.length,
+    onlyPrompt: text !== '' && !/decision = "(?!prompt")/.test(text),
+    comment: comment.includes('The LLM Peer Review toolkit\'s rule for what leaves this machine. A push, a new pull request, a landing on the host and a new issue, typed in their plain form, ask in Codex whether or not the network is on. With the network off, as the toolkit ships it, every form of them asks, because the sandbox blocks the network. Codex applies the strictest matching rule, so nothing here can loosen another rule.'),
+    place: !!entry && entry.path === '.codex/rules/tk-sends.rules' && entry.tool === 'codex' && entry.local !== true && entry.template !== true,
+    after: at !== -1 && String(bullets[at + 1] || '').startsWith('- **What leaves this machine.**'),
+    block: t.includes('- **What leaves this machine.** A push, a new pull request, a landing on the host and a new issue ask twice here: once in your reply, as the loop rules say for anything that leaves the machine, and once in Codex\'s own prompt. Type each of them in its plain form, on a line of its own (`git push ...`, `gh pr create ...`), so this project\'s rule for them applies even when the network is on. Never look for a way around either question. Opening a page in the browser and starting a local server go through Codex\'s own prompt as well.'),
+  };
+  check('314: the copy carries the rule that makes a send ask', Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
+}
+
 // Every rewrite the layout could not settle is listed by the build, never shipped silently.
 check('287: the live layout builds with nothing unresolved', !loadError && live.unresolved.length === 0, why(live.unresolved.slice(0, 4).join(' | ')));
 
