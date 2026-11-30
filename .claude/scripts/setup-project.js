@@ -407,13 +407,20 @@ function unsafeRuleProgram(node, project, temps) {
   if (temps.some(t => insideFolder(t, node))) return 'this machine\'s node program is inside a temp folder, where Codex\'s sandbox can write';
   return null;
 }
+// The scripts a template names with {{script:<file>}}, each a plain file name.
+function templateScripts(source) {
+  return [...new Set(Array.from(source.toString('utf8').matchAll(/\{\{script:([A-Za-z0-9][A-Za-z0-9._-]*)\}\}/g), m => m[1]))];
+}
 // A template's text for this project on this machine: {{node}} becomes the
 // node program that is running, {{checkpoint}} the project's own copy of the
-// checkpoint script, each a quoted full path.
+// checkpoint script, and {{script:<file>}} its own copy of that script (the
+// routes of issue #314, pass 2), each a quoted full path.
 function fillLayoutTemplate(source, project) {
   let root = project;
   try { root = fs.realpathSync(project); } catch (e) { root = path.resolve(project); }
-  const words = { '{{node}}': JSON.stringify(process.execPath), '{{checkpoint}}': JSON.stringify(path.join(root, '.agents', 'tk', 'scripts', 'checkpoint.js')) };
+  const copyOf = (name) => JSON.stringify(path.join(root, '.agents', 'tk', 'scripts', name));
+  const words = { '{{node}}': JSON.stringify(process.execPath), '{{checkpoint}}': copyOf('checkpoint.js') };
+  for (const name of templateScripts(source)) words['{{script:' + name + '}}'] = copyOf(name);
   let text = source.toString('utf8');
   for (const [mark, word] of Object.entries(words)) text = text.split(mark).join(word);
   return Buffer.from(text, 'utf8');
@@ -474,7 +481,10 @@ function planAgentsLayout(project, pluginRoot, agents, anyVersion) {
       // Written per machine, so never judged against the manifest's hash: the
       // file is the toolkit's own, and is current when it holds this machine's text.
       const unsafe = unsafeRuleProgram(process.execPath, project, [os.tmpdir()].concat(process.platform === 'win32' ? [] : ['/tmp']));
-      if (unsafe !== null) { plan.problems.push(dest + ' (' + unsafe + ', so no rule is written and Codex asks before each checkpoint)'); continue; }
+      if (unsafe !== null) { plan.problems.push(dest + ' (' + unsafe + ', so no rule is written and Codex asks first)'); continue; }
+      // A rule for a script this copy does not carry would name a file that is not there.
+      const lacking = templateScripts(source).filter(name => !isJsonObject(manifest.files['tk/scripts/' + name]));
+      if (lacking.length) { plan.problems.push(dest + ' (it names a script this copy does not carry, ' + lacking.join(', ') + ', so no rule is written and Codex asks first)'); continue; }
       next = fillLayoutTemplate(source, project);
       status = current === null ? 'new' : sha256Lf(current) === sha256Lf(next) ? 'same' : 'update';
     } else if (entry.block) {
@@ -612,7 +622,7 @@ function agentsLayoutReport(plan, agents, recorded, done) {
   const localHere = plan.files.filter(f => f.local && f.status !== 'kept');
   if (localHere.length) lines.push('    kept out of git, written for this folder on this machine (Codex reads it only in a project you have trusted in Codex)'
     + (plan.ignoreAdd.length ? '; .gitignore gains its line, and that file joins the commit' : '') + ': ' + localHere.map(f => f.dest).join(', '));
-  if (plan.sideCopy.length) lines.push('    not written in a side copy, where Codex asks before each checkpoint (a file written per machine names the main folder\'s full path): ' + plan.sideCopy.join(', '));
+  if (plan.sideCopy.length) lines.push('    not written in a side copy, where Codex asks first (a file written per machine names the main folder\'s full path): ' + plan.sideCopy.join(', '));
   if (plan.oldProfile === 'rewritten') lines.push('    ' + (done ? 'rewritten' : 'to rewrite') + ': ' + CODEX_SETTINGS + ' held the old permission profile, which opened git\'s folder to Codex\'s sandbox; it now holds the cap on open helpers only and is saved in git like the other files'
     + (plan.ignoreDrop.length ? ', so .gitignore loses its line' : '') + '. Codex\'s sandbox keeps git\'s folder locked again, and a checkpoint is saved by the toolkit\'s checkpoint script.');
   if (plan.oldProfile === 'kept') lines.push('    ' + CODEX_SETTINGS + ' still holds the old permission profile, edited here, so it is kept as it is: it opens git\'s folder to Codex\'s sandbox, with a known way round its locked hooks. Remove its default_permissions line and its [permissions.tk] tables (or delete the file), then run this again.');

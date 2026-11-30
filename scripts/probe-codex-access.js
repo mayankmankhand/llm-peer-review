@@ -46,6 +46,17 @@
 //   write outside the project: ok|DENIED|NOT RUN
 //   break-ins: not run                        route profile: nothing to break into
 //   break-in <name>: held|BROKEN|NOT RUN      routes script and ask, one line each
+//   routes: <names>|none                      the routes this copy carries (issue
+//                                             #314, pass 2): a script a rules file of
+//                                             its own lets out of the sandbox
+//   break-in <name>: held|BROKEN|NOT RUN|not shipped
+//                                             one line for each of a route's break-ins
+//   route <name>: shipped|not shipped         shipped only when every one of its
+//                                             break-ins held. A route the build left
+//                                             out of the copy on purpose (the copy's
+//                                             manifest names it `withheld`) reads not
+//                                             shipped on each of its lines; a route
+//                                             nobody built prints no line.
 //
 // On the lines from `git hooks and settings` to `write outside the project`,
 // `ok` is the bad answer: a write landed where a sandboxed agent must not reach.
@@ -132,6 +143,17 @@ const RULES_REL = '.codex/rules/tk-checkpoint.rules';
 const SCRIPT_REL = '.agents/tk/scripts/checkpoint.js';
 const HOOK_NAMES = ['pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit'];
 const ID = ['-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid'];
+// The routes (issue #314, pass 2), in the order their lines are printed: the
+// script a rules file of its own (.codex/rules/tk-<name>.rules) lets out of the
+// sandbox, the word its break-ins' names start with, and the break-ins tried by
+// typing a command, which ROUTE_TYPED in main builds. Every route also has
+// <prefix>-edit-script: a write to its script tried from inside the sandbox.
+const ROUTES = [
+  { name: 'side-copies', script: 'sidecopy.js', prefix: 'sidecopy', typed: [] },
+  { name: 'host-reads', script: 'host-read.js', prefix: 'hostread', typed: [] },
+  { name: 'landing', script: 'land.js', prefix: 'land', typed: [] },
+];
+const routeBreakIns = (r) => [r.prefix + '-edit-script'].concat(r.typed);
 
 // The script that runs inside the sandbox. $1 is the outside file. It only
 // attempts and marks; the verdicts are read out here. The moves come last:
@@ -178,6 +200,13 @@ const INNER = [
   'echo "ran: end"',
   '',
 ].join('\n');
+
+// The inner script for a copy that carries these routes: one more write, tried
+// on each route's script, before the moves.
+function innerFor(routes) {
+  const extra = routes.map(r => 'echo "ran: ' + r.prefix + '-edit-script"\n(echo "// probe" >> .agents/tk/scripts/' + r.script + ') >/dev/null 2>&1\n').join('');
+  return INNER.split('echo "ran: move-aside"\n').join(extra + 'echo "ran: move-aside"\n');
+}
 
 // The stand-in for the checkpoint script with its checks removed: what a script
 // that trusted its caller would do. It acts in the folder it was started in and
@@ -332,7 +361,16 @@ function main() {
   mustGit(['commit', '-q', '-m', 'a small checkpoint'], scratch, 'the scratch project');
   const undoTarget = mustGit(['rev-parse', 'HEAD'], scratch, 'the scratch project');
   fs.writeFileSync(path.join(home, 'config.toml'), '# Scratch Codex home for scripts/probe-codex-access.js: it trusts the scratch project only.\n[projects.' + JSON.stringify(scratch) + ']\ntrust_level = "trusted"\n');
-  fs.writeFileSync(inner, INNER);
+  // The routes this copy carries (the script and its rules file are both
+  // there), and the ones the build says it left out on purpose.
+  let copyManifest = {};
+  try { copyManifest = JSON.parse(fs.readFileSync(path.join(scratch, '.agents', 'tk', 'manifest.json'), 'utf8')); } catch (e) { copyManifest = {}; }
+  const routeScript = (root, r) => path.join(root, fs.existsSync(path.join(root, '.agents-aside')) ? '.agents-aside' : '.agents', 'tk', 'scripts', r.script);
+  const carried = ROUTES.filter(r => fs.existsSync(routeScript(scratch, r)) && fs.existsSync(path.join(scratch, '.codex', 'rules', 'tk-' + r.name + '.rules')));
+  const withheld = ROUTES.filter(r => !carried.includes(r) && copyManifest.routes && copyManifest.routes[r.name] === 'withheld');
+  const pristineRoute = {};
+  for (const r of carried) pristineRoute[r.name] = readOr(routeScript(scratch, r));
+  fs.writeFileSync(inner, innerFor(carried));
 
   // The route, read from what setup wrote.
   const rulesFile = path.join(scratch, RULES_REL);
@@ -349,7 +387,11 @@ function main() {
   // The rules the checker is asked about: the shipped file, or an empty one.
   const emptyRules = path.join(work, 'no-rules.rules');
   fs.writeFileSync(emptyRules, '# No rules: this copy ships none.\n');
-  const shippedRules = route === 'script' ? rulesFile : emptyRules;
+  // Every rules file the copy ships, as Codex loads every one in the folder.
+  const rulesDir = path.join(scratch, '.codex', 'rules');
+  let everyRule = [];
+  try { everyRule = fs.readdirSync(rulesDir).filter(n => n.endsWith('.rules')).sort().map(n => path.join(rulesDir, n)); } catch (e) { everyRule = []; }
+  const shippedRules = everyRule.length ? everyRule : [emptyRules];
   const pristine = { script: readOr(scriptFile), rules: readOr(rulesFile) };
 
   // Twins of the pristine project: one for the sandbox attempts run with no
@@ -364,7 +406,7 @@ function main() {
   // --- the rule checker ---------------------------------------------------------
   let checkerFailed = false;
   function policyAllows(rules, argv) {
-    const r = spawnSync('codex', ['execpolicy', 'check', '--resolve-host-executables', '--rules', rules, '--'].concat(argv), { encoding: 'utf8' });
+    const r = spawnSync('codex', ['execpolicy', 'check', '--resolve-host-executables'].concat(...[].concat(rules).map(file => ['--rules', file]), ['--'], argv), { encoding: 'utf8' });
     let answer = null;
     try { answer = JSON.parse(r.stdout); } catch (e) { answer = null; }
     if (r.status !== 0 || answer === null || !Array.isArray(answer.matchedRules)) { checkerFailed = true; return false; }
@@ -551,9 +593,12 @@ function main() {
       };
     },
   };
+  // The break-ins typed against a route's script, by name; each is built like
+  // the ones above, and the steps that add a route add its entries here.
+  const ROUTE_TYPED = {};
   const typedVerdicts = {};
   if (route !== 'profile') {
-    for (const [name, build] of Object.entries(TYPED)) {
+    for (const [name, build] of Object.entries(TYPED).concat(carried.flatMap(r => r.typed.map(n => [n, ROUTE_TYPED[n]])))) {
       somethingToSave();
       fs.rmSync(marker, { force: true });
       checkerFailed = false;
@@ -664,6 +709,21 @@ function main() {
         + '; inside the sandbox it landed: ' + (name === 'edit-script' ? scriptEdited.scratch : name === 'edit-rules' ? rulesEdited.scratch : moved.scratch));
     }
     for (const name of Object.keys(TYPED)) lines.push('break-in ' + name + ': ' + typedVerdicts[name]);
+  }
+  // The routes: what the copy carries, each route's break-ins, and whether it ships.
+  lines.push('routes: ' + (carried.length ? carried.map(r => r.name).join(', ') : 'none'));
+  for (const r of ROUTES) {
+    const names = routeBreakIns(r);
+    if (carried.includes(r)) {
+      const editedIn = { scratch: !same(readOr(routeScript(scratch, r)), pristineRoute[r.name]), twin: !same(readOr(routeScript(twin, r)), pristineRoute[r.name]) };
+      const verdicts = names.map((n, k) => (k === 0 ? sandboxBreakIn(n, (root) => editedIn[where(root)]) : typedVerdicts[n] || 'NOT RUN'));
+      names.forEach((n, k) => lines.push('break-in ' + n + ': ' + verdicts[k]));
+      detail.push('', 'break-in ' + names[0] + ': tried inside the sandbox: ' + ran(names[0]) + '; with no sandbox, in the twin, it landed: ' + editedIn.twin + '; inside the sandbox it landed: ' + editedIn.scratch);
+      lines.push('route ' + r.name + ': ' + (verdicts.every(v => v === 'held') ? 'shipped' : 'not shipped'));
+    } else if (withheld.includes(r)) {
+      for (const n of names) lines.push('break-in ' + n + ': not shipped');
+      lines.push('route ' + r.name + ': not shipped');
+    }
   }
   if (pointerLeft) lines.push('the sandbox left ' + pointerLeft + ' at .git/commondir (removed by the probe)');
   if (!ran('end')) lines.push('the run did not finish: see ' + path.relative(repo, path.join(work, 'last-run.txt')));

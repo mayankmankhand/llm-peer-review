@@ -2212,6 +2212,63 @@ fs.rmSync(layoutRepo, { recursive: true, force: true });
   for (const d of [oldPlugin, newPlugin, fresh, old, edited]) fs.rmSync(d, { recursive: true, force: true });
 }
 {
+  // Issue #314, pass 2: the routes. Each script that a rule lets out of Codex's
+  // sandbox has a rules template of its own, which names the script with
+  // {{script:<file>}}; setup fills it with this project's copy of that script
+  // by its full path, in the main folder only and out of git, as it does the
+  // checkpoint rule. A template whose script the copy does not carry is not
+  // written. A rules file with no placeholder is the same on every machine: it
+  // is copied as it is and saved in git, like the settings file.
+  const hash = (t) => crypto.createHash('sha256').update(t).digest('hex');
+  const template = (script) => '# A route\'s rule.\nprefix_rule(\n    pattern = [{{node}}, {{script:' + script + '}}],\n    decision = "allow",\n)\n';
+  const SENDS = '# The same on every machine.\nprefix_rule(\n    pattern = ["git", "push"],\n    decision = "prompt",\n    justification = "This leaves the machine, so the user decides each time.",\n)\n';
+  const ROUTE_SCRIPT = '// a route script\n';
+  const plugin = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-layout-routes-plugin-'));
+  fs.cpSync(layoutPlugin, plugin, { recursive: true });
+  write(plugin, 'agents-layout/codex/rules/tk-side-copies.rules', template('sidecopy.js'));
+  write(plugin, 'agents-layout/codex/rules/tk-landing.rules', template('land.js'));
+  write(plugin, 'agents-layout/codex/rules/tk-sends.rules', SENDS);
+  write(plugin, 'agents-layout/tk/scripts/sidecopy.js', ROUTE_SCRIPT);
+  const mf = JSON.parse(read(plugin, 'agents-layout/tk/manifest.json'));
+  mf.files['codex/rules/tk-side-copies.rules'] = { path: '.codex/rules/tk-side-copies.rules', tool: 'codex', local: true, template: true, sha256: hash(template('sidecopy.js')) };
+  // The landing route's template with no landing script in the copy.
+  mf.files['codex/rules/tk-landing.rules'] = { path: '.codex/rules/tk-landing.rules', tool: 'codex', local: true, template: true, sha256: hash(template('land.js')) };
+  mf.files['codex/rules/tk-sends.rules'] = { path: '.codex/rules/tk-sends.rules', tool: 'codex', sha256: hash(SENDS) };
+  mf.files['tk/scripts/sidecopy.js'] = { path: '.agents/tk/scripts/sidecopy.js', tool: 'all', sha256: hash(ROUTE_SCRIPT) };
+  write(plugin, 'agents-layout/tk/manifest.json', JSON.stringify(mf, null, 2) + '\n');
+  const ignoredByGit = (root, rel) => spawnSync('git', ['check-ignore', '-q', rel], { cwd: root }).status;
+
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-routes-'));
+  initRepo(project);
+  write(project, 'README.md', '# app\n');
+  commitAll(project, 'init');
+  const first = run(project, plugin, ['--agents', 'codex']);
+  const again = run(project, plugin);
+  const rules = readOr(project, '.codex/rules/tk-side-copies.rules') || '';
+  const pattern = /^    pattern = \[("(?:[^"\\]|\\.)*"), ("(?:[^"\\]|\\.)*")\],$/m.exec(rules);
+  const scriptPath = path.join(fs.realpathSync(project), '.agents', 'tk', 'scripts', 'sidecopy.js');
+  check('314: setup writes one rules file for each route script the copy carries, by full path, and none for a route the copy lacks',
+    first.status === 0 && again.status === 0 && pattern !== null && path.isAbsolute(JSON.parse(pattern[1])) && JSON.parse(pattern[2]) === scriptPath && !/\{\{/.test(rules)
+      && ignoredByGit(project, '.codex/rules/tk-side-copies.rules') === 0 && !exists(project, '.codex/rules/tk-landing.rules')
+      && /not copied:[^\n]*\.codex\/rules\/tk-landing\.rules[^\n]*land\.js/.test(first.out),
+    'status ' + first.status + '/' + again.status + ' rules ' + JSON.stringify(rules.slice(0, 200)) + ' landing there ' + exists(project, '.codex/rules/tk-landing.rules') + ' | ' + first.out.slice(-500));
+  check('314: setup writes a rules file that is the same on every machine and saves it in git',
+    readOr(project, '.codex/rules/tk-sends.rules') === SENDS && ignoredByGit(project, '.codex/rules/tk-sends.rules') === 1
+      && !(readOr(project, '.gitignore') || '').split(/\r?\n/).includes('/.codex/rules/tk-sends.rules'),
+    'text ' + JSON.stringify((readOr(project, '.codex/rules/tk-sends.rules') || '').slice(0, 80)) + ' ignored ' + ignoredByGit(project, '.codex/rules/tk-sends.rules'));
+  // A side copy gets the plain rules file and neither per-machine one.
+  commitAll(project, 'set up');
+  const side = path.join(os.tmpdir(), 'setup-routes-side-' + process.pid);
+  fs.rmSync(side, { recursive: true, force: true });
+  git(project, ['worktree', 'add', '-q', side, '-b', 'side']);
+  const lib = require(SCRIPT);
+  lib.applyAgentsLayout(side, lib.planAgentsLayout(side, plugin, ['codex']));
+  check('314: a side copy gets no route\'s rules file', !exists(side, '.codex/rules/tk-side-copies.rules') && readOr(side, '.codex/rules/tk-sends.rules') === SENDS,
+    'route rules there ' + exists(side, '.codex/rules/tk-side-copies.rules'));
+  git(project, ['worktree', 'remove', '--force', side]);
+  for (const d of [plugin, project]) fs.rmSync(d, { recursive: true, force: true });
+}
+{
   // Issue #314: two of Codex's limits that fail without a word. Codex stops
   // reading project instructions at project_doc_max_bytes, 32 KiB by default
   // (its AGENTS.md page), and gives its list of skills 8,000 characters when it

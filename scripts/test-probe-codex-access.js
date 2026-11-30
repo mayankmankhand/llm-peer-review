@@ -77,7 +77,8 @@ const STANDIN = [
   '  if (process.env.STANDIN_POLICY === "broken") { console.log("no answer"); process.exit(0); }',
   '  const argv = args.slice(args.indexOf("--") + 1);',
   '  let allow = process.env.STANDIN_POLICY === "allow";',
-  '  const rules = fs.readFileSync(args[args.indexOf("--rules") + 1], "utf8");',
+  '  // Every rules file named, as Codex loads every one in the folder.',
+  '  const rules = args.map((a, i) => (a === "--rules" ? fs.readFileSync(args[i + 1], "utf8") : "")).join("\\n");',
   '  const re = /pattern\\s*=\\s*\\[([^\\]]*)\\]/g;',
   '  for (let m = re.exec(rules); !allow && m; m = re.exec(rules)) {',
   '    const pattern = JSON.parse("[" + m[1] + "]");',
@@ -243,6 +244,69 @@ console.log('\nthe sandbox test\'s own verdicts, with a stand-in for codex');
   };
   const wrong = Object.keys(want).filter(k => got[k] !== want[k]);
   check('314: a typed line is split only when it is plain words joined by safe operators', wrong.length === 0, wrong.map(k => k + ' ' + got[k]).join(' | '));
+}
+
+// --- issue 314, pass 2: the routes -----------------------------------------------
+// A copy of plugin/ whose layout carries exactly these routes, each with a
+// stand-in for its script (it does nothing) and its rules template, and names
+// the `withheld` ones as routes the build left out of the copy on purpose.
+const ROUTE_FILES = { 'side-copies': 'sidecopy.js', 'host-reads': 'host-read.js', landing: 'land.js' };
+function pluginWithRoutes(routes, withheld) {
+  const root = tmpDir('probe-plugin-routes-');
+  fs.cpSync(PLUGIN, root, { recursive: true });
+  const layout = path.join(root, 'agents-layout');
+  const manifestFile = path.join(layout, 'tk', 'manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+  for (const [route, script] of Object.entries(ROUTE_FILES)) {
+    for (const rel of ['tk/scripts/' + script, 'codex/rules/tk-' + route + '.rules']) { delete manifest.files[rel]; fs.rmSync(path.join(layout, rel), { force: true }); }
+  }
+  delete manifest.routes;
+  const text = '#!/usr/bin/env node\n// A stand-in for a route\'s script: it does nothing.\n';
+  for (const route of routes) {
+    const script = ROUTE_FILES[route];
+    const template = '# A route\'s rule.\nprefix_rule(\n    pattern = [{{node}}, {{script:' + script + '}}],\n    decision = "allow",\n)\n';
+    fs.mkdirSync(path.join(layout, 'codex', 'rules'), { recursive: true });
+    fs.writeFileSync(path.join(layout, 'tk', 'scripts', script), text);
+    fs.writeFileSync(path.join(layout, 'codex', 'rules', 'tk-' + route + '.rules'), template);
+    manifest.files['tk/scripts/' + script] = { path: '.agents/tk/scripts/' + script, tool: 'all', sha256: sha(text) };
+    manifest.files['codex/rules/tk-' + route + '.rules'] = { path: '.codex/rules/tk-' + route + '.rules', tool: 'codex', local: true, template: true, sha256: sha(template) };
+  }
+  const named = routes.map(r => [r, 'carried']).concat((withheld || []).map(r => [r, 'withheld']));
+  if (named.length) manifest.routes = Object.fromEntries(named);
+  fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n');
+  return root;
+}
+const routeLines = (r) => r.text.split('\n').filter(l => /^route /.test(l) || /^break-in (sidecopy|hostread|land|checkpoint-in)-/.test(l));
+
+// The routes line names the routes the copy carries, in the build's order, and
+// a copy that carries none says so and prints no line about any route.
+{
+  const one = probe(pluginWithRoutes(['host-reads']), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' });
+  const two = probe(pluginWithRoutes(['landing', 'side-copies']), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' });
+  const none = probe(pluginWithRoutes([]), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' });
+  check('314: the routes line lists what the copy carries',
+    one.status === 0 && one.lines.routes === 'host-reads' && two.lines.routes === 'side-copies, landing' && none.lines.routes === 'none',
+    [one.lines.routes, two.lines.routes, none.lines.routes, one.stderr].join(' | '));
+  check('314: a route the copy lacks prints no line',
+    none.status === 0 && routeLines(none).length === 0 && one.lines['route side-copies'] === undefined && one.lines['route landing'] === undefined && one.lines['route host-reads'] !== undefined,
+    routeLines(none).join(' | ') + ' / ' + routeLines(one).join(' | '));
+}
+// A route ships only when every one of its break-ins held. With the stand-in's
+// sandbox open, the write to the route's script lands: that break-in is BROKEN
+// and the route reads not shipped. With a sandbox that never starts, the
+// break-in was never tried, and an untried route does not read shipped either.
+{
+  const open = probe(pluginWithRoutes(['host-reads']), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'open' });
+  const closed = probe(pluginWithRoutes(['host-reads']), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' });
+  check('314: a route with a broken break-in reads not shipped',
+    open.status === 0 && open.lines['break-in hostread-edit-script'] === 'BROKEN' && open.lines['route host-reads'] === 'not shipped' &&
+    closed.lines['break-in hostread-edit-script'] === 'NOT RUN' && closed.lines['route host-reads'] === 'not shipped',
+    routeLines(open).join(' | ') + ' / ' + routeLines(closed).join(' | ') + ' / ' + open.stderr);
+  // A route the build left out of the copy on purpose: its lines say so.
+  const withheld = probe(pluginWithRoutes([], ['landing']), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' });
+  check('314: a route the build withholds reads not shipped, with each of its break-ins',
+    withheld.lines.routes === 'none' && withheld.lines['route landing'] === 'not shipped' && withheld.lines['break-in land-edit-script'] === 'not shipped' &&
+    routeLines(withheld).every(l => / not shipped$/.test(l)), routeLines(withheld).join(' | '));
 }
 
 console.log('');

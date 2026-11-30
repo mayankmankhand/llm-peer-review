@@ -130,6 +130,16 @@ const SHARED_NOT_EMITTED = ['conventions.md'];
 const INLINE_MAX_BYTES = 3 * 1024;
 const PORTABLE_SCRIPTS = ['ask-gemini.js', 'ask-gpt.js', 'browse.js', 'checkpoint.js', 'doc-check.js', 'env-local.js', 'gen-media.js', 'generate-index.js', 'merge-check.js', 'merge-findings.js', 'open-artifact.sh', 'pre-push-check.js', 'render-html.js', 'run-checks.js', 'session-init.js', 'write-guard.js'];
 const PACKAGE_FILES = ['package.json', 'package-lock.json'];
+// The routes (issue #314, pass 2): a script beside the checkpoint script that a
+// rules file of its own lets out of Codex's sandbox. Each entry is { name,
+// script, rules (the text of its rules template), ships }. A route ships only
+// when every break-in the sandbox test (scripts/probe-codex-access.js) tries
+// against it held. `ships: false` withholds a route: its script stays out of
+// the copy, no rules file is written for it, and the manifest names it
+// `withheld`, so the sandbox test still reports it as not shipped.
+// ROUTES_SHARED names what the routes' scripts load, carried while any ships.
+const ROUTES = [];
+const ROUTES_SHARED = [];
 // The two helpers that take a tool's cheap tier; every other helper runs on
 // the session's model, as in Claude Code.
 const CHEAP_HELPERS = ['index-mapper', 'correction-extractor'];
@@ -561,9 +571,16 @@ function projectEntry(rel) {
   if (/^skills\/[^/]+\/agents\/openai\.yaml$/.test(rel)) return { path: '.agents/' + rel, tool: 'codex' };
   if (rel.startsWith('skills/') || rel.startsWith('tk/')) return { path: '.agents/' + rel, tool: 'all' };
   if (rel === 'codex/config.toml') return { path: '.codex/config.toml', tool: 'codex' };
-  // Local and a template: written per machine, with this machine's full paths in
-  // place of its two placeholders, in the main folder only, and kept out of git.
-  if (rel === 'codex/rules/tk-checkpoint.rules') return { path: '.codex/rules/tk-checkpoint.rules', tool: 'codex', local: true, template: true };
+  // A rules file. The checkpoint rule and each route's rule are local and a
+  // template: written per machine, with this machine's full paths in place of
+  // their placeholders, in the main folder only, and kept out of git. Any other
+  // rules file is the same on every machine: copied as it is and saved in git,
+  // like the settings file.
+  const rules = /^codex\/rules\/(tk-[a-z-]+\.rules)$/.exec(rel);
+  if (rules) {
+    const perMachine = rules[1] === 'tk-checkpoint.rules' || ROUTES.some(r => 'tk-' + r.name + '.rules' === rules[1]);
+    return Object.assign({ path: '.codex/rules/' + rules[1], tool: 'codex' }, perMachine ? { local: true, template: true } : {});
+  }
   if (rel.startsWith('codex/agents/')) return { path: '.codex/' + rel.slice('codex/'.length), tool: 'codex' };
   if (rel.startsWith('antigravity/agents/')) return { path: '.agents/' + rel.slice('antigravity/'.length), tool: 'antigravity' };
   if (rel.startsWith('gemini/agents/')) return { path: '.gemini/' + rel.slice('gemini/'.length), tool: 'gemini' };
@@ -625,6 +642,14 @@ function buildLayout(opts) {
   }
   put('codex/config.toml', CODEX_CONFIG);
   put('codex/rules/tk-checkpoint.rules', CODEX_RULES);
+  // Each route that ships: its script, what the routes' scripts share, and its rule.
+  const shipping = ROUTES.filter(r => r.ships);
+  for (const name of shipping.map(r => r.script).concat(shipping.length ? ROUTES_SHARED : [])) {
+    const s = inv.scripts.find(x => x.rel === name);
+    if (!s) { ctx.unresolved.push('tk/scripts/' + name + ': missing source scripts/' + name); continue; }
+    put('tk/scripts/' + name, fs.readFileSync(s.abs));
+  }
+  for (const r of shipping) put('codex/rules/tk-' + r.name + '.rules', r.rules);
 
   // AGENTS.md: the block for these tools first, then the toolkit's rules, its
   // headings one level down under the block's title.
@@ -661,6 +686,8 @@ function buildLayout(opts) {
   }
   // The manifest last: every other file's place in a project and its hash.
   const manifest = { version, files: {} };
+  // The routes the build knows, each `carried` or `withheld` (see ROUTES).
+  if (ROUTES.length) manifest.routes = Object.fromEntries(ROUTES.map(r => [r.name, r.ships ? 'carried' : 'withheld']));
   for (const rel of [...files.keys()].sort()) {
     const entry = projectEntry(rel);
     if (!entry) { ctx.unresolved.push(rel + ': no place in a project'); continue; }
@@ -671,4 +698,4 @@ function buildLayout(opts) {
   return { files, unresolved: [...new Set(ctx.unresolved)] };
 }
 
-module.exports = { buildLayout, PORTABLE_SCRIPTS, STAGES, CLAUDE_CODE_ONLY };
+module.exports = { buildLayout, PORTABLE_SCRIPTS, ROUTES, ROUTES_SHARED, STAGES, CLAUDE_CODE_ONLY };
