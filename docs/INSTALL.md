@@ -172,7 +172,11 @@ npx --prefix .claude/scripts playwright-core install chromium
 
 Claude Code is where the toolkit lives. If you also use Codex, one answer at setup puts a copy of the toolkit into your project that Codex can read, and the same five stages run there: explore, plan, build, review, write-up. A project that does not ask for it gets nothing new.
 
-**What has been tried.** One full practice cycle, typed by hand in Codex CLI 0.172.0 on 2026-11-29, on a small sample app, on Linux under WSL. Its result line, written by a script from the files the run left: `Codex cycle: stages passed 5 of 5; write-guard lines: 17; fix re-verified: yes; page opened: yes; bar: met`. That is one run. It shows the stages work in Codex; it does not measure how well Codex reviews. On a free ChatGPT plan it used about a third of the month's Codex allowance. The copies for Antigravity and Gemini CLI are generated the same way and have never been run.
+**What has been tried.** One full practice cycle, typed by hand in Codex CLI 0.172.0 on 2026-11-29, on a small sample app, on Linux under WSL. All five stages finished. Seventeen helpers ran, and none of them changed a file. A fix was confirmed by a separate helper, and the review page opened in the browser. That is one run. It shows the stages work in Codex; it does not measure how well Codex reviews. On a free ChatGPT plan it used about a third of the month's Codex allowance. The copies for Antigravity and Gemini CLI are generated the same way and have never been run.
+
+A script wrote that result from the files the run left, so nobody typed it. Its own line, for the record: `Codex cycle: stages passed 5 of 5; write-guard lines: 17; fix re-verified: yes; page opened: yes; bar: met`. A write-guard line is one helper checked for changed files, and `bar: met` means every proof the script looks for was there.
+
+What Codex's sandbox lets through was measured separately, with no model running, on Codex 0.166.0 and again on 0.172.0, with the same result both times. [What Codex's sandbox refuses](#what-codexs-sandbox-refuses-and-what-happens-then) says what was found.
 
 ### Turn it on
 
@@ -218,7 +222,7 @@ A toolkit command starts with a dollar sign in Codex, not a slash.
 
 Codex runs every command inside a sandbox. Four things the toolkit needs fall outside it:
 
-- **Saving a checkpoint.** The sandbox refuses every write inside `.git`, so no commit can be made. The permission file fixes that one thing: it lets git's own storage be written and keeps git's hooks and settings locked, so nothing written there can run later outside the sandbox. Every command still runs inside the sandbox.
+- **Saving a checkpoint.** The sandbox refuses every write inside `.git`, so no commit can be made. The permission file fixes that one thing: it lets git's own storage be written and keeps git's hooks and its settings file locked. Every command still runs inside the sandbox. This is looser than Codex's default, and it is not airtight. A sandbox test on Codex 0.172.0 showed a command can still write git's pointer file (`.git/commondir`), which makes git take its settings and hooks from another folder at your next git command, outside the sandbox. Locking that file as well stops every checkpoint. So the permission file means trusting Codex with your git folder.
 - **Opening a page in your browser.** The plan, review and cycle pages are files in your project. Codex asks before it runs the opener outside the sandbox. Say yes, or open the path it prints.
 - **A test that starts a local web server.** The sandbox refuses a local network listener. Codex asks to run that one check outside the sandbox and says why.
 - **Anything on the network.** Reading an issue, scanning packages online or pushing needs Codex to ask you first. The toolkit ships with network access off.
@@ -272,7 +276,7 @@ Updates reach you from tagged releases, not from every commit on main. Each proj
 - **The plugin is newer than the project.** Run `/tk:upgrade` in the project. Nothing is blocked in the meantime. In a side copy of the project (a git worktree) the notice sends you to the main copy, which is where the upgrade runs.
 - **The plugin is older than the project** (a collaborator upgraded the project first, for example). The pre-push check the toolkit runs before its own pushes (and any git hook your project wires to it) blocks the push until you update the marketplace and then the plugin, as above (`/plugin marketplace update llm-peer-review`, then `/plugin update tk@llm-peer-review`), and restart Claude Code, because an older plugin checks outgoing commits with older rules than the project was set up with. A push you type by hand in a project with no such hook is not checked.
 - **The old copy-install still sits beside the plugin.** Run `/tk:setup` to migrate it, so you stop running the stale unprefixed commands by accident.
-- **The project's copy for other agents is at another version than the plugin.** The notice names both versions. When the copy is older, run `/tk:setup` to rewrite it. When the copy is newer, update the plugin first: setup with the older plugin would put an older copy back for every agent. See [Other agents](#other-agents-codex-antigravity-and-gemini-cli).
+- **The project's copy for other agents is at another version than the plugin.** The notice names both versions. When the copy is older, run `/tk:setup` to rewrite it, in the project's main copy when you are in a side copy. When the copy is newer, update the plugin first: until then setup and the upgrade leave the newer copy as it is and say so. See [Other agents](#other-agents-codex-antigravity-and-gemini-cli).
 
 ### Where to run setup and the upgrade
 

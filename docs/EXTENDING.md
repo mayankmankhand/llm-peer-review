@@ -209,8 +209,8 @@ node scripts/build-plugin.js --self
 
 It rebuilds `plugin/` as usual. Then it writes `.agents/`, `.codex/` and the toolkit's part of `AGENTS.md` at the repository root, with a header saying those files are generated. Git ignores all of it: the committed form of the copy is `plugin/agents-layout/`.
 
-- **Run it once after cloning, and once after a change to it lands on main.** Until then Codex finds no toolkit commands in that folder.
-- **Run it again after you change `.claude/` or `seed/`.** A second run with nothing changed reports every file as current.
+- **Run it once in every clone.** The copy is not saved in git, so a fresh clone has none, and neither does a clone made before this command existed. Until then Codex finds no toolkit commands in that folder.
+- **Run it again whenever `.claude/` or `seed/` changes,** by your own edit or by a pull. A second run with nothing changed reports every file as current.
 - **Run it in your own terminal.** Codex's sandbox cannot write `.agents/` or `.codex/`. From inside Codex only `plugin/` can be rebuilt, with the plain `node scripts/build-plugin.js`.
 - **A file you edited by hand in the copy is kept and named,** not overwritten.
 - **It refuses anywhere else.** In a folder that is not the toolkit's own repository it writes nothing and says why.
