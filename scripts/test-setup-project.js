@@ -2096,6 +2096,121 @@ fs.rmSync(layoutRepo, { recursive: true, force: true });
   git(mainRepo, ['worktree', 'remove', '--force', side]);
   for (const d of [localPlugin, mainRepo]) fs.rmSync(d, { recursive: true, force: true });
 }
+
+{
+  // Issue #314: the checkpoint route. Codex's settings file holds only the cap
+  // on open helpers and is saved in git like the other files. Beside it the
+  // layout carries one rules file, a template marked local: setup fills its two
+  // placeholders with this machine's node program and this project's own
+  // checkpoint script, each by its full path, writes it in the main folder
+  // only, and keeps it out of git with a line of its own.
+  const TEMPLATE = '# The toolkit\'s checkpoint rule.\nprefix_rule(\n    pattern = [{{node}}, {{checkpoint}}],\n    decision = "allow",\n    justification = "test",\n)\n';
+  const CAP = '[agents]\nmax_concurrent_threads_per_session = 32\n';
+  const OLD = 'default_permissions = "tk"\n\n[permissions.tk]\nextends = ":workspace"\n\n[permissions.tk.filesystem.":workspace_roots"]\n".git" = "write"\n';
+  const RULES = '.codex/rules/tk-checkpoint.rules';
+  const hash = (t) => crypto.createHash('sha256').update(t).digest('hex');
+  const checkpointSource = path.resolve(__dirname, '..', '.claude', 'scripts', 'checkpoint.js');
+  const checkpointText = fs.existsSync(checkpointSource) ? fs.readFileSync(checkpointSource, 'utf8') : '// the checkpoint script is missing\n';
+  const setManifest = (root, change) => {
+    const mf = JSON.parse(read(root, 'agents-layout/tk/manifest.json'));
+    change(mf.files);
+    write(root, 'agents-layout/tk/manifest.json', JSON.stringify(mf, null, 2) + '\n');
+  };
+  // The plugin as issue #287 left it: the settings file is a permission
+  // profile, marked local.
+  const oldPlugin = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-layout-old-plugin-'));
+  fs.cpSync(layoutPlugin, oldPlugin, { recursive: true });
+  write(oldPlugin, 'agents-layout/codex/config.toml', OLD);
+  setManifest(oldPlugin, (files) => { files['codex/config.toml'] = { path: '.codex/config.toml', tool: 'codex', local: true, sha256: hash(OLD) }; });
+  // The plugin now, one version on.
+  const newPlugin = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-layout-new-plugin-'));
+  fs.cpSync(layoutPlugin, newPlugin, { recursive: true });
+  write(newPlugin, '.claude-plugin/plugin.json', JSON.stringify({ name: 'tk', version: '7.0.1' }));
+  writeLayout(newPlugin, '7.0.1', 'Layout text two.');
+  write(newPlugin, 'agents-layout/codex/config.toml', CAP);
+  write(newPlugin, 'agents-layout/codex/rules/tk-checkpoint.rules', TEMPLATE);
+  write(newPlugin, 'agents-layout/tk/scripts/checkpoint.js', checkpointText);
+  setManifest(newPlugin, (files) => {
+    files['codex/config.toml'] = { path: '.codex/config.toml', tool: 'codex', sha256: hash(CAP) };
+    files['codex/rules/tk-checkpoint.rules'] = { path: RULES, tool: 'codex', local: true, template: true, sha256: hash(TEMPLATE) };
+    files['tk/scripts/checkpoint.js'] = { path: '.agents/tk/scripts/checkpoint.js', tool: 'all', sha256: hash(checkpointText) };
+  });
+  const ignoreLines = (root) => (readOr(root, '.gitignore') || '').split(/\r?\n/);
+  const ignoredByGit = (root, rel) => spawnSync('git', ['check-ignore', '-q', rel], { cwd: root }).status;
+
+  const fresh = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-rules-'));
+  initRepo(fresh);
+  write(fresh, 'README.md', '# app\n');
+  commitAll(fresh, 'init');
+  const first = run(fresh, newPlugin, ['--agents', 'codex']);
+  const again = run(fresh, newPlugin);
+  const scriptPath = path.join(fs.realpathSync(fresh), '.agents', 'tk', 'scripts', 'checkpoint.js');
+  const rules = readOr(fresh, RULES) || '';
+  const pattern = /^    pattern = \[("(?:[^"\\]|\\.)*"), ("(?:[^"\\]|\\.)*")\],$/m.exec(rules);
+  const nodePath = pattern ? JSON.parse(pattern[1]) : '';
+  // The script reads the rule setup wrote: its `where` prints that command.
+  const where = pattern ? spawnSync(nodePath, [scriptPath, 'where'], { cwd: os.tmpdir(), encoding: 'utf8' }) : { status: null, stdout: '' };
+  check('314: setup writes the rules file with this project\'s full path and keeps it out of git',
+    first.status === 0 && again.status === 0 && pattern !== null && JSON.parse(pattern[2]) === scriptPath && path.isAbsolute(nodePath) && fs.existsSync(nodePath)
+      && !/\{\{/.test(rules) && rules.includes('    decision = "allow",\n')
+      && ignoredByGit(fresh, RULES) === 0 && ignoreLines(fresh).filter(l => l === '/' + RULES).length === 1
+      && readOr(fresh, '.codex/config.toml') === CAP && ignoredByGit(fresh, '.codex/config.toml') === 1
+      && /^ {4}kept out of git[^\n]*\.codex\/rules\/tk-checkpoint\.rules/m.test(first.out) && /^ {6}[^\n]*\.codex\/config\.toml/m.test(first.out)
+      && where.status === 0 && String(where.stdout).includes(nodePath + ' ' + scriptPath + ' save --message-file'),
+    'status ' + first.status + '/' + again.status + ' rules ' + JSON.stringify(rules.slice(0, 200)) + ' ignored ' + ignoredByGit(fresh, RULES) + ' where ' + where.status + ' ' + String(where.stdout).slice(0, 120) + ' | ' + first.out.slice(-400));
+  // A side copy gets the settings file, which locks nothing, and no rules
+  // file: the rule names one full path, the main folder's.
+  commitAll(fresh, 'set up');
+  const side = path.join(os.tmpdir(), 'setup-rules-side-' + process.pid);
+  fs.rmSync(side, { recursive: true, force: true });
+  git(fresh, ['worktree', 'add', '-q', side, '-b', 'side']);
+  const lib = require(SCRIPT);
+  const sidePlan = lib.planAgentsLayout(side, newPlugin, ['codex']);
+  lib.applyAgentsLayout(side, sidePlan);
+  const sideReport = lib.agentsLayoutReport(sidePlan, ['codex'], false, true).join('\n');
+  check('314: a side copy gets the settings file and no rules file, and the report says why',
+    !exists(side, RULES) && readOr(side, '.codex/config.toml') === CAP && /side copy[^\n]*\.codex\/rules\/tk-checkpoint\.rules/.test(sideReport),
+    'rules there ' + exists(side, RULES) + ' | ' + sideReport.slice(-400));
+  git(fresh, ['worktree', 'remove', '--force', side]);
+
+  // A project that carries the old permission file: it is rewritten, the line
+  // that kept it out of git goes, and the report says so.
+  const old = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-rules-old-'));
+  initRepo(old);
+  write(old, 'README.md', '# app\n');
+  commitAll(old, 'init');
+  const before = run(old, oldPlugin, ['--agents', 'codex']);
+  const hadOld = readOr(old, '.codex/config.toml') === OLD && ignoreLines(old).includes('/.codex/config.toml');
+  commitAll(old, 'set up');
+  const after = run(old, newPlugin);
+  check('314: setup rewrites the old permission file and says so',
+    before.status === 0 && hadOld && after.status === 0 && readOr(old, '.codex/config.toml') === CAP
+      && !ignoreLines(old).includes('/.codex/config.toml') && ignoreLines(old).includes('/' + RULES) && ignoredByGit(old, '.codex/config.toml') === 1
+      && /^ {4}to rewrite: \.codex\/config\.toml held the old permission profile[^\n]*\.gitignore loses its line/m.test(after.out),
+    'status ' + before.status + '/' + after.status + ' had old ' + hadOld + ' ignore ' + JSON.stringify(ignoreLines(old).filter(l => l.includes('.codex'))) + ' | ' + after.out.slice(-500));
+  // One edited here is never overwritten, and the report says what it still does.
+  const edited = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-rules-edited-'));
+  initRepo(edited);
+  write(edited, 'README.md', '# app\n');
+  commitAll(edited, 'init');
+  run(edited, oldPlugin, ['--agents', 'codex']);
+  write(edited, '.codex/config.toml', OLD + '# a line of my own\n');
+  const kept = run(edited, newPlugin);
+  check('314: an old permission file edited here is kept, and the report says it still opens git\'s folder',
+    kept.status === 0 && readOr(edited, '.codex/config.toml') === OLD + '# a line of my own\n' && /still holds the old permission profile/.test(kept.out),
+    kept.out.slice(-500));
+  // The rule lets the program it names run outside Codex's sandbox, so no rule
+  // is written for a node program that sits where that sandbox can write.
+  const tmpNode = path.join(os.tmpdir(), 'some-tool', 'bin', 'node');
+  const verdicts = [
+    lib.unsafeRuleProgram('/usr/bin/node', '/home/me/app', ['/tmp']),
+    lib.unsafeRuleProgram('/home/me/app/tools/node', '/home/me/app', ['/tmp']),
+    lib.unsafeRuleProgram(tmpNode, '/home/me/app', [os.tmpdir()]),
+  ];
+  check('314: no rule is written for a node program inside the project or a temp folder',
+    verdicts[0] === null && /inside the project/.test(String(verdicts[1])) && /temp folder/.test(String(verdicts[2])), JSON.stringify(verdicts));
+  for (const d of [oldPlugin, newPlugin, fresh, old, edited]) fs.rmSync(d, { recursive: true, force: true });
+}
 fs.rmSync(layoutPlugin, { recursive: true, force: true });
 
 console.log('\n5. a project that is not a git repository');

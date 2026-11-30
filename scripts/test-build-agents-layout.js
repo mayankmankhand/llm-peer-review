@@ -54,7 +54,7 @@ const sha = (c) => crypto.createHash('sha256').update(Buffer.isBuffer(c) ? c : B
 
 // Values pinned here as literals, never read from the script under test.
 const STAGE_NEXT = { explore: 'create-plan', 'create-plan': 'execute', execute: 'review', review: 'document' };
-const PORTABLE_SCRIPTS = ['ask-gemini.js', 'ask-gpt.js', 'browse.js', 'doc-check.js', 'env-local.js', 'gen-media.js', 'generate-index.js', 'merge-check.js', 'merge-findings.js', 'open-artifact.sh', 'pre-push-check.js', 'render-html.js', 'run-checks.js', 'session-init.js', 'write-guard.js'];
+const PORTABLE_SCRIPTS = ['ask-gemini.js', 'ask-gpt.js', 'browse.js', 'checkpoint.js', 'doc-check.js', 'env-local.js', 'gen-media.js', 'generate-index.js', 'merge-check.js', 'merge-findings.js', 'open-artifact.sh', 'pre-push-check.js', 'render-html.js', 'run-checks.js', 'session-init.js', 'write-guard.js'];
 // The scripts that name a plugin path today, and why each still runs from the
 // layout: run-checks.js allows the plugin's script paths in a node check beside
 // .claude/scripts/ (a check naming .agents/tk/scripts/ is refused there, a known
@@ -232,7 +232,7 @@ const agentNames = fs.readdirSync(path.join(SRC, 'agents')).filter(n => n.endsWi
   const got = relsUnder('tk/scripts/').map(r => r.slice('tk/scripts/'.length));
   const differ = got.filter(n => !fs.existsSync(path.join(SRC, 'scripts', n)) || !Buffer.from(live.files.get('tk/scripts/' + n)).equals(fs.readFileSync(path.join(SRC, 'scripts', n))));
   const naming = PORTABLE_SCRIPTS.filter(n => /CLAUDE_PLUGIN_ROOT|~\/\.claude/.test(L('tk/scripts/' + n))).sort();
-  check('287: tk/scripts holds exactly the fifteen portable scripts and the package files, byte for byte, and only the named ones mention a plugin path',
+  check('287: tk/scripts holds exactly the sixteen portable scripts and the package files, byte for byte, and only the named ones mention a plugin path',
     got.join(',') === want.join(',') && differ.length === 0 && naming.join(',') === NAMES_PLUGIN_PATHS.join(','),
     why('got ' + got.join(',') + '; differ ' + differ.join(',') + '; naming ' + naming.join(',')));
 }
@@ -319,33 +319,11 @@ const agentNames = fs.readdirSync(path.join(SRC, 'agents')).filter(n => n.endsWi
   check('287: building with and without the layout leaves every other plugin file byte-identical', differ.length === 0, why(differ.slice(0, 5).join(', ')));
 }
 
-// 14. Codex's sandbox: the one permission file the layout ships for Codex. The
-// values are literals measured on Codex's own sandbox on 2026-11-28 (its
-// built-in profile refuses a write inside .git, so no checkpoint lands; this
-// profile lets one land and keeps git's hooks and settings locked), never read
-// from the script under test. No rules file ships: a rule lets a command run
-// outside the sandbox and matches its words only, not its folder. The file is
-// marked local, the only one: saved in git it would reach every side copy,
-// where .git is a file and the two locked paths stop Codex's sandbox.
-{
-  const cfg = L('codex/config.toml');
-  let m = null;
-  try { m = JSON.parse(L('tk/manifest.json')); } catch (e) { /* reported below */ }
-  const entry = m && m.files ? m.files['codex/config.toml'] : null;
-  const parts = {
-    file: has('codex/config.toml'),
-    selected: /^default_permissions = "tk"$/m.test(cfg),
-    extendsWorkspace: /^\[permissions\.tk\]\nextends = ":workspace"$/m.test(cfg),
-    gitWritable: /^"\.git" = "write"$/m.test(cfg),
-    hooksLocked: /^"\.git\/hooks" = "read"$/m.test(cfg),
-    settingsLocked: /^"\.git\/config" = "read"$/m.test(cfg),
-    noNetwork: !/network/.test(cfg.replace(/^#.*$/gm, '')),
-    place: !!entry && entry.path === '.codex/config.toml' && entry.tool === 'codex' && entry.local === true,
-    noRules: relsUnder('codex/rules/').length === 0,
-    onlyLocal: !!m && !!m.files && Object.keys(m.files).filter(r => m.files[r].local).join(',') === 'codex/config.toml',
-  };
-  check('287: the Codex files carry the access route', Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
-}
+// 14. Codex's sandbox. Issue #287 shipped a permission profile here and this
+// case pinned it (git's folder writable, its hooks and settings locked, no
+// rules file). Issue #314 took the profile out, so the case went with it:
+// cases 20 and 21 below pin what ships now, a settings file that opens nothing
+// and one rules file for the checkpoint script.
 
 // 15. A project's own instructions reach the other agents, which read AGENTS.md
 // and no other file name.
@@ -461,6 +439,50 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   const elsewhere = [...relsUnder('antigravity/agents/'), ...relsUnder('gemini/agents/')].filter(r => L(r).includes('Reading files in Codex'));
   check('287: a Codex helper with no command tool is told how to read a file', judged >= 16 && wrong.length === 0 && elsewhere.length === 0,
     why(wrong.concat(elsewhere).slice(0, 6).join(', ') + ' of ' + judged));
+}
+
+// 20. Codex's settings file after issue #314. The permission profile is gone:
+// Codex's own workspace sandbox keeps git's folder locked, and the file holds
+// only the cap on open helpers, so it has no locked path, can be saved in git,
+// and is no longer marked local. Literals, never read from the script under test.
+{
+  const cfg = L('codex/config.toml');
+  const code = cfg.replace(/^#.*$/gm, '');
+  let m = null;
+  try { m = JSON.parse(L('tk/manifest.json')); } catch (e) { /* reported below */ }
+  const entry = m && m.files ? m.files['codex/config.toml'] : null;
+  const parts = {
+    file: has('codex/config.toml'),
+    noProfile: !/default_permissions|permissions|filesystem|\.git|network/.test(code),
+    cap: /^\[agents\]\nmax_concurrent_threads_per_session = 32$/m.test(cfg),
+    onlyTheCap: code.split('\n').map(l => l.trim()).filter(Boolean).join('|') === '[agents]|max_concurrent_threads_per_session = 32',
+    savedInGit: !!entry && entry.path === '.codex/config.toml' && entry.tool === 'codex' && entry.local !== true,
+  };
+  check('314: the Codex settings file opens nothing in git\'s folder', Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
+}
+
+// 21. The checkpoint route (issue #314): the script travels in the copy byte
+// for byte, and beside it one rules file, a template whose two placeholders
+// setup fills with this machine's node program and the project's own script,
+// each by its full path. It is the only file marked local (written per machine,
+// kept out of git), it holds one rule, and that rule names nothing but the
+// script. The rules block says how a checkpoint is saved.
+{
+  const rulesRel = 'codex/rules/tk-checkpoint.rules';
+  const rules = L(rulesRel);
+  const source = path.join(SRC, 'scripts', 'checkpoint.js');
+  let m = null;
+  try { m = JSON.parse(L('tk/manifest.json')); } catch (e) { /* reported below */ }
+  const entry = m && m.files ? m.files[rulesRel] : null;
+  const parts = {
+    script: has('tk/scripts/checkpoint.js') && fs.existsSync(source) && Buffer.from(live.files.get('tk/scripts/checkpoint.js')).equals(fs.readFileSync(source)),
+    rules: has(rulesRel) && rules.includes('\nprefix_rule(\n    pattern = [{{node}}, {{checkpoint}}],\n    decision = "allow",\n'),
+    oneRule: (rules.replace(/^#.*$/gm, '').match(/prefix_rule\(/g) || []).length === 1 && (rules.match(/\{\{[a-z]+\}\}/g) || []).join(',') === '{{node}},{{checkpoint}}',
+    place: !!entry && entry.path === '.codex/rules/tk-checkpoint.rules' && entry.tool === 'codex' && entry.local === true && entry.template === true,
+    onlyLocal: !!m && !!m.files && Object.keys(m.files).filter(r => m.files[r].local).join(',') === rulesRel,
+    block: L('AGENTS.md').includes('- **Saving a checkpoint.** Codex\'s sandbox keeps git\'s folder locked, so `git add`, `git commit`, `git revert` and `git checkout` fail inside it. Run `node .agents/tk/scripts/checkpoint.js where` once: it prints the exact command that saves a checkpoint in this project.'),
+  };
+  check('314: the copy carries the checkpoint script', Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
 }
 
 // Every rewrite the layout could not settle is listed by the build, never shipped silently.

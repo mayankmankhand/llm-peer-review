@@ -328,7 +328,7 @@ Claude Code only. This copy's version is in `.agents/tk/version.json`; the plugi
 
 ## Permissions
 
-Claude Code only. The agents that read this copy run under their own permission modes. The toolkit ships one permission file for them, Codex's `.codex/config.toml`: it lets Codex save a checkpoint inside its own sandbox and keeps git's hooks and settings locked.
+Claude Code only. The agents that read this copy run under their own permission modes. The toolkit ships two files for them, both for Codex. `.codex/config.toml` raises the cap on open helpers and opens nothing: Codex's sandbox keeps git's folder locked. A rules file under `.codex/rules/`, which setup writes per machine, lets one command run outside that sandbox, the toolkit's checkpoint script; `AGENTS.md` says how a checkpoint is saved.
 
 ## Remember
 

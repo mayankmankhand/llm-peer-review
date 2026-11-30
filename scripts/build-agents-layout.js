@@ -21,7 +21,14 @@
 //   tk/seed/LESSONS-detail.md   .agents/tk/seed/            the file /document copies
 //   tk/version.json, tk/manifest.json, tk/README.md
 //   AGENTS.md                   AGENTS.md                   the rules, between markers
-//   codex/config.toml           .codex/config.toml          Codex's permissions: local,
+//   codex/config.toml           .codex/config.toml          Codex's settings: the cap
+//                                                           on open helpers, nothing
+//                                                           else (issue #314)
+//   codex/rules/tk-checkpoint.rules  .codex/rules/          the rule that lets the
+//                                                           checkpoint script run
+//                                                           outside Codex's sandbox:
+//                                                           a template, filled in per
+//                                                           machine by setup, local,
 //                                                           so kept out of git and
 //                                                           never in a side copy
 //   codex/agents/<n>.toml       .codex/agents/              one helper file per agent
@@ -86,7 +93,7 @@ const CC_ONLY = CLAUDE_CODE_ONLY.join('|');
 // The upgrade's data: read only by the upgrade, which stays in Claude Code.
 const SHARED_NOT_EMITTED = ['conventions.md'];
 const INLINE_MAX_BYTES = 3 * 1024;
-const PORTABLE_SCRIPTS = ['ask-gemini.js', 'ask-gpt.js', 'browse.js', 'doc-check.js', 'env-local.js', 'gen-media.js', 'generate-index.js', 'merge-check.js', 'merge-findings.js', 'open-artifact.sh', 'pre-push-check.js', 'render-html.js', 'run-checks.js', 'session-init.js', 'write-guard.js'];
+const PORTABLE_SCRIPTS = ['ask-gemini.js', 'ask-gpt.js', 'browse.js', 'checkpoint.js', 'doc-check.js', 'env-local.js', 'gen-media.js', 'generate-index.js', 'merge-check.js', 'merge-findings.js', 'open-artifact.sh', 'pre-push-check.js', 'render-html.js', 'run-checks.js', 'session-init.js', 'write-guard.js'];
 const PACKAGE_FILES = ['package.json', 'package-lock.json'];
 // The two helpers that take a tool's cheap tier; every other helper runs on
 // the session's model, as in Claude Code.
@@ -157,7 +164,7 @@ const SECTION_CUTS = {
   ],
   'skills/shared/toolkit-reference.md': [
     { heading: '## Versions and Updates', replace: '## Versions and Updates\n\nClaude Code only. This copy\'s version is in `.agents/tk/version.json`; the plugin\'s setup and upgrade commands, run in Claude Code, write and refresh it.\n' },
-    { heading: '## Permissions', replace: '## Permissions\n\nClaude Code only. The agents that read this copy run under their own permission modes. The toolkit ships one permission file for them, Codex\'s `.codex/config.toml`: it lets Codex save a checkpoint inside its own sandbox and keeps git\'s hooks and settings locked.\n' },
+    { heading: '## Permissions', replace: '## Permissions\n\nClaude Code only. The agents that read this copy run under their own permission modes. The toolkit ships two files for them, both for Codex. `.codex/config.toml` raises the cap on open helpers and opens nothing: Codex\'s sandbox keeps git\'s folder locked. A rules file under `.codex/rules/`, which setup writes per machine, lets one command run outside that sandbox, the toolkit\'s checkpoint script; `AGENTS.md` says how a checkpoint is saved.\n' },
   ],
   'skills/shared/html-viewing.md': [
     { heading: '## Publishing the Artifact (the primary viewport)', replace: '## Publishing the Artifact\n\nNot in this copy: this session cannot publish, so no page is published and none is recorded in the index. Every page opens locally, as "Opening it locally" above says.\n' },
@@ -176,49 +183,71 @@ const RELOAD_REWRITES = [
   [' Run `/reload-plugins` once and retry.', ''],
   [' Only when the command or the agent type itself is missing has the session not loaded the current plugin, and `/reload-plugins` is the fix for that.', ''],
 ];
-// Codex's permission file, the project's .codex/config.toml (the second plan
-// for issue #287). Measured on Codex 0.166.0's own sandbox, 2026-11-28: the
-// built-in workspace profile refuses every write inside .git, so no checkpoint
-// can be saved; this profile lets git's storage be written and keeps its hooks
-// and settings locked, and every command still runs inside the sandbox. No
-// rules file ships beside it: a rule lets a matching command run outside the
-// sandbox and matches the command's words only, never its folder, so allowing
-// `git commit` would let a throwaway repository's own hook run unsandboxed.
-// The manifest marks the file local (see projectEntry): setup writes it into
-// the main copy only and keeps it out of git.
+// Codex's settings file, the project's .codex/config.toml. Issue #287 shipped
+// a permission profile here that made git's folder writable inside the sandbox,
+// so a checkpoint could be saved; it left git's pointer file writable too, a
+// way round the locked hooks and settings (measured on Codex 0.172.0). Issue
+// #314 took the profile out: Codex's own workspace sandbox stays as it is, with
+// .git read-only, and a checkpoint is saved by one script a rules file lets run
+// outside the sandbox. What is left is the cap on open helpers, so the file
+// locks no path, is saved in git like the helper files, and reaches side copies
+// and fresh clones.
 const CODEX_CONFIG = [
-  '# The LLM Peer Review toolkit\'s permissions for Codex. The plugin\'s setup command',
-  '# in Claude Code wrote this file into this copy of the project and keeps it out',
-  '# of git. Codex reads it only in a project you have trusted in Codex.',
+  '# The LLM Peer Review toolkit\'s settings for Codex. The plugin\'s setup command',
+  '# in Claude Code wrote this file, and its upgrade command refreshes it. Codex',
+  '# reads it only in a project you have trusted in Codex.',
   '#',
-  '# Codex\'s built-in workspace sandbox refuses every write inside .git, so no',
-  '# checkpoint can be saved. This profile keeps every command inside the sandbox',
-  '# and lets git\'s own storage be written, while its hooks and its settings file',
-  '# stay locked.',
+  '# It opens nothing: Codex\'s own sandbox stays as it is, with git\'s folder',
+  '# locked. A checkpoint is saved by the toolkit\'s checkpoint script, which a',
+  '# rules file under .codex/rules/ lets run outside the sandbox. Setup writes that',
+  '# file per machine and keeps it out of git.',
   '#',
-  '# It is looser than Codex\'s default and not airtight. A command in the sandbox',
-  '# can still write git\'s pointer file (.git/commondir), which makes git take its',
-  '# settings and hooks from another folder at the next git command you run',
-  '# yourself. Locking that file as well stops every checkpoint (measured on Codex',
-  '# 0.172.0). Without this file Codex cannot save a checkpoint by itself.',
-  '#',
-  '# It is not saved in git because in a side copy (a git worktree) .git is a file,',
-  '# and the two locked paths below then stop Codex\'s sandbox from starting.',
-  'default_permissions = "tk"',
-  '',
-  '[permissions.tk]',
-  'extends = ":workspace"',
-  '',
-  '[permissions.tk.filesystem.":workspace_roots"]',
-  '".git" = "write"',
-  '".git/hooks" = "read"',
-  '".git/config" = "read"',
-  '',
-  '# The toolkit starts its helpers one at a time and closes each when its answer',
-  '# is saved. Codex counts a finished helper as open until it is closed, and one',
-  '# review starts more than a dozen, so the cap on open helpers is raised.',
+  '# The toolkit closes each helper when its answer is saved. Codex counts a',
+  '# finished helper as open until it is closed, and one review starts more than',
+  '# a dozen, so the cap on open helpers is raised.',
   '[agents]',
   'max_concurrent_threads_per_session = 32',
+  '',
+].join('\n');
+// The rule that lets the checkpoint script run outside Codex's sandbox (issue
+// #314), a template: setup writes it into the main folder with this machine's
+// node program in place of {{node}} and the project's own copy of the script
+// in place of {{checkpoint}}, each a quoted full path. Codex's rules page
+// (learn.chatgpt.com/docs/agent-configuration/rules, read 2026-11-29): a rule's
+// `allow` means "Run the command outside the sandbox without prompting", a
+// pattern is "A non-empty list that defines the command prefix to match", and
+// project rules "load only when the project .codex/ layer is trusted". Both
+// words of the pattern are full paths because Codex matches a rule's bare
+// program name against a program of that name in ANY folder (measured with
+// `codex execpolicy check --resolve-host-executables` and in a real run on
+// 0.172.0): a rule that said "node" would let a planted program named node out
+// of the sandbox. The manifest marks the file local and a template (see
+// projectEntry).
+const CODEX_RULES = [
+  '# The LLM Peer Review toolkit\'s checkpoint rule for Codex. The plugin\'s setup',
+  '# command in Claude Code wrote this file for this folder on this machine and',
+  '# keeps it out of git: it names two full paths, this machine\'s node program',
+  '# and this project\'s copy of the checkpoint script. Codex reads it only in a',
+  '# project you have trusted in Codex.',
+  '#',
+  '# Codex\'s sandbox keeps git\'s folder locked, so a checkpoint cannot be saved',
+  '# inside it. This rule lets ONE command run outside the sandbox without asking:',
+  '# the toolkit\'s checkpoint script, which saves or undoes a checkpoint in this',
+  '# project and refuses everything else (its own first lines say how). Codex\'s',
+  '# sandbox keeps .agents/ and .codex/ read-only, so an agent inside it can change',
+  '# neither the script nor this rule.',
+  '#',
+  '# Both paths are spelled in full on purpose. Codex matches a bare program name',
+  '# against a program of that name in any folder, so a rule that said just',
+  '# "node" would also let a planted program named node out of the sandbox.',
+  '#',
+  '# Without this file Codex asks before each checkpoint. Setup writes it again on',
+  '# its next run in this folder.',
+  'prefix_rule(',
+  '    pattern = [{{node}}, {{checkpoint}}],',
+  '    decision = "allow",',
+  '    justification = "The LLM Peer Review toolkit\'s checkpoint script: it saves or undoes one checkpoint in this project and refuses anything else.",',
+  ')',
   '',
 ].join('\n');
 // Codex gives a helper no Read, Grep or Glob tool: a file is read through the
@@ -441,8 +470,10 @@ function projectEntry(rel) {
   if (rel === 'AGENTS.md') return { path: 'AGENTS.md', tool: 'all', block: true };
   if (rel === 'gemini/GEMINI.md') return { path: 'GEMINI.md', tool: 'gemini', block: true };
   if (rel.startsWith('skills/') || rel.startsWith('tk/')) return { path: '.agents/' + rel, tool: 'all' };
-  // Local: for the copy setup runs in only, kept out of git, never a side copy.
-  if (rel === 'codex/config.toml') return { path: '.codex/config.toml', tool: 'codex', local: true };
+  if (rel === 'codex/config.toml') return { path: '.codex/config.toml', tool: 'codex' };
+  // Local and a template: written per machine, with this machine's full paths in
+  // place of its two placeholders, in the main folder only, and kept out of git.
+  if (rel === 'codex/rules/tk-checkpoint.rules') return { path: '.codex/rules/tk-checkpoint.rules', tool: 'codex', local: true, template: true };
   if (rel.startsWith('codex/agents/')) return { path: '.codex/' + rel.slice('codex/'.length), tool: 'codex' };
   if (rel.startsWith('antigravity/agents/')) return { path: '.agents/' + rel.slice('antigravity/'.length), tool: 'antigravity' };
   if (rel.startsWith('gemini/agents/')) return { path: '.gemini/' + rel.slice('gemini/'.length), tool: 'gemini' };
@@ -498,6 +529,7 @@ function buildLayout(opts) {
     put('gemini/agents/' + agent.name + '.md', h.gemini);
   }
   put('codex/config.toml', CODEX_CONFIG);
+  put('codex/rules/tk-checkpoint.rules', CODEX_RULES);
 
   // AGENTS.md: the block for these tools first, then the toolkit's rules, its
   // headings one level down under the block's title.

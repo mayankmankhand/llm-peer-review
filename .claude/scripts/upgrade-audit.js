@@ -360,13 +360,20 @@ function fillPluginCache(rows, pluginRoot) {
 // the whole story), and upgrade-audit.js --stamp rewrites it after a plugin
 // update for the tools the state file records, so both write it the same way.
 // The block reads files through isJsonObject, readIfFile, readJson and
-// validVersion, which each script defines alike.
-// A file the manifest marks `local` (the Codex permission file) is for this
-// copy only: it is written here, kept out of git by a line this block adds to
-// .gitignore, and never written into a side copy. There `.git` is a file, and
-// that profile's locked paths under it stop Codex's sandbox from starting
-// (measured 2026-11-28, Codex 0.166.0).
+// validVersion, which each script defines alike, and uses the fs, os, path and
+// crypto modules, which each script loads.
+// A file the manifest marks `local` is for this folder on this machine: it is
+// written here, kept out of git by a line this block adds to .gitignore, and
+// never written into a side copy. Since issue #314 that is Codex's rules file,
+// which is also a `template`: its two placeholders become this machine's node
+// program and this project's own checkpoint script, each by its full path,
+// because the rule lets exactly that command run outside Codex's sandbox. The
+// Codex settings file was the local one before (a permission profile that
+// opened git's folder, issue #287); a project that still carries it gets it
+// rewritten, its .gitignore line taken away, and a report line saying so.
 const AGENT_TOOLS = ['codex', 'antigravity', 'gemini'];
+const CODEX_SETTINGS = '.codex/config.toml';
+const LOCAL_IGNORE_NOTE = '# Added by the LLM Peer Review toolkit: written into this copy only, never saved in git';
 const LAYOUT_DIR = 'agents-layout';
 const LAYOUT_MANIFEST = 'tk/manifest.json';
 const PROJECT_LAYOUT_MANIFEST = '.agents/tk/manifest.json';
@@ -395,6 +402,32 @@ function toolkitBlockSpan(text) {
   const end = text.indexOf(BLOCK_END, start);
   return end === -1 ? null : [start, end + BLOCK_END.length];
 }
+// Whether `inner` is `outer` or lies inside it, as the disk resolves both.
+function insideFolder(outer, inner) {
+  const real = (p) => { try { return fs.realpathSync(p); } catch (e) { return path.resolve(p); } };
+  const rel = path.relative(real(outer), real(inner));
+  return rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel));
+}
+// Why Codex's rules file cannot be written with this node program, or null
+// when it can. The rule lets the program it names run outside Codex's sandbox,
+// so the program must sit where that sandbox cannot write: not inside the
+// project, and not inside a temp folder.
+function unsafeRuleProgram(node, project, temps) {
+  if (insideFolder(project, node)) return 'this machine\'s node program is inside the project, where Codex\'s sandbox can write';
+  if (temps.some(t => insideFolder(t, node))) return 'this machine\'s node program is inside a temp folder, where Codex\'s sandbox can write';
+  return null;
+}
+// A template's text for this project on this machine: {{node}} becomes the
+// node program that is running, {{checkpoint}} the project's own copy of the
+// checkpoint script, each a quoted full path.
+function fillLayoutTemplate(source, project) {
+  let root = project;
+  try { root = fs.realpathSync(project); } catch (e) { root = path.resolve(project); }
+  const words = { '{{node}}': JSON.stringify(process.execPath), '{{checkpoint}}': JSON.stringify(path.join(root, '.agents', 'tk', 'scripts', 'checkpoint.js')) };
+  let text = source.toString('utf8');
+  for (const [mark, word] of Object.entries(words)) text = text.split(mark).join(word);
+  return Buffer.from(text, 'utf8');
+}
 // What copying the plugin's layout would do for the chosen tools:
 //   { layout (false when the plugin carries none), version, manifest (its
 //     bytes), files: [{ rel, dest, next, status, block }], kept-aside lists }
@@ -407,7 +440,7 @@ function toolkitBlockSpan(text) {
 // last copy wrote that this layout no longer carries; `unchosen`, files for a
 // tool no longer chosen that the last copy wrote. Both are left in place.
 function planAgentsLayout(project, pluginRoot, agents, anyVersion) {
-  const plan = { layout: false, version: null, newer: null, manifest: null, files: [], stale: [], unchosen: [], problems: [], sideCopy: [], ignoreAdd: [] };
+  const plan = { layout: false, version: null, newer: null, manifest: null, files: [], stale: [], unchosen: [], problems: [], sideCopy: [], ignoreAdd: [], ignoreDrop: [], oldProfile: null };
   if (!agents || !agents.length) return plan;
   const root = path.join(pluginRoot, LAYOUT_DIR);
   const manifestBytes = readIfFile(path.join(root, LAYOUT_MANIFEST));
@@ -447,7 +480,14 @@ function planAgentsLayout(project, pluginRoot, agents, anyVersion) {
     if (source === null) { plan.problems.push(rel + ' (missing from the plugin\'s layout)'); continue; }
     let next = source;
     let status;
-    if (entry.block) {
+    if (entry.template === true) {
+      // Written per machine, so never judged against the manifest's hash: the
+      // file is the toolkit's own, and is current when it holds this machine's text.
+      const unsafe = unsafeRuleProgram(process.execPath, project, [os.tmpdir()].concat(process.platform === 'win32' ? [] : ['/tmp']));
+      if (unsafe !== null) { plan.problems.push(dest + ' (' + unsafe + ', so no rule is written and Codex asks before each checkpoint)'); continue; }
+      next = fillLayoutTemplate(source, project);
+      status = current === null ? 'new' : sha256Lf(current) === sha256Lf(next) ? 'same' : 'update';
+    } else if (entry.block) {
       const text = current === null ? null : current.toString('utf8');
       const span = text === null ? null : toolkitBlockSpan(text);
       const block = source.toString('utf8').replace(/\n+$/, '');
@@ -464,6 +504,8 @@ function planAgentsLayout(project, pluginRoot, agents, anyVersion) {
     else if (last !== null && sha256Lf(current) === last.sha256) status = 'update';
     else status = 'kept';
     plan.files.push({ rel, dest, next, status, block: entry.block === true, local: entry.local === true });
+    // The permission profile issue #287 shipped, still in the settings file.
+    if (dest === CODEX_SETTINGS && current !== null && /^default_permissions\s*=\s*"tk"/m.test(current.toString('utf8')) && status !== 'same') plan.oldProfile = status === 'kept' ? 'kept' : 'rewritten';
   }
   for (const rel of Object.keys(oldFiles).sort()) {
     const last = oldEntry(rel);
@@ -471,12 +513,16 @@ function planAgentsLayout(project, pluginRoot, agents, anyVersion) {
     if (fs.existsSync(path.join(project, last.path))) plan.stale.push(last.path);
   }
   // A local file this copy holds is kept out of git: in a repository, each
-  // one's line is added to .gitignore unless it is already there.
+  // one's line is added to .gitignore unless it is already there. A file an
+  // older copy kept out of git that this layout saves in git loses its line,
+  // unless it was edited here and is kept as it is.
   const localHere = plan.files.filter(f => f.local && f.status !== 'kept').map(f => f.dest);
-  if (localHere.length && dotGit !== null) {
+  const wasLocal = plan.files.filter(f => !f.local && f.status !== 'kept' && isJsonObject(oldFiles[f.rel]) && oldFiles[f.rel].local === true).map(f => f.dest);
+  if ((localHere.length || wasLocal.length) && dotGit !== null) {
     const ignore = readIfFile(path.join(project, '.gitignore'));
     const lines = ignore === null ? [] : ignore.toString('utf8').split(/\r?\n/).map(l => l.trim());
     plan.ignoreAdd = localHere.filter(d => !lines.includes('/' + d) && !lines.includes(d)).map(d => '/' + d);
+    plan.ignoreDrop = wasLocal.map(d => '/' + d).filter(l => lines.includes(l));
   }
   return plan;
 }
@@ -500,12 +546,26 @@ function applyAgentsLayout(project, plan) {
       written.push(PROJECT_LAYOUT_MANIFEST);
     }
   }
-  if (plan.ignoreAdd.length) {
+  if (plan.ignoreAdd.length || plan.ignoreDrop.length) {
     const abs = path.join(project, '.gitignore');
     const current = readIfFile(abs);
-    const text = current === null ? '' : current.toString('utf8');
-    fs.writeFileSync(abs, text + (text === '' || text.endsWith('\n') ? '' : '\n') + (text === '' ? '' : '\n')
-      + '# Added by the LLM Peer Review toolkit: written into this copy only, never saved in git\n' + plan.ignoreAdd.join('\n') + '\n');
+    let text = current === null ? '' : current.toString('utf8');
+    let add = plan.ignoreAdd.slice();
+    const lines = text.split('\n');
+    const at = lines.findIndex(l => plan.ignoreDrop.includes(l.trim()));
+    if (at !== -1) {
+      // The first line to go gives its place to the lines that come, so they
+      // stay under the toolkit's own comment; with none to come, the comment
+      // goes too when no line is left under it.
+      const rest = lines.filter((l, i) => i === at || !plan.ignoreDrop.includes(l.trim()));
+      const place = rest.indexOf(lines[at]);
+      rest.splice(place, 1, ...add);
+      if (!add.length && place > 0 && rest[place - 1].trim() === LOCAL_IGNORE_NOTE && (place >= rest.length || rest[place].trim() === '')) rest.splice(place - 1, 1);
+      add = [];
+      text = rest.join('\n');
+    }
+    if (add.length) text = text + (text === '' || text.endsWith('\n') ? '' : '\n') + (text === '' ? '' : '\n') + LOCAL_IGNORE_NOTE + '\n' + add.join('\n') + '\n';
+    fs.writeFileSync(abs, text);
     written.push('.gitignore');
   }
   return written;
@@ -532,9 +592,12 @@ function agentsLayoutReport(plan, agents, recorded, done) {
   }
   for (const list of folders.values()) lines.push('      ' + list.join(', '));
   const localHere = plan.files.filter(f => f.local && f.status !== 'kept');
-  if (localHere.length) lines.push('    kept out of git, for this copy only (Codex reads it only in a project you have trusted in Codex)'
+  if (localHere.length) lines.push('    kept out of git, written for this folder on this machine (Codex reads it only in a project you have trusted in Codex)'
     + (plan.ignoreAdd.length ? '; .gitignore gains its line, and that file joins the commit' : '') + ': ' + localHere.map(f => f.dest).join(', '));
-  if (plan.sideCopy.length) lines.push('    not written in a side copy, where it would stop Codex\'s sandbox: ' + plan.sideCopy.join(', '));
+  if (plan.sideCopy.length) lines.push('    not written in a side copy, where Codex asks before each checkpoint (a file written per machine names the main folder\'s full path): ' + plan.sideCopy.join(', '));
+  if (plan.oldProfile === 'rewritten') lines.push('    ' + (done ? 'rewritten' : 'to rewrite') + ': ' + CODEX_SETTINGS + ' held the old permission profile, which opened git\'s folder to Codex\'s sandbox; it now holds the cap on open helpers only and is saved in git like the other files'
+    + (plan.ignoreDrop.length ? ', so .gitignore loses its line' : '') + '. Codex\'s sandbox keeps git\'s folder locked again, and a checkpoint is saved by the toolkit\'s checkpoint script.');
+  if (plan.oldProfile === 'kept') lines.push('    ' + CODEX_SETTINGS + ' still holds the old permission profile, edited here, so it is kept as it is: it opens git\'s folder to Codex\'s sandbox, with a known way round its locked hooks. Remove its default_permissions line and its [permissions.tk] tables (or delete the file), then run this again.');
   if (by('same').length) lines.push('    already current: ' + by('same').length);
   if (by('kept').length) lines.push('    kept as they are, edited here or not the toolkit\'s (its copy is not written): ' + by('kept').map(f => f.dest).join(', '));
   if (plan.stale.length) lines.push('    no longer in the toolkit, left in place (remove them by hand when unwanted): ' + plan.stale.join(', '));

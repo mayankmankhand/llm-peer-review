@@ -5,7 +5,7 @@
       "path": "AGENTS.md",
       "tool": "all",
       "block": true,
-      "sha256": "7bed81cf2260c7f930bf2b39ed6cbd19489d514ae78108de0cb3635e3ec16dcd"
+      "sha256": "aebeb41da3bc8017f02b06d3b9ab747bf9c48ab1912dc39af7acc495dcf9d4ae"
     },
     "antigravity/agents/audit-skeptic.md": {
       "path": ".agents/agents/audit-skeptic.md",
@@ -170,8 +170,14 @@
     "codex/config.toml": {
       "path": ".codex/config.toml",
       "tool": "codex",
+      "sha256": "f4a95ca571c32a1547063cadc55e8c5811b26749c4d3dd83353a06e8c296ec1b"
+    },
+    "codex/rules/tk-checkpoint.rules": {
+      "path": ".codex/rules/tk-checkpoint.rules",
+      "tool": "codex",
       "local": true,
-      "sha256": "d76776fac767bd03661a530c8618574292304f4730e3df21f9d2ac5ed4eff497"
+      "template": true,
+      "sha256": "ee05cedea3a5f5ca80170ce5f07b412153733818c375e5dbbcfb84619ff76ae2"
     },
     "gemini/GEMINI.md": {
       "path": "GEMINI.md",
@@ -534,6 +540,11 @@
       "tool": "all",
       "sha256": "85b56b05ef6685fb1dfd781d86e15a92781692810c0d2bc3307b0cf115ab590a"
     },
+    "tk/scripts/checkpoint.js": {
+      "path": ".agents/tk/scripts/checkpoint.js",
+      "tool": "all",
+      "sha256": "174c089fcc0636c4b9425f8a8500d034e7c1789cd612d73e6bf1a7527cd43b05"
+    },
     "tk/scripts/doc-check.js": {
       "path": ".agents/tk/scripts/doc-check.js",
       "tool": "all",
@@ -602,7 +613,7 @@
     "tk/scripts/write-guard.js": {
       "path": ".agents/tk/scripts/write-guard.js",
       "tool": "all",
-      "sha256": "5c8246b99189105ea17b6b2569f14d35999469d64c884ada7dda929698c79458"
+      "sha256": "3bb927e0a7d05daf93b899ddabe0fe657a48839e6cc3704d3b1d2b4814e820b7"
     },
     "tk/seed/LESSONS-detail.md": {
       "path": ".agents/tk/seed/LESSONS-detail.md",
@@ -797,7 +808,7 @@
     "tk/skills/shared/toolkit-reference.md": {
       "path": ".agents/tk/skills/shared/toolkit-reference.md",
       "tool": "all",
-      "sha256": "5b6e11f05fc4a67afefd0d0ca3a7a68e7fe95ae66c94fa6c8c490899e451e2d9"
+      "sha256": "f63177df543762cc967484e7ff9af7520f720f245870046f146f6ae83d02aa9f"
     },
     "tk/version.json": {
       "path": ".agents/tk/version.json",

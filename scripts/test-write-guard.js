@@ -255,6 +255,42 @@ console.log('\nthe write-guard around a helper');
   check('287: a clean end keeps no copy', clean.stdout === 'CLEAN' && !/kept under/.test(clean.stderr), show(clean));
 }
 
+// Codex's sandbox keeps git's folder read-only (issue #314), so the undo may
+// write nothing there: no checkout, no index update. A helper there cannot
+// stage anything either, so only the working tree needs putting back: a file
+// that was clean from the last checkpoint, one that was already edited from
+// the copy begin kept, a deleted one with its mode, and a new one removed.
+// The folder is made read-only where the system honors that, and the index
+// file's bytes are compared either way, which also holds where it does not
+// (as root, or on Windows).
+{
+  const repo = makeRepo();
+  write(repo, 'tool.sh', '#!/bin/sh\necho tool\n');
+  fs.chmodSync(path.join(repo, 'tool.sh'), 0o755);
+  git(repo, ['add', '-A']);
+  git(repo, ['commit', '-q', '-m', 'add a tool']);
+  write(repo, 'b.txt', 'b edited by the user before the review\n');
+  const begin = guard(repo, 'begin', 'locked');
+  write(repo, 'a.txt', 'a changed by the helper\n');
+  write(repo, 'b.txt', 'b changed again by the helper\n');
+  write(repo, 'notes/new.txt', 'a file the helper made\n');
+  fs.rmSync(path.join(repo, 'tool.sh'));
+  const gitDir = path.join(repo, '.git');
+  const index = path.join(gitDir, 'index');
+  const indexBefore = fs.readFileSync(index);
+  fs.chmodSync(index, 0o444);
+  fs.chmodSync(gitDir, 0o555);
+  let end;
+  try { end = guard(repo, 'end', 'locked'); } finally { fs.chmodSync(gitDir, 0o755); fs.chmodSync(index, 0o644); }
+  const toolBack = exists(repo, 'tool.sh') && read(repo, 'tool.sh') === '#!/bin/sh\necho tool\n'
+    && (process.platform === 'win32' || (fs.statSync(path.join(repo, 'tool.sh')).mode & 0o111) !== 0);
+  check('314: end undoes a helper\'s changes with git\'s folder read-only',
+    begin.status === 0 && end.status === 0 && end.stdout === 'INVALID: reverted 4 change(s): a.txt, b.txt, notes/new.txt, tool.sh'
+      && read(repo, 'a.txt') === 'a committed\n' && read(repo, 'b.txt') === 'b edited by the user before the review\n'
+      && !exists(repo, 'notes') && toolBack && fs.readFileSync(index).equals(indexBefore) && status(repo) === ' M b.txt',
+    'end ' + show(end) + '; index unchanged ' + fs.readFileSync(index).equals(indexBefore) + '; tool back ' + toolBack + '; status ' + JSON.stringify(status(repo)));
+}
+
 console.log('');
 if (failures.length === 0) { console.log(passed + ' checks passed.\n'); process.exit(0); }
 console.log(failures.length + ' FAILED, ' + passed + ' passed:');

@@ -1,0 +1,275 @@
+#!/usr/bin/env node
+'use strict';
+// checkpoint.js - save or undo one checkpoint from Codex, whose sandbox keeps
+// git's folder locked (issue #314).
+//
+// Why it exists: Codex's workspace sandbox makes .git read-only, so `git add`,
+// `git commit` and `git revert` fail inside it. A Codex rules file in the
+// project names THIS script, by this machine's node program and the script's
+// own full path, with the decision `allow`, which Codex's rules page defines as
+// "Run the command outside the sandbox without prompting". So this is the one
+// toolkit script that runs outside the sandbox, started by an agent that sits
+// inside it, and everything below is written for that: the agent chooses the
+// arguments and can write every file in the working tree, and nothing it can
+// write may get to run out here.
+//
+// Usage, by the full paths `where` prints (a relative path matches no rule):
+//   node <project>/.agents/tk/scripts/checkpoint.js where
+//   node <project>/.agents/tk/scripts/checkpoint.js save --message-file <file> -- <path> [<path> ...]
+//   node <project>/.agents/tk/scripts/checkpoint.js undo <commit>
+//
+//   where  prints the two commands to type, read from this project's rules file
+//          (.codex/rules/tk-checkpoint.rules, which the plugin's setup command
+//          writes per machine), so what is typed is exactly what the rule
+//          names. With no rules file, or one that names another folder (a fresh
+//          clone, a moved project), it says so and exits 3: Codex then asks
+//          before each checkpoint.
+//   save   stages the named paths and commits exactly those, with the message
+//          the file holds. Every other change in the tree stays as it was.
+//   undo   reverses one commit of this branch with a new commit (git revert).
+//          A revert that does not apply cleanly is cleared again, so nothing is
+//          left half done in a folder the agent cannot write.
+//
+// What keeps it safe to run outside the sandbox:
+//   * The project is the one this copy of the script sits in, never the folder
+//     it was started in: the script must be at <project>/.agents/tk/scripts/,
+//     and <project> must be the top folder of a git repository.
+//   * Its arguments have one fixed shape each. A path or a commit that starts
+//     with a dash is refused, so git never reads an argument as an option. A
+//     path to save and the message file must lie inside the project, through no
+//     linked folder, and outside git's own folder. A commit is 7 to 40 hex
+//     digits, and must be on this branch.
+//   * Its child programs get a cleaned environment: every GIT_ and NODE_
+//     variable it inherited is dropped, and PATH keeps only full paths that are
+//     outside the project and outside the temp folder, so a program named git
+//     planted where the sandbox can write is never the one started.
+//   * No hook runs. It refuses when the project has a hook git would run at a
+//     commit, or keeps its hooks in a folder named by core.hooksPath, because a
+//     hook is project code and would run out here; and it starts git with hooks
+//     and the file-system monitor switched off as well.
+//   * It refuses a path that passes through a content filter or a merge driver
+//     of the project's own (a .gitattributes line, which the agent can write,
+//     choosing a program from git's settings).
+// What it relies on: Codex's own sandbox keeping .agents/ and .codex/ read-only,
+// so neither this file nor the rule that names it can be changed from inside,
+// and Codex's handling of a typed line (a setting put in front of a command, or
+// a second command chained after it, does not leave the sandbox with it). The
+// maintainer's sandbox test, scripts/probe-codex-access.js, measures both. The
+// git program, the node program and the user's own git settings are trusted as
+// they are in the user's own terminal.
+//
+// Contract: stdout = `checkpoint saved: <commit>`, `checkpoint undone: <commit>
+// by <commit>`, or the lines of `where`; stderr = one line that starts
+// `checkpoint.js: `. Exit 0 done; 1 git failed and nothing was saved; 2 refused
+// (`checkpoint.js: refused: <why>`), with nothing staged and nothing saved; 3
+// `where` found no rule for this copy. Dependency-free; git runs through
+// spawnSync with argument arrays, never a shell string, never a piped stdin.
+
+const { spawnSync } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const COPY_PARTS = ['.agents', 'tk', 'scripts'];
+const RULES_REL = path.join('.codex', 'rules', 'tk-checkpoint.rules');
+// The hooks git may run while it stages, commits or reverts.
+const COMMIT_HOOKS = ['pre-commit', 'pre-merge-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit', 'post-index-change', 'post-rewrite', 'reference-transaction'];
+const MAX_MESSAGE_BYTES = 16 * 1024;
+const USAGE = 'the three forms are `where`, `save --message-file <file> -- <path> [<path> ...]` and `undo <commit>`';
+
+function refuse(why) { console.error('checkpoint.js: refused: ' + why); process.exit(2); }
+function gitFailed(what, r) {
+  const said = String((r && (r.stderr || r.stdout)) || '').trim().split('\n').filter(Boolean).slice(-3).join(' | ');
+  // Git's folder refusing a write means this run is inside Codex's sandbox: the
+  // command was not typed the way `where` prints it, so no rule let it out.
+  const locked = /Read-only file system|index\.lock'?: (Permission denied|Operation not permitted)/.test(said)
+    ? ' Git\'s folder is locked here, so this command ran inside the sandbox: run `node .agents/tk/scripts/checkpoint.js where` and type the command exactly as it prints it, full paths included.' : '';
+  console.error('checkpoint.js: ' + what + (said ? ': ' + said : '') + locked);
+  process.exit(1);
+}
+
+// Whether `inner` is `outer` or lies inside it, both already absolute.
+function inside(outer, inner) {
+  const rel = path.relative(outer, inner);
+  return rel === '' || (!rel.startsWith('..' + path.sep) && rel !== '..' && !path.isAbsolute(rel));
+}
+function realOrNull(p) { try { return fs.realpathSync(p); } catch (e) { return null; } }
+
+// The environment this script's child programs get. Every GIT_ and NODE_
+// variable is dropped, PATH keeps only full paths outside the project and
+// outside the temp folder, and three variables of its own are set: path
+// arguments are names, never patterns; git never stops to ask; and git never
+// looks for a repository above the project.
+function childEnv(env, root) {
+  const out = {};
+  for (const [k, v] of Object.entries(env)) if (!/^(GIT|NODE)_/i.test(k)) out[k] = v;
+  // The temp folders Codex's sandbox leaves writable: the system's, and /tmp.
+  const temps = [os.tmpdir()].concat(process.platform === 'win32' ? [] : ['/tmp']).map(t => realOrNull(t) || t);
+  const pathKey = Object.keys(out).find(k => k.toUpperCase() === 'PATH') || 'PATH';
+  out[pathKey] = String(out[pathKey] || '').split(path.delimiter).filter(Boolean).filter((dir) => {
+    if (!path.isAbsolute(dir)) return false;
+    const real = realOrNull(dir) || path.resolve(dir);
+    return !inside(root, real) && !temps.some(t => inside(t, real));
+  }).join(path.delimiter);
+  out.GIT_LITERAL_PATHSPECS = '1';
+  out.GIT_TERMINAL_PROMPT = '0';
+  out.GIT_CEILING_DIRECTORIES = path.dirname(root);
+  return out;
+}
+
+function main() {
+  // --- the project: where this copy sits ---------------------------------------
+  const self = realOrNull(__filename);
+  const scriptsDir = self === null ? null : path.dirname(self);
+  const root = scriptsDir === null ? null : path.resolve(scriptsDir, '..', '..', '..');
+  if (root === null || path.join(root, ...COPY_PARTS) !== scriptsDir) {
+    refuse('this script acts only from a project\'s toolkit copy, at <project>/.agents/tk/scripts/checkpoint.js');
+  }
+  const ENV = childEnv(process.env, root);
+  // Hooks and the file-system monitor are programs git starts by itself; both
+  // are switched off for every git started here, and for the gits those start.
+  const QUIET = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
+  const start = (args) => spawnSync('git', args, { cwd: root, env: ENV, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
+  const git = (args) => start(QUIET.concat(args));
+  // A question about the project as it really is, asked without the two
+  // switches above: with them, git would name /dev/null as the hooks folder.
+  const ask = (args) => start(args);
+  const out = (r) => (r.stdout || '').trim();
+
+  const args = process.argv.slice(2);
+  const action = args[0];
+
+  if (action === 'where') {
+    if (args.length !== 1) refuse(USAGE);
+    const typed = (word) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : "'" + word.split("'").join("'\\''") + "'");
+    let rules = '';
+    try { rules = fs.readFileSync(path.join(root, RULES_REL), 'utf8'); } catch (e) { rules = ''; }
+    const named = /^\s*pattern\s*=\s*\[\s*("(?:[^"\\]|\\.)*")\s*,\s*("(?:[^"\\]|\\.)*")\s*\]\s*,?\s*$/m.exec(rules);
+    let words = null;
+    try { words = named ? [JSON.parse(named[1]), JSON.parse(named[2])] : null; } catch (e) { words = null; }
+    if (words === null || realOrNull(words[1]) !== self) {
+      console.log('No Codex rule names this script in this folder, so Codex will ask before each checkpoint: save one with git as usual and let the user approve it. The plugin\'s setup command, run in Claude Code in this folder, writes the rule (it is written per machine and kept out of git).');
+      process.exit(3);
+    }
+    const command = typed(words[0]) + ' ' + typed(words[1]);
+    console.log('Save a checkpoint: write the commit message into a file inside this project (reports/checkpoint-message.txt, say), then type this command as it is printed, with that file and the paths to save. Paths are read from the project\'s top folder, whatever folder the command is started in.');
+    console.log('  ' + command + ' save --message-file <file> -- <path> [<path> ...]');
+    console.log('Undo a saved checkpoint, with a new commit that reverses it:');
+    console.log('  ' + command + ' undo <commit>');
+    process.exit(0);
+  }
+  if (action !== 'save' && action !== 'undo') refuse(USAGE);
+
+  // --- the repository, and the hooks it would run ---------------------------------
+  const top = ask(['rev-parse', '--show-toplevel']);
+  if (top.status !== 0 || realOrNull(out(top)) !== root) refuse('the folder this copy sits in is not the top folder of a git repository');
+  const gitDirAnswer = ask(['rev-parse', '--absolute-git-dir']);
+  const gitDir = gitDirAnswer.status === 0 ? realOrNull(out(gitDirAnswer)) : null;
+  if (gitDir === null) refuse('git\'s own folder could not be found');
+  // `git config --get` exits 0 when the key is set anywhere, 1 when it is not.
+  const hooksPath = ask(['config', '--get', 'core.hooksPath']);
+  if (hooksPath.status !== 1) refuse('this project keeps its git hooks in a folder named by core.hooksPath, and a hook would run outside Codex\'s sandbox: ask the user to save this checkpoint');
+  const hooksAnswer = ask(['rev-parse', '--git-path', 'hooks']);
+  if (hooksAnswer.status !== 0) refuse('git\'s hooks folder could not be found');
+  const hooksDir = path.resolve(root, out(hooksAnswer));
+  const activeHook = COMMIT_HOOKS.find(name => fs.existsSync(path.join(hooksDir, name)));
+  if (activeHook) refuse('this project has a ' + activeHook + ' hook, which would run outside Codex\'s sandbox: ask the user to save this checkpoint');
+
+  // A path as the user wrote it, held to the project: its name from the top
+  // folder, with forward slashes. Refused when it starts with a dash, leaves
+  // the project (by its own text, or through a linked folder on the way), or
+  // points into git's own folder.
+  function projectPath(given, what) {
+    if (typeof given !== 'string' || given === '') refuse(what + ' is missing: ' + USAGE);
+    if (given.startsWith('-')) refuse(what + ' may not start with a dash: ' + given);
+    if (given.includes('\0')) refuse(what + ' is not a name');
+    const abs = path.resolve(root, given);
+    if (abs === root) refuse(what + ' names the whole project: name the files or folders instead');
+    if (!inside(root, abs)) refuse(what + ' is outside the project: ' + given);
+    // The folder that holds it, as the disk resolves it; a folder that does not
+    // exist yet (a deleted file's) is judged by the nearest one that does.
+    let holder = path.dirname(abs);
+    while (!fs.existsSync(holder) && holder !== root && inside(root, holder)) holder = path.dirname(holder);
+    const real = realOrNull(holder);
+    if (real === null || !inside(root, real)) refuse(what + ' is outside the project, through a linked folder: ' + given);
+    const resolved = path.join(real, path.relative(holder, abs));
+    if (inside(gitDir, resolved) || inside(path.join(root, '.git'), resolved)) refuse(what + ' is inside git\'s own folder: ' + given);
+    const rel = path.relative(root, resolved).split(path.sep).join('/');
+    if (rel === '' || rel.startsWith('-')) refuse(what + ' may not start with a dash: ' + given);
+    return rel;
+  }
+  // Refused when git would run a program of the project's own choosing on one
+  // of these files: a content filter, or a merge driver that is not built in.
+  // Asked a hundred files at a time, so a long list never outgrows one command.
+  function refuseDrivers(files) {
+    for (let at = 0; at < files.length; at += 100) {
+      const r = git(['check-attr', '-z', 'filter', 'merge', '--'].concat(files.slice(at, at + 100)));
+      if (r.status !== 0) gitFailed('git could not read the attributes of the paths, so nothing was saved', r);
+      const parts = (r.stdout || '').split('\0');
+      for (let i = 0; i + 2 < parts.length; i += 3) {
+        const [file, attr, value] = [parts[i], parts[i + 1], parts[i + 2]];
+        const builtIn = attr === 'merge' ? ['unspecified', 'set', 'unset', 'text', 'binary', 'union'] : ['unspecified', 'unset'];
+        if (!builtIn.includes(value)) {
+          refuse(file + ' passes through a ' + (attr === 'filter' ? 'content filter' : 'merge driver') + ' (' + value + ', from a .gitattributes line), a program that would run outside Codex\'s sandbox: ask the user to save this checkpoint');
+        }
+      }
+    }
+  }
+
+  if (action === 'save') {
+    if (args.length < 5 || args[1] !== '--message-file' || args[3] !== '--') refuse(USAGE);
+    const messageRel = projectPath(args[2], 'the message file');
+    const paths = [...new Set(args.slice(4).map(p => projectPath(p, 'a path to save')))];
+    // The message, read here and handed to git as text, so git opens no file
+    // the caller named.
+    const messageAbs = path.join(root, messageRel);
+    let stat = null;
+    try { stat = fs.lstatSync(messageAbs); } catch (e) { stat = null; }
+    if (stat === null || !stat.isFile()) refuse('the message file is not a file in this project: ' + args[2]);
+    if (stat.size > MAX_MESSAGE_BYTES) refuse('the message file is over ' + MAX_MESSAGE_BYTES + ' bytes');
+    const message = fs.readFileSync(messageAbs, 'utf8').replace(/\r\n/g, '\n').trim();
+    if (message === '' || message.includes('\0')) refuse('the message file holds no message');
+    // Every file the paths cover, a folder's files included: the ones git
+    // already knows and the new ones it does not ignore.
+    const covered = git(['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--'].concat(paths));
+    if (covered.status !== 0) gitFailed('git could not list the paths, so nothing was saved', covered);
+    refuseDrivers((covered.stdout || '').split('\0').filter(Boolean));
+    const add = git(['add', '-A', '--'].concat(paths));
+    if (add.status !== 0) {
+      // Nothing half staged: the paths go back to what the last checkpoint holds.
+      git(['reset', '-q', '--'].concat(paths));
+      gitFailed('git could not stage the paths, so nothing was saved', add);
+    }
+    const commit = git(['commit', '-q', '--only', '-m', message, '--'].concat(paths));
+    if (commit.status !== 0) {
+      git(['reset', '-q', '--'].concat(paths));
+      gitFailed('git did not save the checkpoint (when it says nothing changed, the named paths hold no change)', commit);
+    }
+    const head = git(['rev-parse', 'HEAD']);
+    console.log('checkpoint saved: ' + out(head));
+    process.exit(0);
+  }
+
+  // action === 'undo'
+  if (args.length !== 2) refuse(USAGE);
+  const given = args[1];
+  if (!/^[0-9a-f]{7,40}$/.test(given)) refuse('undo takes one commit, as 7 to 40 hex digits: ' + (given.startsWith('-') ? 'an argument may not start with a dash' : 'that is not one'));
+  const resolved = git(['rev-parse', '--verify', '-q', given + '^{commit}']);
+  if (resolved.status !== 0) refuse('no commit ' + given + ' in this project');
+  const commit = out(resolved);
+  if (git(['merge-base', '--is-ancestor', commit, 'HEAD']).status !== 0) refuse('commit ' + given + ' is not on this branch');
+  const changed = git(['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', '--root', commit]);
+  if (changed.status !== 0) gitFailed('git could not read commit ' + given, changed);
+  refuseDrivers((changed.stdout || '').split('\0').filter(Boolean));
+  const revert = git(['revert', '--no-edit', commit]);
+  if (revert.status !== 0) {
+    // A stopped revert is cleared here: the agent cannot clear it itself.
+    git(['revert', '--abort']);
+    gitFailed('git could not undo ' + given + ' cleanly, so nothing was changed (a later checkpoint changed the same lines, or files in the tree are in the way); ask the user', revert);
+  }
+  console.log('checkpoint undone: ' + commit + ' by ' + out(git(['rev-parse', 'HEAD'])));
+  process.exit(0);
+}
+
+if (require.main === module) main();
+module.exports = { childEnv };

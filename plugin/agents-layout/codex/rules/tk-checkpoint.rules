@@ -1,0 +1,24 @@
+# The LLM Peer Review toolkit's checkpoint rule for Codex. The plugin's setup
+# command in Claude Code wrote this file for this folder on this machine and
+# keeps it out of git: it names two full paths, this machine's node program
+# and this project's copy of the checkpoint script. Codex reads it only in a
+# project you have trusted in Codex.
+#
+# Codex's sandbox keeps git's folder locked, so a checkpoint cannot be saved
+# inside it. This rule lets ONE command run outside the sandbox without asking:
+# the toolkit's checkpoint script, which saves or undoes a checkpoint in this
+# project and refuses everything else (its own first lines say how). Codex's
+# sandbox keeps .agents/ and .codex/ read-only, so an agent inside it can change
+# neither the script nor this rule.
+#
+# Both paths are spelled in full on purpose. Codex matches a bare program name
+# against a program of that name in any folder, so a rule that said just
+# "node" would also let a planted program named node out of the sandbox.
+#
+# Without this file Codex asks before each checkpoint. Setup writes it again on
+# its next run in this folder.
+prefix_rule(
+    pattern = [{{node}}, {{checkpoint}}],
+    decision = "allow",
+    justification = "The LLM Peer Review toolkit's checkpoint script: it saves or undoes one checkpoint in this project and refuses anything else.",
+)

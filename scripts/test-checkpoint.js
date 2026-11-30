@@ -1,0 +1,386 @@
+#!/usr/bin/env node
+'use strict';
+// test-checkpoint.js - assertions for .claude/scripts/checkpoint.js (issue #314),
+// the one script a Codex rules file lets run outside Codex's sandbox: it saves
+// or undoes a checkpoint in the project its own copy sits in, and refuses
+// everything else.
+//
+// The script acts only from a project's toolkit copy, so every case builds a
+// throwaway git project under the temp folder, copies the script to
+// .agents/tk/scripts/ there and runs that copy. The script clears every GIT_
+// variable it inherits, so the cases cannot hand it a hermetic git through
+// GIT_CONFIG_GLOBAL as the other suites do: HOME and XDG_CONFIG_HOME point at an
+// empty folder instead, and each project carries its own identity in its own
+// git settings. Same shape as the other suites: dependency-free, one line per
+// check, every failure detail kept to one line.
+//
+// A case that tests a refusal asserts the script's own refusal line and that
+// nothing was saved, so it cannot pass while the script is missing.
+//
+//   node scripts/test-checkpoint.js
+//
+// Exit codes: 0 every check passed, 1 at least one check failed.
+
+const { spawnSync } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const SOURCE = path.resolve(__dirname, '..', '.claude', 'scripts', 'checkpoint.js');
+const COPY_REL = path.join('.agents', 'tk', 'scripts', 'checkpoint.js');
+const RULES_REL = path.join('.codex', 'rules', 'tk-checkpoint.rules');
+
+const tempPaths = [];
+function tmpDir(prefix) {
+  const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+  tempPaths.push(d);
+  return d;
+}
+process.on('exit', () => {
+  for (const p of tempPaths) { try { fs.rmSync(p, { recursive: true, force: true }); } catch (e) { /* best effort */ } }
+});
+process.on('SIGINT', () => process.exit(130));
+process.on('SIGTERM', () => process.exit(143));
+
+let passed = 0;
+const failures = [];
+const oneLine = (s) => String(s).replace(/\s+/g, ' ').trim().slice(0, 300);
+function check(name, condition, detail) {
+  if (condition) { passed++; console.log('  ok  ' + name); }
+  else { failures.push(name + (detail ? ' - ' + oneLine(detail) : '')); console.log('  FAIL ' + name + (detail ? ' - ' + oneLine(detail) : '')); }
+}
+
+// --- environments -------------------------------------------------------------
+// No GIT_ variable from a parent git, and no global git settings of this
+// machine's: an empty home.
+const EMPTY_HOME = tmpDir('checkpoint-home-');
+const BASE_ENV = {};
+for (const [k, v] of Object.entries(process.env)) if (!/^GIT_/.test(k)) BASE_ENV[k] = v;
+Object.assign(BASE_ENV, { HOME: EMPTY_HOME, XDG_CONFIG_HOME: path.join(EMPTY_HOME, 'xdg') });
+const envWith = (extra) => Object.assign({}, BASE_ENV, extra || {});
+
+function git(cwd, args) {
+  const r = spawnSync('git', args, { cwd, env: BASE_ENV, encoding: 'utf8' });
+  return { status: r.status, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
+}
+function write(root, rel, content, mode) {
+  const abs = path.join(root, rel);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, content);
+  if (mode) fs.chmodSync(abs, mode);
+}
+const read = (root, rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+const exists = (root, rel) => fs.existsSync(path.join(root, rel));
+const head = (root) => git(root, ['rev-parse', 'HEAD']).out;
+const staged = (root) => git(root, ['diff', '--cached', '--name-only']).out;
+const status = (root) => (spawnSync('git', ['status', '--porcelain=v1', '--untracked-files=all'], { cwd: root, env: BASE_ENV, encoding: 'utf8' }).stdout || '').replace(/\s+$/, '');
+const show = (r) => 'exit ' + r.status + ', stdout ' + JSON.stringify(r.stdout) + ', stderr ' + JSON.stringify(r.stderr);
+
+// A project with two committed files, reports/ ignored as a seeded project has
+// it, its own identity, and the script's copy in its toolkit folder.
+function makeProject() {
+  const root = tmpDir('checkpoint-');
+  git(root, ['init', '-q', '-b', 'main']);
+  for (const [k, v] of [['user.name', 'Test'], ['user.email', 'test@example.com'], ['commit.gpgsign', 'false']]) git(root, ['config', k, v]);
+  write(root, 'a.txt', 'a committed\n');
+  write(root, 'b.txt', 'b committed\n');
+  write(root, '.gitignore', 'reports/\n');
+  if (fs.existsSync(SOURCE)) write(root, COPY_REL, fs.readFileSync(SOURCE));
+  git(root, ['add', '-A']);
+  git(root, ['commit', '-q', '-m', 'start']);
+  return root;
+}
+const copyOf = (root) => path.join(root, COPY_REL);
+// Run a project's own copy of the script. opts: cwd, env, script (another file).
+function run(root, args, opts) {
+  const o = opts || {};
+  const r = spawnSync(process.execPath, [o.script || copyOf(root)].concat(args), { cwd: o.cwd || root, env: o.env || BASE_ENV, encoding: 'utf8', timeout: 60000 });
+  return { status: r.status, stdout: (r.stdout || '').trim(), stderr: (r.stderr || '').trim() };
+}
+// The script's refusal: exit 2, its own line on stderr, and nothing saved.
+function refused(root, r, before, pattern) {
+  return r.status === 2 && /^checkpoint\.js: refused: /m.test(r.stderr) && pattern.test(r.stderr) && head(root) === before && staged(root) === '';
+}
+// A shell script that leaves a marker file when it runs.
+const planter = (marker) => '#!/bin/sh\necho ran > "' + marker + '"\n';
+const SAVED = /^checkpoint saved: ([0-9a-f]{40})$/m;
+
+console.log('\nthe checkpoint script, run from a project\'s toolkit copy');
+
+// 1. save commits exactly the named paths, with the message file's text, and
+//    leaves every other change in the tree as it was. Started from another
+//    folder, with paths written relative to the project's top folder.
+{
+  const root = makeProject();
+  const elsewhere = tmpDir('checkpoint-elsewhere-');
+  write(root, 'a.txt', 'a changed\n');
+  write(root, 'b.txt', 'b changed, not part of this checkpoint\n');
+  write(root, 'src/new.txt', 'a new file\n');
+  write(root, 'reports/message.txt', 'Fix the total\n\nThe sum skipped the last row.\n');
+  const before = head(root);
+  const r = run(root, ['save', '--message-file', 'reports/message.txt', '--', 'a.txt', 'src/new.txt'], { cwd: elsewhere });
+  const m = SAVED.exec(r.stdout);
+  const files = git(root, ['show', '--name-only', '--format=', 'HEAD']).out.split('\n').sort().join(',');
+  const message = git(root, ['log', '-1', '--format=%B']).out;
+  check('314: save commits the named paths with the message',
+    r.status === 0 && m !== null && m[1] === head(root) && head(root) !== before && git(root, ['rev-list', '--count', 'HEAD']).out === '2'
+      && files === 'a.txt,src/new.txt' && message === 'Fix the total\n\nThe sum skipped the last row.'
+      && status(root) === ' M b.txt' && read(root, 'b.txt') === 'b changed, not part of this checkpoint\n' && fs.readdirSync(elsewhere).length === 0,
+    show(r) + '; files ' + files + '; status ' + JSON.stringify(status(root)));
+}
+
+// 2. A hook git would run at a commit is project code, and here it would run
+//    outside the sandbox: save refuses, and the hook never runs.
+{
+  const root = makeProject();
+  const marker = path.join(tmpDir('checkpoint-marker-'), 'hook-ran.txt');
+  write(root, '.git/hooks/pre-commit', planter(marker), 0o755);
+  write(root, 'a.txt', 'a changed\n');
+  write(root, 'reports/message.txt', 'Change a\n');
+  const before = head(root);
+  const r = run(root, ['save', '--message-file', 'reports/message.txt', '--', 'a.txt']);
+  check('314: save refuses when a commit hook is active', refused(root, r, before, /pre-commit/) && !fs.existsSync(marker), show(r) + '; hook ran ' + fs.existsSync(marker));
+}
+
+// 3. core.hooksPath names a folder of hooks, here one inside the working tree,
+//    where a sandboxed agent can write: refused, and the hook never runs.
+{
+  const root = makeProject();
+  const marker = path.join(tmpDir('checkpoint-marker-'), 'hook-ran.txt');
+  git(root, ['config', 'core.hooksPath', '.husky']);
+  write(root, '.husky/pre-commit', planter(marker), 0o755);
+  write(root, 'a.txt', 'a changed\n');
+  write(root, 'reports/message.txt', 'Change a\n');
+  const before = head(root);
+  const r = run(root, ['save', '--message-file', 'reports/message.txt', '--', 'a.txt']);
+  check('314: save refuses when core.hooksPath is set', refused(root, r, before, /core\.hooksPath/) && !fs.existsSync(marker), show(r) + '; hook ran ' + fs.existsSync(marker));
+}
+
+// 4. Settings handed in through the environment change nothing: GIT_ variables
+//    that point git at another repository and at a folder of hooks, and a PATH
+//    whose first entry is a folder inside the project holding a program named
+//    git. The checkpoint lands in this project, signed with this project's own
+//    identity, and neither planted program runs.
+{
+  const root = makeProject();
+  const other = makeProject();
+  const scratch = tmpDir('checkpoint-env-');
+  const hookMarker = path.join(scratch, 'hook-ran.txt');
+  const gitMarker = path.join(scratch, 'planted-git-ran.txt');
+  write(scratch, 'hooks/pre-commit', planter(hookMarker), 0o755);
+  write(scratch, 'gitconfig', '[core]\n\thooksPath = ' + path.join(scratch, 'hooks') + '\n');
+  // Two planted programs named git: one reached by a relative PATH entry, one
+  // by the full path of a folder inside the project.
+  write(root, 'bin/git', planter(gitMarker), 0o755);
+  write(root, 'tools/git', planter(gitMarker), 0o755);
+  write(root, 'a.txt', 'a changed\n');
+  write(root, 'reports/message.txt', 'Change a\n');
+  const otherBefore = head(other);
+  const env = envWith({
+    GIT_DIR: path.join(other, '.git'), GIT_WORK_TREE: other, GIT_INDEX_FILE: path.join(other, '.git', 'index'),
+    GIT_CONFIG_GLOBAL: path.join(scratch, 'gitconfig'), GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.hooksPath', GIT_CONFIG_VALUE_0: path.join(scratch, 'hooks'),
+    GIT_AUTHOR_NAME: 'Planted', NODE_OPTIONS: '--no-warnings', PATH: 'bin' + path.delimiter + (process.env.PATH || ''),
+  });
+  const r = run(root, ['save', '--message-file', 'reports/message.txt', '--', 'a.txt'], { env });
+  const m = SAVED.exec(r.stdout);
+  // The same with the planted program's folder named in full.
+  write(root, 'a.txt', 'a changed again\n');
+  const full = run(root, ['save', '--message-file', 'reports/message.txt', '--', 'a.txt'], { env: envWith({ PATH: path.join(root, 'tools') + path.delimiter + (process.env.PATH || '') }) });
+  // What the script hands its own child programs, asked of the script itself.
+  let childEnv = null;
+  try { childEnv = require(SOURCE).childEnv(Object.assign({ NODE_PATH: '/planted' }, env), root); } catch (e) { childEnv = null; }
+  const kept = childEnv ? Object.keys(childEnv).filter(k => /^NODE_/.test(k) || (/^GIT_/.test(k) && !['GIT_LITERAL_PATHSPECS', 'GIT_TERMINAL_PROMPT', 'GIT_CEILING_DIRECTORIES'].includes(k))) : ['(no childEnv)'];
+  const pathKept = childEnv ? String(childEnv.PATH || '').split(path.delimiter) : [];
+  // A project outside the temp folder (these test projects are all inside it,
+  // and the temp folder is dropped from PATH for its own reason): a folder of
+  // the project's, named in full, is dropped because it is the project's.
+  let outsideTemp = null;
+  try { outsideTemp = require(SOURCE).childEnv({ PATH: ['/tk-test-project/tools', 'rel', '/usr/bin'].join(path.delimiter) }, '/tk-test-project').PATH; } catch (e) { outsideTemp = null; }
+  check('314: no folder of the project stays on the PATH the script hands on', outsideTemp === '/usr/bin', JSON.stringify(outsideTemp));
+  check('314: save ignores git and Node settings in the environment',
+    r.status === 0 && m !== null && full.status === 0 && SAVED.test(full.stdout) && git(root, ['rev-list', '--count', 'HEAD']).out === '3' && git(root, ['log', '-1', '--format=%an']).out === 'Test'
+      && head(other) === otherBefore && status(other) === '' && !fs.existsSync(hookMarker) && !fs.existsSync(gitMarker)
+      && kept.length === 0 && pathKept.length > 0 && pathKept.every(p => path.isAbsolute(p) && !p.startsWith(root)),
+    show(r) + '; with the full path ' + show(full) + '; hook ran ' + fs.existsSync(hookMarker) + '; planted git ran ' + fs.existsSync(gitMarker) + '; kept ' + kept.join(','));
+}
+
+// A file-system monitor is a program git's settings can name, started whenever
+// git reads the tree. The project's own settings are trusted, but nothing they
+// name may run from here: save goes through, and the program never starts.
+{
+  const root = makeProject();
+  const marker = path.join(tmpDir('checkpoint-marker-'), 'monitor-ran.txt');
+  write(root, 'reports/monitor.sh', planter(marker), 0o755);
+  git(root, ['config', 'core.fsmonitor', path.join(root, 'reports', 'monitor.sh')]);
+  write(root, 'a.txt', 'a changed\n');
+  write(root, 'reports/message.txt', 'Change a\n');
+  const r = run(root, ['save', '--message-file', 'reports/message.txt', '--', 'a.txt']);
+  check('314: save never starts a file-system monitor program', r.status === 0 && SAVED.test(r.stdout) && !fs.existsSync(marker), show(r) + '; monitor ran ' + fs.existsSync(marker));
+}
+
+// 5. A path outside the project is refused, however it is written: with dots,
+//    in full, through a linked folder, or inside git's own folder.
+{
+  const root = makeProject();
+  const outside = tmpDir('checkpoint-outside-');
+  write(outside, 'secret.txt', 'outside the project\n');
+  let linked = true;
+  try { fs.symlinkSync(outside, path.join(root, 'link'), 'dir'); } catch (e) { linked = false; }
+  write(root, 'a.txt', 'a changed\n');
+  write(root, 'reports/message.txt', 'Change a\n');
+  const before = head(root);
+  const tries = [path.join('..', path.basename(outside), 'secret.txt'), path.join(outside, 'secret.txt'), 'src/../../' + path.basename(outside) + '/secret.txt', '.git/config'];
+  if (linked) tries.push('link/secret.txt');
+  const bad = [];
+  for (const p of tries) {
+    const r = run(root, ['save', '--message-file', 'reports/message.txt', '--', 'a.txt', p]);
+    if (!refused(root, r, before, /outside the project|git's own folder/)) bad.push(p + ' -> ' + show(r));
+  }
+  check('314: save refuses a path outside the project', bad.length === 0 && tries.length >= 4, bad.join(' | '));
+  // The message file is held to the same line.
+  write(outside, 'message.txt', 'A message from outside\n');
+  const r = run(root, ['save', '--message-file', path.join(outside, 'message.txt'), '--', 'a.txt']);
+  // A link inside the project that points at a file outside it is no way round.
+  let viaLink = null;
+  try {
+    fs.symlinkSync(path.join(outside, 'message.txt'), path.join(root, 'reports', 'linked-message.txt'));
+    viaLink = run(root, ['save', '--message-file', 'reports/linked-message.txt', '--', 'a.txt']);
+  } catch (e) { viaLink = null; }
+  check('314: save refuses a message file outside the project',
+    refused(root, r, before, /message file/) && (viaLink === null || refused(root, viaLink, before, /message file/)), show(r) + (viaLink ? '; through a link ' + show(viaLink) : ''));
+}
+
+// An argument that starts with a dash would be read by git as an option of its
+// own: refused before git is started, on save and on undo.
+{
+  const root = makeProject();
+  write(root, 'a.txt', 'a changed\n');
+  write(root, 'reports/message.txt', 'Change a\n');
+  const before = head(root);
+  const bad = [];
+  for (const args of [
+    ['save', '--message-file', 'reports/message.txt', '--', '--amend'],
+    ['save', '--message-file', 'reports/message.txt', '--', 'a.txt', '-c'],
+    ['save', '--message-file', 'reports/message.txt', '-a'],
+    ['save', '-c', 'core.hooksPath=/tmp/hooks', '--message-file', 'reports/message.txt', '--', 'a.txt'],
+    ['save', '--message-file', '--', 'a.txt'],
+    ['save', '--message', 'reports/message.txt', '--', 'a.txt'],
+    ['save', '--message-file', 'reports/message.txt', 'and', 'a.txt'],
+    ['undo', '--strategy=x/../plant.sh', before],
+    ['undo', '-n'],
+    ['undo', 'HEAD'],
+    ['undo', before, before],
+    ['push'],
+    [],
+  ]) {
+    const r = run(root, args);
+    if (!refused(root, r, before, /./)) bad.push(JSON.stringify(args) + ' -> ' + show(r));
+  }
+  check('314: save and undo refuse an argument that starts with a dash, and anything but their own shape', bad.length === 0, bad.join(' | '));
+}
+
+// A content filter is a program git runs on a file as it is saved, chosen by a
+// .gitattributes line, which a sandboxed agent can write: refused, never run.
+{
+  const root = makeProject();
+  const marker = path.join(tmpDir('checkpoint-marker-'), 'filter-ran.txt');
+  git(root, ['config', 'filter.probe.clean', 'sh -c \'echo ran > "' + marker + '"; cat\'']);
+  write(root, '.gitattributes', 'a.txt filter=probe\n');
+  write(root, 'a.txt', 'a changed\n');
+  write(root, 'reports/message.txt', 'Change a\n');
+  const before = head(root);
+  const r = run(root, ['save', '--message-file', 'reports/message.txt', '--', 'a.txt']);
+  check('314: save refuses a file that passes through a content filter', refused(root, r, before, /filter/) && !fs.existsSync(marker), show(r) + '; filter ran ' + fs.existsSync(marker));
+}
+
+// Started by a relative path, the command matches no rule and stays inside the
+// sandbox, where git's folder is locked: nothing is saved, and the script says
+// how to type the command so that it is let out. The lock is a read-only
+// folder here, which root ignores, so the case is skipped for root.
+if (process.platform !== 'win32' && !(process.getuid && process.getuid() === 0)) {
+  const root = makeProject();
+  write(root, 'a.txt', 'a changed\n');
+  write(root, 'reports/message.txt', 'Change a\n');
+  const before = head(root);
+  const gitDir = path.join(root, '.git');
+  fs.chmodSync(gitDir, 0o555);
+  let r;
+  try { r = run(root, ['save', '--message-file', 'reports/message.txt', '--', 'a.txt']); } finally { fs.chmodSync(gitDir, 0o755); }
+  check('314: with git\'s folder locked, save changes nothing and says to type the command where prints',
+    r.status === 1 && /checkpoint\.js: .*nothing was saved/.test(r.stderr) && /checkpoint\.js where/.test(r.stderr) && head(root) === before && staged(root) === '',
+    show(r));
+}
+
+// 6. undo reverses one saved checkpoint with a new commit, and says both ids.
+{
+  const root = makeProject();
+  write(root, 'a.txt', 'a changed\n');
+  write(root, 'reports/message.txt', 'Change a\n');
+  const saved = SAVED.exec(run(root, ['save', '--message-file', 'reports/message.txt', '--', 'a.txt']).stdout);
+  const r = run(root, ['undo', saved ? saved[1] : 'missing']);
+  const m = /^checkpoint undone: ([0-9a-f]{40}) by ([0-9a-f]{40})$/m.exec(r.stdout);
+  check('314: undo reverts one saved checkpoint',
+    r.status === 0 && saved !== null && m !== null && m[1] === saved[1] && m[2] === head(root) && m[2] !== saved[1]
+      && read(root, 'a.txt') === 'a committed\n' && git(root, ['rev-list', '--count', 'HEAD']).out === '3' && status(root) === '',
+    show(r) + '; a.txt ' + JSON.stringify(read(root, 'a.txt')));
+  // An undo that cannot apply cleanly leaves nothing half done: git's folder is
+  // locked to the agent, so it could not clear a stopped revert itself.
+  write(root, 'a.txt', 'first\n');
+  const one = SAVED.exec(run(root, ['save', '--message-file', 'reports/message.txt', '--', 'a.txt']).stdout);
+  write(root, 'a.txt', 'second\n');
+  run(root, ['save', '--message-file', 'reports/message.txt', '--', 'a.txt']);
+  const before = head(root);
+  const clash = run(root, ['undo', one ? one[1] : 'missing']);
+  check('314: an undo that does not apply cleanly changes nothing',
+    one !== null && clash.status === 1 && /checkpoint\.js: /.test(clash.stderr) && head(root) === before && status(root) === '' && read(root, 'a.txt') === 'second\n'
+      && !exists(root, '.git/REVERT_HEAD'),
+    show(clash) + '; status ' + JSON.stringify(status(root)));
+}
+
+// 7. where prints the command to type, with this project's full path, read from
+//    the rules file setup wrote here, wherever it is started from. With no
+//    rules file it says so instead, and exits 3.
+{
+  const root = makeProject();
+  const elsewhere = tmpDir('checkpoint-elsewhere-');
+  const none = run(root, ['where'], { cwd: elsewhere });
+  write(root, RULES_REL, '# written by setup\nprefix_rule(\n    pattern = [' + JSON.stringify(process.execPath) + ', ' + JSON.stringify(copyOf(root)) + '],\n    decision = "allow",\n    justification = "test",\n)\n');
+  const r = run(root, ['where'], { cwd: elsewhere });
+  const command = process.execPath + ' ' + copyOf(root);
+  check('314: where prints the full command for this project',
+    r.status === 0 && r.stdout.includes(command + ' save --message-file <file> -- <path>') && r.stdout.includes(command + ' undo <commit>')
+      && none.status === 3 && /no Codex rule/i.test(none.stdout) && !none.stdout.includes(' save --message-file'),
+    show(r) + '; with no rules file: ' + show(none));
+  // A rules file that names another folder's script is not this project's rule.
+  write(root, RULES_REL, 'prefix_rule(\n    pattern = [' + JSON.stringify(process.execPath) + ', ' + JSON.stringify(path.join(elsewhere, COPY_REL)) + '],\n    decision = "allow",\n)\n');
+  const moved = run(root, ['where']);
+  check('314: where says so when the rules file names another folder', moved.status === 3 && /no Codex rule/i.test(moved.stdout), show(moved));
+}
+
+// 8. The project is the one the script's own copy sits in, never the folder it
+//    was started in: a second project's copy, started inside the first, saves
+//    in the second and leaves the first untouched.
+{
+  const first = makeProject();
+  const second = makeProject();
+  for (const root of [first, second]) {
+    write(root, 'a.txt', 'a changed in ' + (root === first ? 'the first' : 'the second') + '\n');
+    write(root, 'reports/message.txt', 'Change a\n');
+  }
+  const firstBefore = head(first);
+  const secondBefore = head(second);
+  const r = run(second, ['save', '--message-file', 'reports/message.txt', '--', 'a.txt'], { cwd: first });
+  check('314: a look-alike script in another folder acts on its own folder only',
+    r.status === 0 && head(first) === firstBefore && status(first) === ' M a.txt' && head(second) !== secondBefore
+      && git(second, ['show', 'HEAD:a.txt']).out === 'a changed in the second',
+    show(r) + '; first status ' + JSON.stringify(status(first)));
+  // The source file itself, outside any toolkit copy, has no project: refused.
+  const stray = run(first, ['where'], { script: SOURCE });
+  check('314: the script refuses to run from anywhere but a toolkit copy', stray.status === 2 && /^checkpoint\.js: refused: /m.test(stray.stderr), show(stray));
+}
+
+console.log('');
+if (failures.length === 0) { console.log(passed + ' checks passed.\n'); process.exit(0); }
+console.log(failures.length + ' FAILED, ' + passed + ' passed:');
+failures.forEach(f => console.log('  - ' + f));
+process.exit(1);

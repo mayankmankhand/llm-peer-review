@@ -23,7 +23,11 @@
 //   end    compares the tree with the snapshot and restores every path that
 //          changed: its text (the copy, HEAD's version, or no file when the
 //          helper made it) and its index entry (a path the helper staged is
-//          unstaged). It prints ONE line on stdout and writes the same line to
+//          unstaged). The text is written by this script, never by a git
+//          command that writes git's folder, and the index is touched only
+//          for a path the helper staged: Codex's sandbox keeps that folder
+//          read-only (issue #314), where a helper cannot stage anything and
+//          the undo must still work. It prints ONE line on stdout and writes the same line to
 //          result.txt beside the snapshot, where a scorer can count it:
 //            CLEAN                                     nothing changed
 //            INVALID: reverted <n> change(s): <paths>  the helper wrote: throw its
@@ -120,7 +124,27 @@ function stateOf(rel) {
   return crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex');
 }
 function headCommit() { const h = tryGit(['rev-parse', '--verify', '-q', 'HEAD']); return h ? h.trim() : ''; }
-function inHead(rel) { return tryGit(['cat-file', '-e', 'HEAD:' + rel]) !== null; }
+// A file as the last checkpoint holds it: its mode and object, or null when
+// HEAD has no file at that path.
+function headEntry(rel) {
+  const listed = tryGit(['ls-tree', '-z', 'HEAD', '--', rel]);
+  const m = listed === null ? null : /^(\d{6}) blob ([0-9a-f]+)\t/.exec(listed);
+  return m ? { mode: m[1], object: m[2] } : null;
+}
+// Put a file back as the last checkpoint holds it, written here and never by
+// `git checkout`, which also writes the index: Codex's sandbox keeps git's
+// folder read-only (issue #314), and reading an object needs no write there.
+// The text is the one a checkout would write (line endings and any filter
+// applied), a link is made a link again, and a program keeps its mode.
+function restoreFromHead(rel, entry) {
+  const abs = path.join(ROOT, rel);
+  const bytes = (args) => execFileSync('git', args, { cwd: ROOT, env: GIT_ENV, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 });
+  fs.rmSync(abs, { recursive: true, force: true });
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  if (entry.mode === '120000') { fs.symlinkSync(bytes(['cat-file', 'blob', entry.object]).toString('utf8'), abs); return; }
+  fs.writeFileSync(abs, bytes(['cat-file', '--filters', '--path=' + rel, entry.object]));
+  if (entry.mode === '100755') fs.chmodSync(abs, 0o755);
+}
 // Remove a path the helper made, then each folder above it it left empty.
 function removePath(rel) {
   const abs = path.join(ROOT, rel);
@@ -185,10 +209,18 @@ for (const rel of [...new Set([...Object.keys(now), ...Object.keys(snap.files)])
   const before = snap.files[rel];
   if (!before) {
     // Clean when the helper started: back to HEAD's version, or gone when HEAD
-    // has no such path (the index entry with it).
+    // has no such path. The index entry is put back only when the helper
+    // changed it (it staged the path), so an undo of working-tree changes
+    // writes nothing in git's folder; where that folder is locked, a helper
+    // could not have staged anything either.
     keepUndone(rel);
-    if (inHead(rel)) git(['checkout', 'HEAD', '--', rel]);
-    else { tryGit(['rm', '-q', '--cached', '--ignore-unmatch', '--', rel]); removePath(rel); }
+    const entry = headEntry(rel);
+    if (entry) restoreFromHead(rel, entry);
+    else removePath(rel);
+    if ((index.get(rel) || null) !== (entry ? entry.mode + ' ' + entry.object + ' 0' : null)) {
+      if (entry) tryGit(['update-index', '--add', '--cacheinfo', entry.mode, entry.object, rel]);
+      else tryGit(['rm', '-q', '--cached', '--ignore-unmatch', '--', rel]);
+    }
     reverted.push(rel);
     continue;
   }

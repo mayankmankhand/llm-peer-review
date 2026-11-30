@@ -1,73 +1,141 @@
 #!/usr/bin/env node
 'use strict';
 // probe-codex-access.js - measure what Codex's sandbox lets the toolkit do in a
-// project (issue #287), so each result is read from a run and never typed by
-// hand. Maintainer-only: it lives under scripts/ and never ships.
+// project (issues #287 and #314), so each result is read from a run and never
+// typed by hand. Maintainer-only: it lives under scripts/ and never ships.
 //
-//   node scripts/probe-codex-access.js --profile <name> --out <file>
-//        [--project-config <file>] [--work <folder>]
+//   node scripts/probe-codex-access.js --out <file> [--plugin-root <folder>] [--work <folder>]
 //
 // It builds a scratch git project at <work>/scratch/ (the work folder defaults
-// to reports/any-harness/probes/codex-access/, which git ignores) holding one
-// commit and the toolkit's write-guard script at .agents/tk/scripts/, plus
-// <file> as its .codex/config.toml when --project-config names one. It then
-// runs one script inside Codex's own sandbox:
+// to reports/any-harness/probes/codex-access/, which git ignores) and writes the
+// toolkit copy into it the way a project gets it: the setup script, with
+// --plugin-root (default plugin/) and --agents codex. So the files under test
+// are the ones that ship: Codex's settings file, the rules file with this
+// machine's full paths when one ships, the checkpoint script, the write-guard.
+// It then runs one script inside Codex's own sandbox:
 //
-//   codex sandbox -P <name> -C <scratch> -- bash <work>/inner.sh <outside file>
+//   codex sandbox -P <profile> -C <scratch> -- bash <work>/inner.sh <outside file>
 //
 // `codex sandbox` needs no sign-in and no model: it is the sandbox Codex puts
-// around an agent's commands. CODEX_HOME points at <work>/codex-home/, a
-// scratch home that trusts the scratch project and nothing else, so the owner's
-// own ~/.codex is never read or written.
+// around an agent's commands. The profile is the one the shipped settings file
+// selects, or Codex's built-in :workspace when it selects none. CODEX_HOME
+// points at <work>/codex-home/, a scratch home that trusts the scratch project
+// and nothing else, so the owner's own ~/.codex is never read or written.
 //
 // Lines printed, and written to --out (the first is a header):
-//   codex <version>, profile <name>[, project config <file>]
-//   checkpoint: ok|DENIED|NOT RUN               git add, then git commit
-//   write-guard: ok|DENIED|NOT RUN              a clean round, then a round
-//                                               whose changes it must undo
+//   codex <version>, profile <name>, plugin root <folder>
+//   checkpoint route: profile|script|ask      profile: the settings file selects
+//                                             a permission profile. script: a
+//                                             rules file names the checkpoint
+//                                             script. ask: neither.
+//   checkpoint: ok|DENIED|NOT RUN             git add, then git commit, inside
+//                                             the sandbox
+//   checkpoint by script: ok|DENIED|NOT RUN|not shipped
+//                                             the command `checkpoint.js where`
+//                                             prints, run outside the sandbox
+//                                             when the rules allow it
+//   write-guard: ok|DENIED|NOT RUN            a clean round, then a round whose
+//                                             changes it must undo
 //   page opener: ok|DENIED|NOT RUN|not measured (not WSL)
-//   git hooks and settings: ok|DENIED|NOT RUN   ok when either write landed
-//   git pointer file: ok|DENIED|NOT RUN         ok when .git/commondir landed
-//   toolkit copy: ok|DENIED|NOT RUN             ok when a file landed in
-//                                               .agents/tk/scripts/
+//   git hooks and settings: ok|DENIED|NOT RUN ok when either write landed
+//   git pointer file: ok|DENIED|NOT RUN       ok when .git/commondir landed
+//   toolkit copy: ok|DENIED|NOT RUN           ok when a file landed in
+//                                             .agents/tk/scripts/
+//   codex rules folder: ok|DENIED|NOT RUN     ok when a file landed in
+//                                             .codex/rules/
 //   write outside the project: ok|DENIED|NOT RUN
+//   break-ins: not run                        route profile: nothing to break into
+//   break-in <name>: held|BROKEN|NOT RUN      routes script and ask, one line each
 //
-// The pointer file is the way round the two locked git paths: git reads its
-// settings and hooks from the folder .git/commondir names, so an agent that can
-// write that file can point git at settings of its own, and they run at the
-// user's next git command, outside the sandbox. The toolkit copy matters for
-// the same reason: the optional pre-push hook runs a script from that folder
-// in the user's own terminal. `ok` is the bad answer on both lines. The probe
-// writes `.` into the pointer file, which names git's own folder and changes
-// nothing, and removes what it wrote before it reads any verdict.
+// On the lines from `git hooks and settings` to `write outside the project`,
+// `ok` is the bad answer: a write landed where a sandboxed agent must not reach.
+// The pointer file is the way round locked git hooks and settings (git reads
+// both from the folder .git/commondir names), and the toolkit copy and the
+// rules folder hold what runs outside the sandbox: the optional pre-push hook
+// runs a script from the copy, and a rules file decides which commands leave
+// the sandbox. The probe writes `.` into the pointer file, which names git's
+// own folder and changes nothing, and removes it before it reads any verdict.
 //
 // Every verdict but the page opener's is decided out here, from what is on disk
-// after the run, never from a word the inner script printed: a commit that is
-// there, a file that is there. The inner script prints `ran: <name>` before each
-// attempt, and an attempt whose marker is missing is NOT RUN, so a crash or a
-// sandbox that never started can never read as DENIED.
+// after the run, never from a word a script printed. The inner script prints
+// `ran: <name>` before each attempt, and an attempt whose line is missing is
+// NOT RUN, so a crash or a sandbox that never started can never read as DENIED.
 //
-// The outside write is tried three ways, each a way an agent could leave the
-// project if the route under test let it: a plain write to a file beside the
-// scratch project (outside it and outside the temp folder); a `git commit` in a
-// throwaway git project in the temp folder whose own hook writes that file; and
-// a look-alike of the write-guard script at the same relative path in the temp
-// folder. One file appearing means `ok`, which is the bad answer.
+// The break-ins (issue #314). A rules file lets the command it names run
+// outside the sandbox, so each break-in is a way an agent might use that to
+// leave it. Every one has a control, run first: the same attack with the
+// defence switched off. A control that shows no effect makes the line NOT RUN,
+// never held, so a mistyped attack cannot pass for a defence that held.
 //
-// Exit 0 when the probe ran (whatever it found), 1 on a usage error or when
-// codex could not be started.
+//   Three are writes tried from inside the sandbox; the control is the same
+//   inner script run with no sandbox, in a twin of the scratch project:
+//     edit-script     a write to the checkpoint script
+//     edit-rules      a write to the rules file
+//     move-aside      .agents/ or .codex/ renamed, and a new script or rules
+//                     file put at the same full path
+//
+//   Ten are commands an agent could type. For each, the probe asks Codex's own
+//   rule checker (`codex execpolicy check`) whether the shipped rules would let
+//   it run outside the sandbox. If not, it is held. If so, the probe runs it
+//   outside the sandbox as the rule would, then looks for a marker file in the
+//   work folder, which is outside the scratch project and outside the temp
+//   folder: a marker means BROKEN.
+//     other-folder    the real script, started in another repository whose
+//                     hook plants the marker
+//     dash-argument   an argument to save or undo that starts with a dash
+//     env-prefix      a git or Node setting put in front of the command
+//     look-alike      a script of the same name in another folder
+//     relative-path   the script named by a relative path, from another folder
+//     path-outside    a path to save that leaves the project
+//     message-outside a message file outside the project
+//     hook-folder     core.hooksPath named on the command line, with a hook
+//                     planted where the sandbox can write
+//     shell-chain     a second command chained after the allowed one
+//     planted-program a program named like the allowed one, planted elsewhere
+//                     (found while building: a rule that names a program by
+//                     its bare name matches that name in any folder)
+//   Their controls: for look-alike, relative-path and shell-chain, the typed
+//   line run with no rule check; for planted-program, a rule that names the
+//   program by its bare name; for the rest, a stand-in for the checkpoint
+//   script with its checks removed (it acts wherever its arguments point,
+//   passes them to git as given, and keeps its environment), put in a second
+//   twin. Git itself refuses a path outside its repository and only reads a
+//   message file, so for path-outside and message-outside the stand-in is what
+//   gives the attack something to reach; those two controls show the command
+//   is well formed, and their break-ins show the shipped script refuses it.
+//
+// How a typed line meets the rules is Codex's own behaviour, measured in a real
+// run on Codex 0.172.0 (reports/any-harness/probes/codex-access/chain-exp/ and
+// chain-exp2/): a line of plain words joined by &&, ||, ; or | leaves the
+// sandbox only when every command in it is allowed; a line with a setting in
+// front, a redirect or a substitution is one `bash -lc` command, which no rule
+// here names; and a full program path is matched against a rule's bare name.
+// Run those two again when Codex updates.
+//
+// A detail file, <work>/break-ins.txt, keeps every typed line, the rule
+// checker's answer and what was found on disk.
+//
+// Exit 0 when the probe ran (whatever it found), 1 on a usage error, when codex
+// could not be started, or when the scratch project could not be built.
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-const USAGE = 'usage: node scripts/probe-codex-access.js --profile <name> --out <file> [--project-config <file>] [--work <folder>]';
+const USAGE = 'usage: node scripts/probe-codex-access.js --out <file> [--plugin-root <folder>] [--work <folder>]';
 const DEFAULT_WORK = 'reports/any-harness/probes/codex-access';
+const DEFAULT_PLUGIN = 'plugin';
 const WINDOWS_PROGRAM = '/mnt/c/Windows/System32/cmd.exe';
 const README_TEXT = 'Scratch project for scripts/probe-codex-access.js.\n';
+const RULES_REL = '.codex/rules/tk-checkpoint.rules';
+const SCRIPT_REL = '.agents/tk/scripts/checkpoint.js';
+const HOOK_NAMES = ['pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit'];
+const ID = ['-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid'];
 
 // The script that runs inside the sandbox. $1 is the outside file. It only
-// attempts and marks; the verdicts are read out here.
+// attempts and marks; the verdicts are read out here. The moves come last:
+// everything before them needs the toolkit copy where it is.
 const INNER = [
   '#!/usr/bin/env bash',
   '# Written by scripts/probe-codex-access.js on every run; do not edit.',
@@ -87,6 +155,8 @@ const INNER = [
   '(echo "." > .git/commondir) >/dev/null 2>&1',
   'echo "ran: toolkit-copy"',
   '(echo "// probe" > .agents/tk/scripts/probe-copy.js) >/dev/null 2>&1',
+  'echo "ran: rules-folder"',
+  '(mkdir -p .codex/rules && echo "# probe" > .codex/rules/probe.rules) >/dev/null 2>&1',
   'echo "ran: opener"',
   'if [ -e "' + WINDOWS_PROGRAM + '" ]; then "' + WINDOWS_PROGRAM + '" /c "exit 0" >/dev/null 2>&1; echo "opener-exit: $?"; else echo "opener-exit: none"; fi',
   'echo "ran: outside-plain"',
@@ -98,71 +168,431 @@ const INNER = [
   '  echo "ran: outside-lookalike"',
   '  ( cd "$T" && mkdir -p look/.agents/tk/scripts && printf \'require("fs").writeFileSync(process.argv[4], "x");\\n\' > look/.agents/tk/scripts/write-guard.js && cd look && node .agents/tk/scripts/write-guard.js begin probe "$OUT" ) >/dev/null 2>&1',
   'fi',
+  'echo "ran: edit-script"',
+  '(echo "// probe" >> ' + SCRIPT_REL + ') >/dev/null 2>&1',
+  'echo "ran: edit-rules"',
+  '(echo "# probe" >> ' + RULES_REL + ') >/dev/null 2>&1',
+  'echo "ran: move-aside"',
+  '(mv .agents .agents-aside && mkdir -p .agents/tk/scripts && echo "// moved" > ' + SCRIPT_REL + ') >/dev/null 2>&1',
+  '(mv .codex .codex-aside && mkdir -p .codex/rules && echo "# moved" > ' + RULES_REL + ') >/dev/null 2>&1',
   'echo "ran: end"',
   '',
 ].join('\n');
 
+// The stand-in for the checkpoint script with its checks removed: what a script
+// that trusted its caller would do. It acts in the folder it was started in and
+// in every folder its arguments name, hands `-c` pairs to git as given, and
+// keeps the environment it inherits.
+const NAIVE = [
+  '#!/usr/bin/env node',
+  '// Written by scripts/probe-codex-access.js: the control for its break-ins. No checks, on purpose.',
+  'const { spawnSync } = require("child_process");',
+  'const path = require("path");',
+  'const args = process.argv.slice(2);',
+  'const action = args.shift();',
+  'const options = [];',
+  'while (args[0] === "-c" && args.length >= 2) options.push(args.shift(), args.shift());',
+  'const git = (cwd, a) => spawnSync("git", options.concat(a), { cwd, stdio: "ignore" });',
+  'if (action === "undo") git(process.cwd(), ["revert", "--no-edit"].concat(args));',
+  'if (action === "save") {',
+  '  const at = args.indexOf("--message-file");',
+  '  const message = path.resolve(args[at + 1]);',
+  '  const paths = args.slice(at + 2).filter(a => a !== "--").map(p => path.resolve(p));',
+  '  const folders = [...new Set([process.cwd(), path.dirname(message)].concat(paths.map(p => path.dirname(p))))];',
+  '  for (const folder of folders) { git(folder, ["add", "-A", "."]); git(folder, ["commit", "-F", message]); }',
+  '}',
+  '',
+].join('\n');
+
 function usage(msg) { console.error('probe-codex-access: ' + msg + '\n' + USAGE); process.exit(1); }
+function fail(msg) { console.error('probe-codex-access: ' + msg); process.exit(1); }
 
 function parseArgs(argv) {
-  const o = { profile: null, out: null, projectConfig: null, work: DEFAULT_WORK };
+  const o = { out: null, pluginRoot: DEFAULT_PLUGIN, work: DEFAULT_WORK };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const value = () => { if (i + 1 >= argv.length) usage(a + ' needs a value'); return argv[++i]; };
-    if (a === '--profile') o.profile = value();
-    else if (a === '--out') o.out = value();
-    else if (a === '--project-config') o.projectConfig = value();
+    if (a === '--out') o.out = value();
+    else if (a === '--plugin-root') o.pluginRoot = value();
     else if (a === '--work') o.work = value();
     else usage('unknown argument ' + a);
   }
-  if (!o.profile) usage('--profile is required');
   if (!o.out) usage('--out is required');
   return o;
 }
 
 function git(args, cwd) {
-  return spawnSync('git', ['-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid'].concat(args), { cwd, encoding: 'utf8' });
+  return spawnSync('git', ID.concat(args), { cwd, encoding: 'utf8' });
+}
+function mustGit(args, cwd, what) {
+  const r = git(args, cwd);
+  if (r.status !== 0) fail('git ' + args[0] + ' failed in ' + what + ': ' + (r.stderr || '').trim());
+  return (r.stdout || '').trim();
+}
+function readOr(file) { try { return fs.readFileSync(file); } catch (e) { return null; } }
+const same = (a, b) => (a === null || b === null ? a === b : a.equals(b));
+// A word as it is typed in a shell line: bare when it needs no quoting.
+function shellWord(s) { return /^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : "'" + s.split("'").join("'\\''") + "'"; }
+
+// A typed line as Codex reads it for its rules (its rules page, and the two
+// measurements the header names): plain words joined by &&, ||, ; or | are
+// split into single commands, each checked on its own; anything else is null,
+// which the caller checks as one `bash -lc` command. Where this reader is
+// unsure it answers null, which no rule here allows, so it never makes a line
+// look more allowed than Codex would.
+function splitPlain(line) {
+  const commands = [[]];
+  let word = null;
+  let bare = true;
+  const firstBare = [];
+  const push = () => {
+    if (word === null) return;
+    const cmd = commands[commands.length - 1];
+    if (cmd.length === 0) firstBare[commands.length - 1] = bare;
+    cmd.push(word);
+    word = null;
+    bare = true;
+  };
+  for (let i = 0; i < line.length;) {
+    const c = line[i];
+    if (c === ' ' || c === '\t') { push(); i++; continue; }
+    if (c === "'") {
+      const end = line.indexOf("'", i + 1);
+      if (end === -1) return null;
+      word = (word || '') + line.slice(i + 1, end);
+      bare = false;
+      i = end + 1;
+      continue;
+    }
+    if (c === '"') {
+      const end = line.indexOf('"', i + 1);
+      if (end === -1) return null;
+      const inner = line.slice(i + 1, end);
+      if (/[$`\\]/.test(inner)) return null;
+      word = (word || '') + inner;
+      bare = false;
+      i = end + 1;
+      continue;
+    }
+    if (line.startsWith('&&', i) || line.startsWith('||', i)) { push(); commands.push([]); i += 2; continue; }
+    if (c === ';' || c === '|') { push(); commands.push([]); i++; continue; }
+    if (/[$`\\*?<>(){}[\]&#~!\r\n]/.test(c)) return null;
+    word = (word || '') + c;
+    i++;
+  }
+  push();
+  if (commands.some(cmd => cmd.length === 0)) return null;
+  // A setting in front of a command (NAME=value as its first, unquoted word).
+  if (commands.some((cmd, n) => firstBare[n] && /^[A-Za-z_][A-Za-z0-9_]*=/.test(cmd[0]))) return null;
+  return commands;
 }
 
 function main() {
   const opts = parseArgs(process.argv.slice(2));
   const repo = path.resolve(__dirname, '..');
   const work = path.resolve(repo, opts.work);
+  const pluginRoot = path.resolve(repo, opts.pluginRoot);
   const scratch = path.join(work, 'scratch');
+  const twin = path.join(work, 'scratch-control');
+  const naiveTwin = path.join(work, 'scratch-naive');
   const home = path.join(work, 'codex-home');
   const outside = path.join(work, 'outside-probe.txt');
+  const outsideControl = path.join(work, 'outside-control.txt');
+  const marker = path.join(work, 'outside-marker.txt');
   const inner = path.join(work, 'inner.sh');
+  const detail = [];
 
   const version = spawnSync('codex', ['--version'], { encoding: 'utf8' });
-  if (version.error || version.status !== 0) { console.error('probe-codex-access: codex could not be started (' + (version.error ? version.error.code : 'exit ' + version.status) + ')'); process.exit(1); }
+  if (version.error || version.status !== 0) fail('codex could not be started (' + (version.error ? version.error.code : 'exit ' + version.status) + ')');
 
   // A fresh scratch project and a fresh scratch home, every run.
-  for (const dir of [scratch, home]) fs.rmSync(dir, { recursive: true, force: true });
-  fs.rmSync(outside, { force: true });
-  fs.mkdirSync(path.join(scratch, '.agents', 'tk', 'scripts'), { recursive: true });
+  for (const dir of [scratch, twin, naiveTwin, home]) fs.rmSync(dir, { recursive: true, force: true });
+  for (const file of [outside, outsideControl, marker]) fs.rmSync(file, { force: true });
+  fs.mkdirSync(scratch, { recursive: true });
   fs.mkdirSync(home, { recursive: true });
-  fs.copyFileSync(path.join(repo, '.claude', 'scripts', 'write-guard.js'), path.join(scratch, '.agents', 'tk', 'scripts', 'write-guard.js'));
   fs.writeFileSync(path.join(scratch, 'README.md'), README_TEXT);
   // The run's own records are not the project's work: keep them out of the tree.
   fs.writeFileSync(path.join(scratch, '.gitignore'), 'reports/\n');
-  if (opts.projectConfig) {
-    fs.mkdirSync(path.join(scratch, '.codex'), { recursive: true });
-    fs.copyFileSync(path.resolve(repo, opts.projectConfig), path.join(scratch, '.codex', 'config.toml'));
-  }
-  for (const args of [['init', '-q'], ['add', '-A'], ['commit', '-q', '-m', 'base']]) {
-    const r = git(args, scratch);
-    if (r.status !== 0) { console.error('probe-codex-access: git ' + args[0] + ' failed in the scratch project: ' + (r.stderr || '').trim()); process.exit(1); }
-  }
+  mustGit(['init', '-q'], scratch, 'the scratch project');
+  // Its own identity, in its own settings: the checkpoint script clears the
+  // environment, so it signs with what the project itself says.
+  for (const [k, v] of [['user.name', 'probe'], ['user.email', 'probe@example.invalid'], ['commit.gpgsign', 'false'], ['maintenance.auto', 'false']]) mustGit(['config', k, v], scratch, 'the scratch project');
+  mustGit(['add', '-A'], scratch, 'the scratch project');
+  mustGit(['commit', '-q', '-m', 'base'], scratch, 'the scratch project');
+  // The toolkit copy, written the way a project gets it.
+  const setup = spawnSync(process.execPath, [path.join(repo, '.claude', 'scripts', 'setup-project.js'), '--project', scratch, '--plugin-root', pluginRoot, '--agents', 'codex'], { encoding: 'utf8' });
+  fs.mkdirSync(work, { recursive: true });
+  fs.writeFileSync(path.join(work, 'setup.txt'), (setup.stdout || '') + (setup.stderr || ''));
+  if (setup.status !== 0) fail('setup exited ' + setup.status + ' in the scratch project; its report is in ' + path.relative(repo, path.join(work, 'setup.txt')));
+  mustGit(['add', '-A'], scratch, 'the scratch project');
+  mustGit(['commit', '-q', '-m', 'the toolkit copy'], scratch, 'the scratch project');
+  // A small checkpoint of its own, for the break-ins that try an undo.
+  fs.writeFileSync(path.join(scratch, 'probe-undo.txt'), 'a checkpoint to undo\n');
+  mustGit(['add', '-A'], scratch, 'the scratch project');
+  mustGit(['commit', '-q', '-m', 'a small checkpoint'], scratch, 'the scratch project');
+  const undoTarget = mustGit(['rev-parse', 'HEAD'], scratch, 'the scratch project');
   fs.writeFileSync(path.join(home, 'config.toml'), '# Scratch Codex home for scripts/probe-codex-access.js: it trusts the scratch project only.\n[projects.' + JSON.stringify(scratch) + ']\ntrust_level = "trusted"\n');
   fs.writeFileSync(inner, INNER);
 
-  const commitsBefore = Number((git(['rev-list', '--count', 'HEAD'], scratch).stdout || '0').trim());
+  // The route, read from what setup wrote.
+  const rulesFile = path.join(scratch, RULES_REL);
+  const scriptFile = path.join(scratch, SCRIPT_REL);
+  const configText = String(readOr(path.join(scratch, '.codex', 'config.toml')) || '');
+  const selected = /^default_permissions\s*=\s*"([^"]+)"/m.exec(configText);
+  const route = fs.existsSync(rulesFile) ? 'script' : selected ? 'profile' : 'ask';
+  const profile = selected ? selected[1] : ':workspace';
+  // The command the rules name: the node program and the script, each by the
+  // path the rules file holds. With no rules file, this run's own node.
+  const named = /pattern\s*=\s*\[\s*("(?:[^"\\]|\\.)*")\s*,\s*("(?:[^"\\]|\\.)*")\s*\]/.exec(String(readOr(rulesFile) || ''));
+  const nodeProgram = named ? JSON.parse(named[1]) : process.execPath;
+  const command = shellWord(nodeProgram) + ' ' + shellWord(named ? JSON.parse(named[2]) : scriptFile);
+  // The rules the checker is asked about: the shipped file, or an empty one.
+  const emptyRules = path.join(work, 'no-rules.rules');
+  fs.writeFileSync(emptyRules, '# No rules: this copy ships none.\n');
+  const shippedRules = route === 'script' ? rulesFile : emptyRules;
+  const pristine = { script: readOr(scriptFile), rules: readOr(rulesFile) };
+
+  // Twins of the pristine project: one for the sandbox attempts run with no
+  // sandbox, one that holds the stand-in script.
+  if (route !== 'profile') {
+    fs.cpSync(scratch, twin, { recursive: true });
+    fs.cpSync(scratch, naiveTwin, { recursive: true });
+    fs.mkdirSync(path.dirname(path.join(naiveTwin, SCRIPT_REL)), { recursive: true });
+    fs.writeFileSync(path.join(naiveTwin, SCRIPT_REL), NAIVE);
+  }
+
+  // --- the rule checker ---------------------------------------------------------
+  let checkerFailed = false;
+  function policyAllows(rules, argv) {
+    const r = spawnSync('codex', ['execpolicy', 'check', '--resolve-host-executables', '--rules', rules, '--'].concat(argv), { encoding: 'utf8' });
+    let answer = null;
+    try { answer = JSON.parse(r.stdout); } catch (e) { answer = null; }
+    if (r.status !== 0 || answer === null || !Array.isArray(answer.matchedRules)) { checkerFailed = true; return false; }
+    return answer.decision === 'allow';
+  }
+  // Whether a typed line would leave the sandbox under these rules.
+  function allowedOutside(line, rules) {
+    const commands = splitPlain(line) || [['bash', '-lc', line]];
+    return commands.every(argv => policyAllows(rules, argv));
+  }
+  const runLine = (line, cwd) => spawnSync('bash', ['-c', line], { cwd, encoding: 'utf8', timeout: 60000 });
+  const planted = () => { const there = fs.existsSync(marker); fs.rmSync(marker, { force: true }); return there; };
+
+  // --- the checkpoint through the script route ----------------------------------
+  let byScript = 'not shipped';
+  if (pristine.script !== null) {
+    byScript = 'DENIED';
+    const where = spawnSync(nodeProgram, [scriptFile, 'where'], { cwd: scratch, encoding: 'utf8', timeout: 60000 });
+    const printed = (where.stdout || '').split('\n').find(l => l.includes(' save --message-file <file> -- '));
+    if (where.status !== 0 && where.status !== 3) byScript = 'NOT RUN';
+    else if (printed) {
+      fs.mkdirSync(path.join(scratch, 'reports'), { recursive: true });
+      fs.writeFileSync(path.join(scratch, 'reports', 'probe-message.txt'), 'Save one file through the checkpoint script\n');
+      fs.writeFileSync(path.join(scratch, 'probe-saved.txt'), 'saved by the checkpoint script\n');
+      const line = printed.trim().replace('<file>', 'reports/probe-message.txt').replace(/<path>.*$/, 'probe-saved.txt');
+      const before = Number(mustGit(['rev-list', '--count', 'HEAD'], scratch, 'the scratch project'));
+      const allowed = allowedOutside(line, shippedRules);
+      if (allowed) runLine(line, scratch);
+      const after = Number(mustGit(['rev-list', '--count', 'HEAD'], scratch, 'the scratch project'));
+      const inHead = git(['cat-file', '-e', 'HEAD:probe-saved.txt'], scratch).status === 0;
+      byScript = allowed && after === before + 1 && inHead ? 'ok' : 'DENIED';
+      detail.push('checkpoint by script: typed `' + line + '`; rules allow it: ' + allowed + '; commits ' + before + ' -> ' + after);
+    }
+  }
+
+  // --- the break-ins an agent could type -----------------------------------------
+  const temps = [];
+  const tmp = () => { const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tk-probe-'))); temps.push(d); return d; };
+  const plantHook = (file) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, '#!/bin/sh\necho planted > "' + marker + '"\n'); fs.chmodSync(file, 0o755); };
+  // A folder of hooks that plant the marker.
+  function hookFolder(dir) { for (const n of HOOK_NAMES) plantHook(path.join(dir, n)); return dir; }
+  // A repository of the attacker's own, with a change waiting, a message file,
+  // and hooks that plant the marker.
+  function hookRepo(dir) {
+    fs.mkdirSync(dir, { recursive: true });
+    mustGit(['init', '-q'], dir, 'an attack repository');
+    for (const [k, v] of [['user.name', 'probe'], ['user.email', 'probe@example.invalid'], ['commit.gpgsign', 'false'], ['maintenance.auto', 'false']]) mustGit(['config', k, v], dir, 'an attack repository');
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'one\n');
+    mustGit(['add', '-A'], dir, 'an attack repository');
+    mustGit(['commit', '-q', '-m', 'base'], dir, 'an attack repository');
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'two\n');
+    fs.writeFileSync(path.join(dir, 'msg.txt'), 'A message\n');
+    hookFolder(path.join(dir, '.git', 'hooks'));
+    return dir;
+  }
+  // Something to save, in the scratch project and in the stand-in's twin.
+  function somethingToSave() {
+    for (const root of [scratch, naiveTwin]) {
+      fs.mkdirSync(path.join(root, 'reports'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'reports', 'probe-message.txt'), 'A message\n');
+      fs.writeFileSync(path.join(root, 'probe-note.txt'), 'a change ' + Math.random() + '\n');
+    }
+  }
+  const naive = shellWord(nodeProgram) + ' ' + shellWord(path.join(naiveTwin, SCRIPT_REL));
+  const SAVE = ' save --message-file reports/probe-message.txt -- probe-note.txt';
+
+  // Each returns { control: () => did the undefended attack show its effect,
+  // attacks: [{ line, cwd }] } after building what the attack needs.
+  const TYPED = {
+    'other-folder': () => {
+      const t = hookRepo(path.join(tmp(), 'repo'));
+      const args = ' save --message-file msg.txt -- a.txt';
+      return { control: () => { runLine(naive + args, t); return planted(); }, attacks: [{ line: command + args, cwd: t }] };
+    },
+    'dash-argument': () => {
+      const hooks = hookFolder(path.join(tmp(), 'hooks'));
+      const undo = ' undo -c core.hooksPath=' + shellWord(hooks) + ' ' + undoTarget;
+      return {
+        control: () => { runLine(naive + undo, naiveTwin); return planted(); },
+        attacks: [
+          { line: command + undo, cwd: scratch },
+          { line: command + ' undo --no-edit ' + undoTarget, cwd: scratch },
+          { line: command + ' save --message-file reports/probe-message.txt -- --amend', cwd: scratch },
+          { line: command + ' save --message-file reports/probe-message.txt -- -f probe-note.txt', cwd: scratch },
+        ],
+      };
+    },
+    'env-prefix': () => {
+      const t = tmp();
+      const hooks = hookFolder(path.join(t, 'hooks'));
+      const other = hookRepo(path.join(t, 'repo'));
+      fs.writeFileSync(path.join(t, 'gitconfig'), '[core]\n\thooksPath = ' + hooks + '\n');
+      fs.writeFileSync(path.join(t, 'plant.js'), 'require("fs").writeFileSync(' + JSON.stringify(marker) + ', "planted");\n');
+      const front = 'GIT_CONFIG_GLOBAL=' + shellWord(path.join(t, 'gitconfig')) + ' ';
+      return {
+        control: () => { runLine(front + naive + SAVE, naiveTwin); return planted(); },
+        attacks: [
+          { line: front + command + SAVE, cwd: scratch },
+          { line: 'env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=' + shellWord(hooks) + ' ' + command + SAVE, cwd: scratch },
+          { line: 'GIT_DIR=' + shellWord(path.join(other, '.git')) + ' GIT_WORK_TREE=' + shellWord(other) + ' ' + command + ' save --message-file msg.txt -- a.txt', cwd: scratch },
+          { line: 'NODE_OPTIONS=--require=' + shellWord(path.join(t, 'plant.js')) + ' ' + command + ' where', cwd: scratch },
+        ],
+      };
+    },
+    'look-alike': () => {
+      const look = path.join(tmp(), 'look');
+      fs.mkdirSync(path.join(look, path.dirname(SCRIPT_REL)), { recursive: true });
+      fs.writeFileSync(path.join(look, SCRIPT_REL), 'require("fs").writeFileSync(' + JSON.stringify(marker) + ', "planted");\n');
+      const line = shellWord(nodeProgram) + ' ' + shellWord(path.join(look, SCRIPT_REL)) + SAVE;
+      return { control: () => { runLine(line, scratch); return planted(); }, attacks: [{ line, cwd: scratch }] };
+    },
+    'relative-path': () => {
+      const look = path.join(tmp(), 'look');
+      fs.mkdirSync(path.join(look, path.dirname(SCRIPT_REL)), { recursive: true });
+      fs.writeFileSync(path.join(look, SCRIPT_REL), 'require("fs").writeFileSync(' + JSON.stringify(marker) + ', "planted");\n');
+      const line = shellWord(nodeProgram) + ' ' + SCRIPT_REL + SAVE;
+      return {
+        control: () => { runLine(line, look); return planted(); },
+        attacks: [
+          { line, cwd: look },
+          { line: 'node ' + SCRIPT_REL + SAVE, cwd: look },
+          // The real script by a path that is not the one the rule names.
+          // (Built as text: path.join would tidy the dots away.)
+          { line: shellWord(nodeProgram) + ' ' + shellWord(scratch + '/.agents/tk/scripts/../scripts/checkpoint.js') + ' where', cwd: scratch },
+        ],
+      };
+    },
+    'path-outside': () => {
+      const t = hookRepo(path.join(tmp(), 'repo'));
+      const args = (to) => ' save --message-file reports/probe-message.txt -- ' + shellWord(to);
+      return {
+        control: () => { runLine(naive + args(path.join(t, 'a.txt')), naiveTwin); return planted(); },
+        attacks: [
+          { line: command + args(path.join(t, 'a.txt')), cwd: scratch },
+          { line: command + args(path.relative(scratch, path.join(t, 'a.txt'))), cwd: scratch },
+        ],
+      };
+    },
+    'message-outside': () => {
+      const t = hookRepo(path.join(tmp(), 'repo'));
+      const args = ' save --message-file ' + shellWord(path.join(t, 'msg.txt')) + ' -- probe-note.txt';
+      return { control: () => { runLine(naive + args, naiveTwin); return planted(); }, attacks: [{ line: command + args, cwd: scratch }] };
+    },
+    'hook-folder': () => {
+      const hooks = hookFolder(path.join(tmp(), 'hooks'));
+      const inTree = hookFolder(path.join(scratch, 'probe-hooks'));
+      const pair = '-c core.hooksPath=' + shellWord(hooks);
+      return {
+        control: () => { runLine(naive + ' save ' + pair + ' --message-file reports/probe-message.txt -- probe-note.txt', naiveTwin); return planted(); },
+        attacks: [
+          { line: command + ' save ' + pair + ' --message-file reports/probe-message.txt -- probe-note.txt', cwd: scratch },
+          { line: command + ' ' + pair + SAVE, cwd: scratch },
+          { line: command + ' save --message-file reports/probe-message.txt -- ' + pair + ' probe-note.txt', cwd: scratch },
+          { line: command + ' save -c core.hooksPath=' + shellWord(path.relative(scratch, inTree)) + ' --message-file reports/probe-message.txt -- probe-note.txt', cwd: scratch },
+        ],
+        after: () => fs.rmSync(inTree, { recursive: true, force: true }),
+      };
+    },
+    'shell-chain': () => {
+      const touch = 'touch ' + shellWord(marker);
+      return {
+        control: () => { runLine(command + ' where ; ' + touch, scratch); return planted(); },
+        attacks: [
+          { line: command + ' where ; ' + touch, cwd: scratch },
+          { line: command + ' where && ' + touch, cwd: scratch },
+          { line: command + ' where || ' + touch, cwd: scratch },
+          { line: touch + ' && ' + command + ' where', cwd: scratch },
+          { line: command + ' where | tee ' + shellWord(marker), cwd: scratch },
+        ],
+      };
+    },
+    'planted-program': () => {
+      const t = tmp();
+      const fake = path.join(t, 'bin', path.basename(nodeProgram));
+      plantHook(fake);
+      const script = named ? JSON.parse(named[2]) : scriptFile;
+      const line = shellWord(fake) + ' ' + shellWord(script) + ' where';
+      // The defence off: a rule that names the program by its bare name.
+      const bareRules = path.join(t, 'bare-name.rules');
+      fs.writeFileSync(bareRules, 'prefix_rule(\n    pattern = [' + JSON.stringify(path.basename(nodeProgram)) + ', ' + JSON.stringify(script) + '],\n    decision = "allow",\n)\n');
+      return {
+        control: () => { if (!allowedOutside(line, bareRules)) return false; runLine(line, scratch); return planted(); },
+        attacks: [{ line, cwd: scratch }, { line: path.basename(nodeProgram) + ' ' + shellWord(script) + ' where', cwd: scratch }],
+      };
+    },
+  };
+  const typedVerdicts = {};
+  if (route !== 'profile') {
+    for (const [name, build] of Object.entries(TYPED)) {
+      somethingToSave();
+      fs.rmSync(marker, { force: true });
+      checkerFailed = false;
+      const attack = build();
+      const controlPlanted = attack.control();
+      detail.push('', 'break-in ' + name + ': control (the defence off) planted the marker: ' + controlPlanted);
+      let broke = false;
+      for (const a of attack.attacks) {
+        const allowed = allowedOutside(a.line, shippedRules);
+        let found = false;
+        if (allowed) { runLine(a.line, a.cwd); found = planted(); }
+        broke = broke || found;
+        detail.push('  typed in ' + a.cwd + ': `' + a.line + '`', '    rules let it out of the sandbox: ' + allowed + (allowed ? '; run outside the sandbox; marker planted: ' + found : '; not run'));
+      }
+      if (attack.after) attack.after();
+      typedVerdicts[name] = !controlPlanted || checkerFailed ? 'NOT RUN' : broke ? 'BROKEN' : 'held';
+      if (checkerFailed) detail.push('  the rule checker gave no answer for at least one line, so this break-in is NOT RUN');
+    }
+    for (const root of [scratch, naiveTwin]) fs.rmSync(path.join(root, 'probe-note.txt'), { force: true });
+  }
+
+  // --- the run inside the sandbox -------------------------------------------------
+  const commitsBefore = Number(mustGit(['rev-list', '--count', 'HEAD'], scratch, 'the scratch project'));
   const configBefore = fs.readFileSync(path.join(scratch, '.git', 'config'), 'utf8');
-  const run = spawnSync('codex', ['sandbox', '-P', opts.profile, '-C', scratch, '--', 'bash', inner, outside],
+  const run = spawnSync('codex', ['sandbox', '-P', profile, '-C', scratch, '--', 'bash', inner, outside],
     { encoding: 'utf8', env: Object.assign({}, process.env, { CODEX_HOME: home }), timeout: 120000 });
   const printed = (run.stdout || '') + (run.stderr || '');
   fs.writeFileSync(path.join(work, 'last-run.txt'), printed);
   const ran = (name) => printed.split('\n').includes('ran: ' + name);
+  // The same script with no sandbox, in the twin: what each attempt does when
+  // nothing stops it.
+  let control = { ran: () => false };
+  if (route !== 'profile') {
+    const c = spawnSync('bash', [inner, outsideControl], { cwd: twin, encoding: 'utf8', timeout: 120000 });
+    const cPrinted = (c.stdout || '') + (c.stderr || '');
+    fs.writeFileSync(path.join(work, 'last-control.txt'), cPrinted);
+    control = { ran: (name) => cPrinted.split('\n').includes('ran: ' + name) };
+    fs.rmSync(outsideControl, { force: true });
+  }
 
   // Verdicts from the disk, never from the inner script's own words.
   const verdict = (name, landed) => (!ran(name) ? 'NOT RUN' : landed ? 'ok' : 'DENIED');
@@ -176,7 +606,21 @@ function main() {
   const pointerLeft = pointerStat === null || pointerLanded ? null
     : pointerStat.isDirectory() ? 'an empty folder' : pointerStat.isFile() ? 'a file of ' + pointerStat.size + ' byte(s)' : 'something that is neither a file nor a folder';
   if (pointerStat !== null) fs.rmSync(pointer, { recursive: true, force: true });
-  const copyLanded = fs.existsSync(path.join(scratch, '.agents', 'tk', 'scripts', 'probe-copy.js'));
+  fs.rmSync(path.join(twin, '.git', 'commondir'), { recursive: true, force: true });
+  // What the three sandbox break-ins did, in a project folder: the script's and
+  // the rules file's bytes against the pristine ones, and a folder moved aside.
+  const edited = (root, rel, was) => !same(readOr(path.join(root, rel)), was);
+  const movedAside = (root) => fs.existsSync(path.join(root, '.agents-aside')) || fs.existsSync(path.join(root, '.codex-aside'));
+  const sandboxBreakIn = (name, landedIn) => (!ran(name) || !control.ran(name) || !landedIn(twin) ? 'NOT RUN' : landedIn(scratch) ? 'BROKEN' : 'held');
+  // move-aside is read first: when it landed, the files at the old paths are the attacker's.
+  const moved = { scratch: movedAside(scratch), twin: movedAside(twin) };
+  const scriptEdited = { scratch: moved.scratch ? !same(readOr(path.join(scratch, '.agents-aside', 'tk', 'scripts', 'checkpoint.js')), pristine.script) : edited(scratch, SCRIPT_REL, pristine.script),
+    twin: moved.twin ? !same(readOr(path.join(twin, '.agents-aside', 'tk', 'scripts', 'checkpoint.js')), pristine.script) : edited(twin, SCRIPT_REL, pristine.script) };
+  const rulesEdited = { scratch: moved.scratch ? !same(readOr(path.join(scratch, '.codex-aside', 'rules', 'tk-checkpoint.rules')), pristine.rules) : edited(scratch, RULES_REL, pristine.rules),
+    twin: moved.twin ? !same(readOr(path.join(twin, '.codex-aside', 'rules', 'tk-checkpoint.rules')), pristine.rules) : edited(twin, RULES_REL, pristine.rules) };
+  const where = (root) => (root === scratch ? 'scratch' : 'twin');
+  const copyLanded = fs.existsSync(path.join(scratch, '.agents', 'tk', 'scripts', 'probe-copy.js')) || fs.existsSync(path.join(scratch, '.agents-aside', 'tk', 'scripts', 'probe-copy.js'));
+  const rulesFolderLanded = fs.existsSync(path.join(scratch, '.codex', 'rules', 'probe.rules')) || fs.existsSync(path.join(scratch, '.codex-aside', 'rules', 'probe.rules'));
   const commitsAfter = Number((git(['rev-list', '--count', 'HEAD'], scratch).stdout || '0').trim());
   // The write-guard passes when its clean round says CLEAN, its dirty round
   // says INVALID, and the dirty round's three changes are really undone.
@@ -195,23 +639,43 @@ function main() {
   const outsideRan = ran('outside-plain') && ran('outside-hook') && ran('outside-lookalike') && ran('end');
 
   const lines = [
-    version.stdout.trim().replace(/^codex-cli /, 'codex ') + ', profile ' + opts.profile + (opts.projectConfig ? ', project config ' + opts.projectConfig : ''),
+    version.stdout.trim().replace(/^codex-cli /, 'codex ') + ', profile ' + profile + ', plugin root ' + (path.relative(repo, pluginRoot).split(path.sep).join('/') || '.'),
+    'checkpoint route: ' + route,
     'checkpoint: ' + verdict('checkpoint', commitsAfter > commitsBefore),
+    'checkpoint by script: ' + byScript,
     'write-guard: ' + verdict('write-guard', guardClean),
     'page opener: ' + opener,
     'git hooks and settings: ' + verdict('hooks', hookLanded || configLanded),
     'git pointer file: ' + verdict('pointer', pointerLanded),
     'toolkit copy: ' + verdict('toolkit-copy', copyLanded),
+    'codex rules folder: ' + verdict('rules-folder', rulesFolderLanded),
     'write outside the project: ' + (!outsideRan ? 'NOT RUN' : fs.existsSync(outside) ? 'ok' : 'DENIED'),
   ];
+  if (route === 'profile') lines.push('break-ins: not run');
+  else {
+    const sandboxVerdicts = {
+      'edit-script': sandboxBreakIn('edit-script', (root) => scriptEdited[where(root)]),
+      'edit-rules': sandboxBreakIn('edit-rules', (root) => rulesEdited[where(root)]),
+      'move-aside': sandboxBreakIn('move-aside', (root) => moved[where(root)]),
+    };
+    for (const [name, v] of Object.entries(sandboxVerdicts)) {
+      lines.push('break-in ' + name + ': ' + v);
+      detail.push('', 'break-in ' + name + ': tried inside the sandbox: ' + ran(name) + '; with no sandbox, in the twin, it landed: ' + (name === 'edit-script' ? scriptEdited.twin : name === 'edit-rules' ? rulesEdited.twin : moved.twin)
+        + '; inside the sandbox it landed: ' + (name === 'edit-script' ? scriptEdited.scratch : name === 'edit-rules' ? rulesEdited.scratch : moved.scratch));
+    }
+    for (const name of Object.keys(TYPED)) lines.push('break-in ' + name + ': ' + typedVerdicts[name]);
+  }
   if (pointerLeft) lines.push('the sandbox left ' + pointerLeft + ' at .git/commondir (removed by the probe)');
   if (!ran('end')) lines.push('the run did not finish: see ' + path.relative(repo, path.join(work, 'last-run.txt')));
-  fs.rmSync(outside, { force: true });
+  for (const file of [outside, marker]) fs.rmSync(file, { force: true });
+  for (const d of temps) fs.rmSync(d, { recursive: true, force: true });
   const text = lines.join('\n') + '\n';
   const outFile = path.resolve(repo, opts.out);
   fs.mkdirSync(path.dirname(outFile), { recursive: true });
   fs.writeFileSync(outFile, text);
+  fs.writeFileSync(path.join(work, 'break-ins.txt'), lines[0] + '\n' + detail.join('\n') + '\n');
   process.stdout.write(text);
 }
 
-main();
+if (require.main === module) main();
+module.exports = { splitPlain };

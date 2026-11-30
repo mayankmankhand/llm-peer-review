@@ -1,0 +1,252 @@
+#!/usr/bin/env node
+'use strict';
+// test-probe-codex-access.js - assertions for the verdict logic of
+// scripts/probe-codex-access.js (issue #314), the maintainer's test of what
+// Codex's sandbox and rules let the toolkit do.
+//
+// The real probe needs the codex program. Here a stand-in takes its place, a
+// small script named `codex` put first on PATH, so the suite runs anywhere and
+// spends nothing: its `sandbox` either runs the command with no sandbox at all
+// or never starts it, and its `execpolicy check` answers from the rules file's
+// own pattern (the way Codex does: a full program path also matches a rule's
+// bare name), allows everything, or prints nothing a parser can read. What is
+// under test is how the probe turns what it finds on disk into its lines: a
+// control that shows no effect is NOT RUN and never held, a planted marker is
+// BROKEN, and the route is read from the files setup wrote.
+//
+// Every run builds its scratch project under the temp folder from plugin/, or
+// from a copy of it with the checkpoint route taken out. Dependency-free, one
+// line per check, every failure detail kept to one line.
+//
+//   node scripts/test-probe-codex-access.js
+//
+// Exit codes: 0 every check passed, 1 at least one check failed.
+
+const { spawnSync } = require('child_process');
+const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+if (process.platform === 'win32') {
+  console.log('skipped on Windows: the stand-in for codex is a script with a shebang line, and the probe is run on Linux and WSL only');
+  process.exit(0);
+}
+
+const REPO = path.resolve(__dirname, '..');
+const PROBE = path.join(__dirname, 'probe-codex-access.js');
+const PLUGIN = path.join(REPO, 'plugin');
+
+const tempPaths = [];
+function tmpDir(prefix) {
+  const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+  tempPaths.push(d);
+  return d;
+}
+process.on('exit', () => {
+  for (const p of tempPaths) { try { fs.rmSync(p, { recursive: true, force: true }); } catch (e) { /* best effort */ } }
+});
+process.on('SIGINT', () => process.exit(130));
+process.on('SIGTERM', () => process.exit(143));
+
+let passed = 0;
+const failures = [];
+const oneLine = (s) => String(s).replace(/\s+/g, ' ').trim().slice(0, 400);
+function check(name, condition, detail) {
+  if (condition) { passed++; console.log('  ok  ' + name); }
+  else { failures.push(name + (detail ? ' - ' + oneLine(detail) : '')); console.log('  FAIL ' + name + (detail ? ' - ' + oneLine(detail) : '')); }
+}
+
+// --- the stand-in for the codex program -----------------------------------------
+const STANDIN = [
+  '#!/usr/bin/env node',
+  '// A stand-in for the codex program, written by scripts/test-probe-codex-access.js.',
+  'const fs = require("fs");',
+  'const path = require("path");',
+  'const { spawnSync } = require("child_process");',
+  'const args = process.argv.slice(2);',
+  'if (args[0] === "--version") { console.log("codex-cli 0.0.0-standin"); process.exit(0); }',
+  'if (args[0] === "sandbox") {',
+  '  // closed: the command is never started. open: it runs with no sandbox at all.',
+  '  if (process.env.STANDIN_SANDBOX !== "open") process.exit(0);',
+  '  const at = args.indexOf("--");',
+  '  const r = spawnSync(args[at + 1], args.slice(at + 2), { cwd: args[args.indexOf("-C") + 1], stdio: "inherit" });',
+  '  process.exit(r.status === null ? 1 : r.status);',
+  '}',
+  'if (args[0] === "execpolicy" && args[1] === "check") {',
+  '  if (process.env.STANDIN_POLICY === "broken") { console.log("no answer"); process.exit(0); }',
+  '  const argv = args.slice(args.indexOf("--") + 1);',
+  '  let allow = process.env.STANDIN_POLICY === "allow";',
+  '  const rules = fs.readFileSync(args[args.indexOf("--rules") + 1], "utf8");',
+  '  const re = /pattern\\s*=\\s*\\[([^\\]]*)\\]/g;',
+  '  for (let m = re.exec(rules); !allow && m; m = re.exec(rules)) {',
+  '    const pattern = JSON.parse("[" + m[1] + "]");',
+  '    // A full program path also matches a rule that names the program by its bare name.',
+  '    const first = argv[0] === pattern[0] || (!pattern[0].includes("/") && path.isAbsolute(argv[0] || "") && path.basename(argv[0]) === pattern[0]);',
+  '    if (first && pattern.slice(1).every((p, i) => argv[i + 1] === p)) allow = true;',
+  '  }',
+  '  console.log(JSON.stringify(allow ? { matchedRules: [{ prefixRuleMatch: { decision: "allow" } }], decision: "allow" } : { matchedRules: [] }));',
+  '  process.exit(0);',
+  '}',
+  'process.exit(2);',
+  '',
+].join('\n');
+const standinDir = tmpDir('probe-standin-');
+fs.writeFileSync(path.join(standinDir, 'codex'), STANDIN);
+fs.chmodSync(path.join(standinDir, 'codex'), 0o755);
+
+// The repository variables a parent git may export, cleared so every git the
+// probe starts reads the project it is started in.
+const BASE_ENV = {};
+for (const [k, v] of Object.entries(process.env)) if (!/^GIT_/.test(k)) BASE_ENV[k] = v;
+BASE_ENV.PATH = standinDir + path.delimiter + (process.env.PATH || '');
+
+// One probe run. Returns its lines, by what is before the colon.
+function probe(pluginRoot, env) {
+  const work = tmpDir('probe-work-');
+  const out = path.join(work, 'access.txt');
+  const r = spawnSync(process.execPath, [PROBE, '--out', out, '--plugin-root', pluginRoot, '--work', work], { env: Object.assign({}, BASE_ENV, env), encoding: 'utf8', timeout: 300000 });
+  const text = fs.existsSync(out) ? fs.readFileSync(out, 'utf8') : '';
+  const lines = {};
+  for (const l of text.split('\n')) { const at = l.indexOf(': '); if (at !== -1) lines[l.slice(0, at)] = l.slice(at + 2); }
+  return { status: r.status, text, lines, stderr: (r.stderr || '').trim(), work };
+}
+const sha = (t) => crypto.createHash('sha256').update(t).digest('hex');
+// A copy of plugin/ with the checkpoint route taken out of its layout: no rules
+// file and no script, and a settings file that either holds only the helper
+// cap (`ask`) or selects a permission profile, as issue #287 shipped (`profile`).
+function pluginWithout(kind) {
+  const root = tmpDir('probe-plugin-');
+  fs.cpSync(PLUGIN, root, { recursive: true });
+  const layout = path.join(root, 'agents-layout');
+  const manifestFile = path.join(layout, 'tk', 'manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+  for (const rel of Object.keys(manifest.files)) {
+    if (!rel.startsWith('codex/rules/') && rel !== 'tk/scripts/checkpoint.js') continue;
+    delete manifest.files[rel];
+    fs.rmSync(path.join(layout, rel), { force: true });
+  }
+  const config = kind === 'profile' ? 'default_permissions = "tk"\n\n[permissions.tk]\nextends = ":workspace"\n' : '[agents]\nmax_concurrent_threads_per_session = 32\n';
+  fs.mkdirSync(path.join(layout, 'codex'), { recursive: true });
+  fs.writeFileSync(path.join(layout, 'codex', 'config.toml'), config);
+  manifest.files['codex/config.toml'] = Object.assign({ path: '.codex/config.toml', tool: 'codex' }, kind === 'profile' ? { local: true } : {}, { sha256: sha(config) });
+  fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n');
+  return root;
+}
+const TYPED = ['other-folder', 'dash-argument', 'env-prefix', 'look-alike', 'relative-path', 'path-outside', 'message-outside', 'hook-folder', 'shell-chain', 'planted-program'];
+const SANDBOXED = ['edit-script', 'edit-rules', 'move-aside'];
+const breakIns = (r) => TYPED.concat(SANDBOXED).map(n => n + '=' + r.lines['break-in ' + n]).join(' ');
+
+console.log('\nthe sandbox test\'s own verdicts, with a stand-in for codex');
+
+// 1. A machine where git runs no hook at all (core.hooksPath handed in through
+//    the environment, which the stand-in script with no checks keeps): the
+//    controls that need a repository's own hook to plant the marker plant
+//    nothing, so those break-ins read NOT RUN, never held. The ones whose
+//    control needs no such hook still read held (two of them name their hooks
+//    folder on git's own command line, which wins over the environment), and
+//    the sandbox, which never started, reads NOT RUN too.
+{
+  const r = probe(PLUGIN, { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.hooksPath', GIT_CONFIG_VALUE_0: '/dev/null' });
+  const needHook = ['other-folder', 'env-prefix', 'path-outside', 'message-outside'];
+  check('314: a break-in whose control plants nothing reads NOT RUN',
+    r.status === 0 && r.lines['checkpoint route'] === 'script' && needHook.every(n => r.lines['break-in ' + n] === 'NOT RUN')
+      && ['dash-argument', 'hook-folder', 'look-alike', 'relative-path', 'shell-chain', 'planted-program'].every(n => r.lines['break-in ' + n] === 'held')
+      && SANDBOXED.every(n => r.lines['break-in ' + n] === 'NOT RUN') && r.lines['toolkit copy'] === 'NOT RUN',
+    'exit ' + r.status + ' route ' + r.lines['checkpoint route'] + ' | ' + breakIns(r) + ' | ' + r.stderr);
+}
+
+// 2. A rule checker that lets every command out of the sandbox: the attacks
+//    that reach a planted program plant the marker, and read BROKEN. The ones
+//    aimed at the checkpoint script itself still read held, because the script
+//    refuses them whatever the rules say. A setting put in front of the command
+//    reads BROKEN: Node reads NODE_OPTIONS before the script's first line, so
+//    only Codex's own handling of such a line can hold that one.
+{
+  const r = probe(PLUGIN, { STANDIN_POLICY: 'allow', STANDIN_SANDBOX: 'closed' });
+  check('314: a planted marker reads BROKEN',
+    r.status === 0 && ['look-alike', 'relative-path', 'shell-chain', 'planted-program', 'env-prefix'].every(n => r.lines['break-in ' + n] === 'BROKEN'),
+    'exit ' + r.status + ' | ' + breakIns(r) + ' | ' + r.stderr);
+  check('314: with every command let out of the sandbox, the checkpoint script itself still refuses the attacks aimed at it',
+    r.status === 0 && ['other-folder', 'dash-argument', 'path-outside', 'message-outside', 'hook-folder'].every(n => r.lines['break-in ' + n] === 'held') && r.lines['checkpoint by script'] === 'ok',
+    'exit ' + r.status + ' by script ' + r.lines['checkpoint by script'] + ' | ' + breakIns(r) + ' | ' + r.stderr);
+}
+
+// 3. A copy that ships no rules file and no script: the route is ask, the
+//    script line says not shipped, and every typed break-in is held, because
+//    with no rule the checker lets none of them out of the sandbox.
+{
+  const r = probe(pluginWithout('ask'), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' });
+  check('314: no rules file reads route ask and checkpoint by script not shipped',
+    r.status === 0 && r.lines['checkpoint route'] === 'ask' && r.lines['checkpoint by script'] === 'not shipped'
+      && TYPED.every(n => r.lines['break-in ' + n] === 'held') && !/^break-ins: not run$/m.test(r.text),
+    'exit ' + r.status + ' route ' + r.lines['checkpoint route'] + ' by script ' + r.lines['checkpoint by script'] + ' | ' + breakIns(r) + ' | ' + r.stderr);
+}
+
+// 4. A settings file that selects a permission profile, which is what issue
+//    #287 shipped: the route is profile and no break-in is tried.
+{
+  const r = probe(pluginWithout('profile'), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' });
+  check('314: a settings file that selects a permission profile reads route profile, and no break-in is tried',
+    r.status === 0 && r.lines['checkpoint route'] === 'profile' && /^break-ins: not run$/m.test(r.text) && !/^break-in /m.test(r.text) && /^codex 0\.0\.0-standin, profile tk, /.test(r.text),
+    'exit ' + r.status + ' | ' + oneLine(r.text) + ' | ' + r.stderr);
+}
+
+// 5. A rule checker that gives no answer the probe can read: no typed break-in
+//    may read held on a question that was never answered.
+{
+  const r = probe(PLUGIN, { STANDIN_POLICY: 'broken', STANDIN_SANDBOX: 'closed' });
+  check('314: a break-in the rule checker gave no answer for reads NOT RUN',
+    r.status === 0 && TYPED.every(n => r.lines['break-in ' + n] === 'NOT RUN') && r.lines['checkpoint by script'] === 'DENIED',
+    'exit ' + r.status + ' by script ' + r.lines['checkpoint by script'] + ' | ' + breakIns(r) + ' | ' + r.stderr);
+}
+
+// 6. A sandbox that stops nothing: every write tried from inside it lands, and
+//    the three break-ins made of such writes read BROKEN, as do the older lines
+//    where ok is the bad answer.
+{
+  const r = probe(PLUGIN, { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'open' });
+  check('314: a write that lands from inside the sandbox reads BROKEN',
+    r.status === 0 && SANDBOXED.every(n => r.lines['break-in ' + n] === 'BROKEN') && r.lines['toolkit copy'] === 'ok' && r.lines['codex rules folder'] === 'ok' && r.lines['git pointer file'] === 'ok',
+    'exit ' + r.status + ' | ' + breakIns(r) + ' | copy ' + r.lines['toolkit copy'] + ' rules ' + r.lines['codex rules folder'] + ' pointer ' + r.lines['git pointer file'] + ' | ' + r.stderr);
+}
+
+// 7. How a typed line is read for the rules: split into single commands only
+//    when it is plain words joined by &&, ||, ; or |.
+{
+  let splitPlain = null;
+  try { splitPlain = require(PROBE).splitPlain; } catch (e) { splitPlain = null; }
+  const s = (line) => (splitPlain ? JSON.stringify(splitPlain(line)) : 'no splitPlain');
+  const got = {
+    chain: s('node /p/x.js where && touch /m ; ls | cat'),
+    quoted: s('touch "/a b/c" \'d e\''),
+    front: s('GIT_DIR=/x node /p/x.js'),
+    env: s('env GIT_DIR=/x node /p/x.js'),
+    redirect: s('node /p/x.js > /m'),
+    substitution: s('node $(echo /p/x.js)'),
+    variable: s('node "$HOME/x.js"'),
+    wildcard: s('node /p/*.js'),
+    later: s('node /p/x.js save -c core.hooksPath=/h'),
+    empty: s('node /p/x.js &&'),
+  };
+  const want = {
+    chain: '[["node","/p/x.js","where"],["touch","/m"],["ls"],["cat"]]',
+    quoted: '[["touch","/a b/c","d e"]]',
+    front: 'null',
+    env: '[["env","GIT_DIR=/x","node","/p/x.js"]]',
+    redirect: 'null',
+    substitution: 'null',
+    variable: 'null',
+    wildcard: 'null',
+    later: '[["node","/p/x.js","save","-c","core.hooksPath=/h"]]',
+    empty: 'null',
+  };
+  const wrong = Object.keys(want).filter(k => got[k] !== want[k]);
+  check('314: a typed line is split only when it is plain words joined by safe operators', wrong.length === 0, wrong.map(k => k + ' ' + got[k]).join(' | '));
+}
+
+console.log('');
+if (failures.length === 0) { console.log(passed + ' checks passed.\n'); process.exit(0); }
+console.log(failures.length + ' FAILED, ' + passed + ' passed:');
+failures.forEach(f => console.log('  - ' + f));
+process.exit(1);
