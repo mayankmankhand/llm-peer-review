@@ -165,4 +165,4 @@ Read `.agents/tk/skills/shared/html-outputs.md` in full now and follow it as par
 
 Read `.agents/tk/skills/shared/html-viewing.md` in full now and follow it as part of this file.
 
-**Next:** `review`. Outside Claude Code no stage starts the next one by itself: where this skill hands off to `/review`, stop there instead and tell the user to type `$review` in Codex, or `/review` in Antigravity and Gemini CLI.
+**Next:** `review`. When this stage's handoff check prints `pass`, open that skill and follow it, as the rules block says. When it does not, or the user said "no chaining", stop here and tell the user to type `$review` in Codex, or `/review` in Antigravity and Gemini CLI.

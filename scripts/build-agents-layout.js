@@ -62,8 +62,11 @@
 //     project's own paths (.claude/toolkit/, settings, state, .claude/agents/)
 //     stay as written, and so do the plugin build's kept phrases, which name
 //     project files too.
-//   * Stages. Each stage skill ends with a Next: line naming the next stage's
-//     command, because nothing hands off by itself outside Claude Code.
+//   * Stages. Each stage skill ends with a Next: line naming the next stage.
+//     Since issue #314 stages move on by themselves here as they do in Claude
+//     Code (the rules block says how), so the line says when to open the next
+//     skill and when to stop and name its command. The plan stage's line is
+//     the one stop: it waits for the user's go.
 //   * Pages. The viewing rules say the session cannot publish, and every page
 //     opens locally.
 //   * The manual. toolkit-reference.md travels without its two Claude Code
@@ -83,7 +86,8 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
-// The loop's stages in order: each stage skill ends by naming the next one.
+// The loop's stages in order: each stage skill ends by naming the next one
+// (see nextLine).
 const STAGES = ['explore', 'create-plan', 'execute', 'review', 'document'];
 // Skills that run only in Claude Code: the cloud hand-off, the two commands
 // that write and refresh this layout, and the corrections ranking, whose log
@@ -408,7 +412,9 @@ function sharedText(raw, fileRel, ctx) {
 function nextLine(stage) {
   const next = STAGES[STAGES.indexOf(stage) + 1];
   if (!next) return '**Next:** none. This is the last stage of the cycle, so no command follows it.';
-  return '**Next:** `' + next + '`. Outside Claude Code no stage starts the next one by itself: where this skill hands off to `/' + next + '`, stop there instead and tell the user to type `$' + next + '` in Codex, or `/' + next + '` in Antigravity and Gemini CLI.';
+  // The plan is approved by the user, in Claude Code too: the one stage that never moves on by itself.
+  if (stage === 'create-plan') return '**Next:** `' + next + '`, on the user\'s go. Present the plan and stop here: the plan is the one place a stage never moves on by itself.';
+  return '**Next:** `' + next + '`. When this stage\'s handoff check prints `pass`, open that skill and follow it, as the rules block says. When it does not, or the user said "no chaining", stop here and tell the user to type `$' + next + '` in Codex, or `/' + next + '` in Antigravity and Gemini CLI.';
 }
 
 // A command or a skill as an Agent Skills skill: name and description, then

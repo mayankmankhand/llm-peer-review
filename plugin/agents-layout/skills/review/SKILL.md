@@ -298,4 +298,4 @@ When to render and the temporary-folder steps are in the report rules loaded at 
 ## REMEMBER: Specialists report; the loop fixes. After the report, continue per the auto loop above and chain into `/document` (M14); "report only" keeps a run report-first (M10), "no chaining" stops after this stage.
 </rules>
 
-**Next:** `document`. Outside Claude Code no stage starts the next one by itself: where this skill hands off to `/document`, stop there instead and tell the user to type `$document` in Codex, or `/document` in Antigravity and Gemini CLI.
+**Next:** `document`. When this stage's handoff check prints `pass`, open that skill and follow it, as the rules block says. When it does not, or the user said "no chaining", stop here and tell the user to type `$document` in Codex, or `/document` in Antigravity and Gemini CLI.

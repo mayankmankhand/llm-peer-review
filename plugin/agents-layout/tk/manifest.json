@@ -5,7 +5,7 @@
       "path": "AGENTS.md",
       "tool": "all",
       "block": true,
-      "sha256": "aebeb41da3bc8017f02b06d3b9ab747bf9c48ab1912dc39af7acc495dcf9d4ae"
+      "sha256": "689cc5e5201d8435d9f3efe749827f3511a7f8fd5793cf2cc56613f5482c2452"
     },
     "antigravity/agents/audit-skeptic.md": {
       "path": ".agents/agents/audit-skeptic.md",
@@ -293,7 +293,7 @@
     "skills/create-plan/SKILL.md": {
       "path": ".agents/skills/create-plan/SKILL.md",
       "tool": "all",
-      "sha256": "788aa8544ab41d702a5e9c99f70681cc01eb0855939ab00aa0296ebc4f6e8a62"
+      "sha256": "1cacb7a1999da69741662d63399b08718916a82136bfc75f0cbfd4a4f44aa153"
     },
     "skills/design-rules/SKILL.md": {
       "path": ".agents/skills/design-rules/SKILL.md",
@@ -313,12 +313,12 @@
     "skills/execute/SKILL.md": {
       "path": ".agents/skills/execute/SKILL.md",
       "tool": "all",
-      "sha256": "5a85615d7eb47f5b05188ef02b5bc2ab662478070e4720ff6be6aed870191e74"
+      "sha256": "89876f92eb3a0d7eb99e24e831b17866a04b84445e670f1ee6261098083a2038"
     },
     "skills/explore/SKILL.md": {
       "path": ".agents/skills/explore/SKILL.md",
       "tool": "all",
-      "sha256": "30089e797cbcf4496c34fd5d6b65104c2c36f1df14e22e56e7a3f5a9a2baee6c"
+      "sha256": "2b33a2a84825081d6364edc81fc32aeb2e0ab9417176924a17056bd0e53fcac9"
     },
     "skills/html-viewing/SKILL.md": {
       "path": ".agents/skills/html-viewing/SKILL.md",
@@ -463,7 +463,7 @@
     "skills/review/SKILL.md": {
       "path": ".agents/skills/review/SKILL.md",
       "tool": "all",
-      "sha256": "41f9a51599b5dacdf28debe3f79911ee1029a9b6f3bfdee8235122496039120d"
+      "sha256": "471b747e32cce74d72e720a24e368699adbe73a4535ca101230f58fef68a007e"
     },
     "skills/security-audit/SKILL.md": {
       "path": ".agents/skills/security-audit/SKILL.md",

@@ -164,15 +164,18 @@ const demo = fixture ? text(fixture.files.get('skills/demo/SKILL.md')) : '';
     why('fixture in place ' + inPlace + '; ' + JSON.stringify(demo.slice(0, 160))));
 }
 
-// 5. Nothing hands off by itself outside Claude Code: each stage ends by naming
-//    the next command, and the last stage names none.
+// 5. Each stage ends by naming the next stage and its command, and the last
+//    stage names none. The plan stage names the next stage only: it waits for
+//    the user's go (issue #314; case 22 pins the lines word for word).
 {
   const bad = [];
   for (const stage of ['explore', 'create-plan', 'execute', 'review', 'document']) {
     const lines = L('skills/' + stage + '/SKILL.md').replace(/\s+$/, '').split('\n');
     const last = lines[lines.length - 1] || '';
     const next = STAGE_NEXT[stage];
-    const ok = last.startsWith('**Next:**') && (next ? last.includes('`$' + next + '`') && last.includes('`/' + next + '`') : /\bnone\b/.test(last) && !last.includes('`$'));
+    const ok = last.startsWith('**Next:**') && (!next ? /\bnone\b/.test(last) && !last.includes('`$')
+      : stage === 'create-plan' ? last.includes('`' + next + '`') && !last.includes('`$')
+        : last.includes('`$' + next + '`') && last.includes('`/' + next + '`'));
     if (!ok) bad.push(stage + ': ' + last.slice(0, 120));
   }
   check("287: each stage skill ends with a Next line naming the following stage's skill, and document names none", bad.length === 0, why(bad.join(' | ')));
@@ -483,6 +486,37 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
     block: L('AGENTS.md').includes('- **Saving a checkpoint.** Codex\'s sandbox keeps git\'s folder locked, so `git add`, `git commit`, `git revert` and `git checkout` fail inside it. Run `node .agents/tk/scripts/checkpoint.js where` once: it prints the exact command that saves a checkpoint in this project.'),
   };
   check('314: the copy carries the checkpoint script', Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
+}
+
+// 22. Stages move on by themselves outside Claude Code too (issue #314). The
+// rules block carries the sentence the owner approved in place of "One stage at
+// a time", each stage skill still ends on its Next: line, which now says when
+// to move on and when to stop, the plan stage's line is the one stop, and the
+// copy carries the script that decides a handoff. Literals, as approved.
+{
+  const block = L('AGENTS.md');
+  const TEXT_1 = '- **Stages move on by themselves.** As in Claude Code, a stage that finishes cleanly starts the next one: run the stage\'s own handoff check first (`node .agents/tk/scripts/session-init.js --chain <stage>`, with the options the stage names), and when it prints `pass`, open the next stage\'s skill and follow it in this session. The plan is the one stop: after the plan stage, present the plan and wait for the user\'s go. When the user says "no chaining", or the check does not print `pass`, stop at the stage\'s `Next:` line and tell the user which command to type.';
+  const moves = (next) => '**Next:** `' + next + '`. When this stage\'s handoff check prints `pass`, open that skill and follow it, as the rules block says. When it does not, or the user said "no chaining", stop here and tell the user to type `$' + next + '` in Codex, or `/' + next + '` in Antigravity and Gemini CLI.';
+  const LAST_LINE = {
+    explore: moves('create-plan'),
+    'create-plan': '**Next:** `execute`, on the user\'s go. Present the plan and stop here: the plan is the one place a stage never moves on by itself.',
+    execute: moves('review'),
+    review: moves('document'),
+    document: '**Next:** none. This is the last stage of the cycle, so no command follows it.',
+  };
+  const wrong = [];
+  for (const [stage, want] of Object.entries(LAST_LINE)) {
+    const lines = L('skills/' + stage + '/SKILL.md').replace(/\s+$/, '').split('\n');
+    if (lines[lines.length - 1] !== want) wrong.push(stage + ': ' + String(lines[lines.length - 1]).slice(0, 90));
+  }
+  const stale = promptRels().filter(r => /Outside Claude Code no stage starts the next one by itself|Nothing starts the next stage by itself here/.test(L(r)));
+  const parts = {
+    text1: block.includes(TEXT_1),
+    oldGone: !block.includes('One stage at a time') && stale.length === 0,
+    nextLines: wrong.length === 0,
+    handoffScript: has('tk/scripts/session-init.js'),
+  };
+  check('314: the rules block lets a stage hand off', Object.values(parts).every(Boolean), why(JSON.stringify(parts) + ' ' + wrong.concat(stale).slice(0, 4).join(' | ')));
 }
 
 // Every rewrite the layout could not settle is listed by the build, never shipped silently.

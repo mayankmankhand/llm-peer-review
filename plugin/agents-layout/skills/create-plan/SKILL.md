@@ -285,4 +285,4 @@ Read `.agents/tk/skills/shared/html-outputs.md` in full now and follow it as par
 
 Read `.agents/tk/skills/shared/html-viewing.md` in full now and follow it as part of this file.
 
-**Next:** `execute`. Outside Claude Code no stage starts the next one by itself: where this skill hands off to `/execute`, stop there instead and tell the user to type `$execute` in Codex, or `/execute` in Antigravity and Gemini CLI.
+**Next:** `execute`, on the user's go. Present the plan and stop here: the plan is the one place a stage never moves on by itself.
