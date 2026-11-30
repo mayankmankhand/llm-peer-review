@@ -22,6 +22,7 @@ A batch approval covers the edits it listed; a later correction to the same prom
 A borrowed pattern brings its misses along: test it on the input the new use cannot afford to lose.
 A branch built on local main inherits the commits the push guard is holding; compare with the remote's main before a PR.
 A build that scopes names and permissions for one distribution leaves the other behind unless the same sweep runs over its files.
+A call in a saved session shows an attempt: a scorer counts it only with that call's own output line.
 A cap on each part is not a cap on the whole: measure the total against the budget.
 A capability-shaped gate can be the honest option for a toolkit shipped to installs you do not control.
 A caveat in release notes is a deferred defect, not a resolution.
@@ -35,6 +36,7 @@ A co-location rule is only as strong as its weakest call site.
 A command inserted into a prompt needs two checks before it ships: run it once from the project root, and read its shape against the permission rows.
 A command that uploads local work to another service says what the upload carries before the user starts it.
 A command that uploads local work to another service says what the upload carries before the user starts it: a session that broke its no-push rule would publish whatever it took.
+A committed copy meets plugins of every age: a writer older than the copy leaves it and says so.
 A containment check that compares path strings is not containment.
 A contract line that names a recovery path is a claim: ship the flag in the same commit as the sentence.
 A count gate and a standing page cannot coexist: the run with nothing to show is the one that must render.
@@ -63,6 +65,7 @@ A guard that judges one text and runs another is a bypass by construction: execu
 A guard that reads a file its own step creates has no before state: aim it at a file that exists, or make it a target.
 A headless lead that schedules a wake-up stays alive until it fires, and its printed cost then covers only the last turn: run headless leads with `--disallowedTools ScheduleWakeup`.
 A headless session inherits the user's extra working folders, so acceptEdits there can edit the repo: start it with `--setting-sources project,local` and prove the fence with a probe that tries the forbidden write.
+A helper file that names one tool's tools stops the helper in another: test each file where it runs.
 A helper run inside the project signs made-up messages with the owner's name: keep its output out of tracked files.
 A judge validated on the fallback agent is not validated as shipped: the fallback's extra tools let it compare bytes instead of looking.
 A judge with no edit tools still tries scratch experiments, and Claude Code's denial invalidates the whole harness run.
@@ -73,6 +76,7 @@ A lone `cd` call, then plain commands, matches the permission rows; a subshell, 
 A loop step that needs to know the last iteration in advance cannot be honored; attach it to every iteration.
 A major version bump on additive-only work needs explicit framing.
 A measurable claim in a commit message is a claim until you measure it.
+A measurement of an outside tool names its version, and is rerun on the version the claim is about.
 A measurement window on a key with an expiry needs a mid-run status check, not only a day-one check.
 A measurement window on a key with an expiry needs a mid-run status check, not only a day-one check: the shadow run died silently five days early when the key expired.
 A missing finding is invisible to the audit; a wrong one is not.
@@ -205,6 +209,7 @@ Before running a step that reads the tree, count the edits that applied.
 Before running a step that reads the tree, count the edits that applied: three of nine edits in one batch missed their anchor, the mode wrote its shard without them, and the verifier had to judge a file the shard did not show.
 Before saying a check will not flag a change, read which commits the check compares.
 Before shipping a permission row with a leading wildcard, test which hostile commands it also allows.
+Before telling the owner what to type in another tool, look at that tool's own command list.
 Before the bump, test an upgrade finding on a next-version scratch plugin, beside a control on the new text.
 Before trusting a check meant to tell a defect from its fix, run it on both and confirm the answers differ.
 Before writing an "all N" bar, open every case it counts and confirm each is the kind the bar assumes.
@@ -355,6 +360,7 @@ Reach a folder outside the repo by absolute path, never by `cd`: the session's w
 Read every fixture case before writing an "all N" bar: "all 7 deletion fixes read removed" counted a fix that hollows a feature out with a new stub.
 Read the skeptic's split lines: a refuted row often carries the real defect in a narrower claim.
 Reasoning models share their token budget between reasoning and output.
+Record the owner's approval only from a plain yes or no, never from a reading of an unclear message.
 Release counts go stale a second time when the fix loop itself changes them; re-sweep after the loop, never before.
 Render a standing page when its content is final, not when it first becomes available.
 Replacing LLM-run prose with a script removes non-determinism and shrinks the permission surface.

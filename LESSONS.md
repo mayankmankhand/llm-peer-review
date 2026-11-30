@@ -604,3 +604,12 @@
 - **Anchor the number in a count check: `0 files changed` also matches `10 files changed`.**
 - **Model a page's data on the last data file, not the rendered page: the renderer adds text of its own.**
 - **When two times are in the wrong order, check the machine's clock before reading code.**
+
+## Issue 287 (the toolkit in Codex)
+
+- **A measurement of an outside tool names its version, and is rerun on the version the claim is about.**
+- **A call in a saved session shows an attempt: a scorer counts it only with that call's own output line.**
+- **Record the owner's approval only from a plain yes or no, never from a reading of an unclear message.**
+- **A committed copy meets plugins of every age: a writer older than the copy leaves it and says so.**
+- **Before telling the owner what to type in another tool, look at that tool's own command list.**
+- **A helper file that names one tool's tools stops the helper in another: test each file where it runs.**
