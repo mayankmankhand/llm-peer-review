@@ -134,7 +134,7 @@ console.log('\n4. the merge helper sentence');
 // Issue #211: every runner that combines JSONL from several workers hands the
 // lines to merge-findings.js through one sentence, word for word, so the nine
 // call sites cannot drift back into nine hand-written versions of the pass.
-const MERGE = 'Write every finding line this run collected, the workers\' lines and any the runner authored itself, into `findings.jsonl` in a fresh folder from `mktemp -d /tmp/review-merge.XXXXXX` with the Write tool, then run `node .claude/scripts/merge-findings.js` on that file, typed as literal words: its stdout is the deduplicated, sorted, numbered set (R1 onward, no gaps) and its stderr line carries the raw and merged counts.';
+const MERGE = 'Write every finding line this run collected, the workers\' lines and any the runner authored itself, into `reports/receipts/<run-stamp>/work/findings.jsonl` with the Write tool (the run\'s own records folder, under the stamp this run\'s report carries: a restart clears the temp folder, and the run still needs this file), then run `node .claude/scripts/merge-findings.js` on that file, typed as literal words: its stdout is the deduplicated, sorted, numbered set (R1 onward, no gaps) and its stderr line carries the raw and merged counts.';
 const MERGE_SITES = ['.claude/commands/review.md', '.claude/skills/upgrade/SKILL.md', '.claude/skills/shared/criteria-code.md', '.claude/skills/shared/criteria-commands.md', '.claude/skills/shared/criteria-copy.md', '.claude/skills/shared/criteria-plan.md', '.claude/skills/shared/criteria-ux.md', '.claude/skills/review-full/SKILL.md', '.claude/skills/security-audit/SKILL.md'];
 for (const file of MERGE_SITES) check(file + ' carries the merge sentence word for word, once', count(read(file), MERGE) === 1, count(read(file), MERGE) + ' found');
 // Review 2026-10-05, R2: the one judgment the helper leaves to the runner, a
@@ -151,6 +151,24 @@ const SET_ASIDE_SITES = ['.claude/skills/shared/criteria-code.md', '.claude/skil
   '.claude/skills/shared/criteria-plan.md', '.claude/skills/shared/criteria-ux.md', '.claude/skills/review-full/SKILL.md', '.claude/skills/upgrade/SKILL.md',
   '.claude/skills/security-audit/SKILL.md'];
 for (const file of SET_ASIDE_SITES) check(file + ' carries the set-aside sentence word for word, once', count(read(file), SET_ASIDE) === 1, count(read(file), SET_ASIDE) + ' found');
+// Issue #316: the review's working files (the merged findings, one reviewer's
+// own findings on a retry, each worker's checks file) live in the run's records
+// folder, which a restart does not clear. Eleven places used to name a temp
+// folder for them: the merge sentence at its nine sites, the retry sentence in
+// the review command, and the checks file in the report rules. No prompt file
+// may name either temp folder again.
+{
+  const WORK = 'reports/receipts/<run-stamp>/work/';
+  const WORK_SITES = [...MERGE_SITES.map((f) => [f, f === '.claude/commands/review.md' ? 2 : 1]), ['.claude/skills/shared/report-format.md', 1]];
+  const off = [];
+  for (const [file, want] of WORK_SITES) {
+    const n = count(read(file), WORK);
+    if (n < want) off.push(siteShort(file) + ' names the records folder ' + n + ' time(s), not ' + want);
+  }
+  const temp = prompts.filter(([, text]) => /\/tmp\/review-(?:merge|checks)/.test(text)).map(([file]) => file);
+  if (temp.length) off.push('still names a temp folder: ' + temp.join(', '));
+  check('316: the review keeps its working files in the project', off.length === 0, off.join(' | '));
+}
 
 // Issue #312: the families whose paragraphs are watched for a sentence written
 // at one site only. A family is the text its paragraphs name (`key`), its
@@ -166,9 +184,12 @@ const BESIDE = [{
 // them: the starting record, written here by hand and never rewritten by a
 // flag. A new sentence gets through only by being pinned in BESIDE above or by
 // an entry in BESIDE_OWN, which takes a written reason.
+// 2026-11-30, issue #316: the review command's retry sentence ("Whether a
+// return parses is the merge helper's call") now writes into the run's records
+// folder, so its fingerprint 7c691023e320 gave way to 3e38ec6e6a3d, by hand.
 const BESIDE_RECORD = {
   'review': [
-    '0a8ab2cc1b8c', '20f1e9419118', '43a6a112a8cd', '50d3a6461095', '6a411b70b512', '7c691023e320',
+    '0a8ab2cc1b8c', '20f1e9419118', '3e38ec6e6a3d', '43a6a112a8cd', '50d3a6461095', '6a411b70b512',
     '87c1e7bf079f', 'a1457a1ed52e', 'b176ff66bb76', 'b8091983461f', 'bc288eea0c71', 'c5387b8e2347',
     'c9cf16eb0c6f', 'd0bfab10715c', 'de40b42eaaf0',
   ],

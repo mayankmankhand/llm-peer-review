@@ -478,7 +478,7 @@
     "skills/review-full/SKILL.md": {
       "path": ".agents/skills/review-full/SKILL.md",
       "tool": "all",
-      "sha256": "9fa937d0b83de92fc1796b055adf0a836f1f786faec1385c908f0c74d0383ab7"
+      "sha256": "1a8a5f13091d9908c0e0f7c188f3f37a6d3223126c1bf9db35202d6b3b33adeb"
     },
     "skills/review-page/SKILL.md": {
       "path": ".agents/skills/review-page/SKILL.md",
@@ -538,12 +538,12 @@
     "skills/review/SKILL.md": {
       "path": ".agents/skills/review/SKILL.md",
       "tool": "all",
-      "sha256": "471b747e32cce74d72e720a24e368699adbe73a4535ca101230f58fef68a007e"
+      "sha256": "5f9de6a04b1e2d137aebd4075008b0dfec3c88227ac95d2eabd12e1461152617"
     },
     "skills/security-audit/SKILL.md": {
       "path": ".agents/skills/security-audit/SKILL.md",
       "tool": "all",
-      "sha256": "b9e8784bc385b180a6f444e39eeecd257dd33cc12d823cd702223ba8808aa87a"
+      "sha256": "b359466c7ab93767292ff8889d5cfc0298965ccc869b3d0bdad93ba3a662f06e"
     },
     "skills/worktree/SKILL.md": {
       "path": ".agents/skills/worktree/SKILL.md",
@@ -713,17 +713,17 @@
     "tk/skills/shared/criteria-code.md": {
       "path": ".agents/tk/skills/shared/criteria-code.md",
       "tool": "all",
-      "sha256": "60378627d71d05f65b6ae67a3c62173e3eb7c812e528a9ce7c095373739538d0"
+      "sha256": "16b2194bfaae862b8b80ab225075398eae197d92d4712a882098a8816ff88a54"
     },
     "tk/skills/shared/criteria-commands.md": {
       "path": ".agents/tk/skills/shared/criteria-commands.md",
       "tool": "all",
-      "sha256": "9c9389e383ffac34bea9ca0269a57c616d29a8700712c2220f83533a0068189c"
+      "sha256": "0c3a192a4c2c272818135774c95f22364e63ea70c481096bce9662dda591189b"
     },
     "tk/skills/shared/criteria-copy.md": {
       "path": ".agents/tk/skills/shared/criteria-copy.md",
       "tool": "all",
-      "sha256": "dc6029132c3e43c2ff8fb41e48ff7ff2b2723bab7caadb111055e73942a53653"
+      "sha256": "a956b666697a034db65e6b1b4032dc119012fa8ebbe101bc6e5c26c094a9c1c6"
     },
     "tk/skills/shared/criteria-deps.md": {
       "path": ".agents/tk/skills/shared/criteria-deps.md",
@@ -733,7 +733,7 @@
     "tk/skills/shared/criteria-plan.md": {
       "path": ".agents/tk/skills/shared/criteria-plan.md",
       "tool": "all",
-      "sha256": "793bc71b007793d26e44627661f04ffed4fa0277d94c7f3b21691bd5ba3efa49"
+      "sha256": "e1f54a0a764b2021a95fbe77bd6c4863d2d95cc9f060a2a82a362efe60a24dce"
     },
     "tk/skills/shared/criteria-security.md": {
       "path": ".agents/tk/skills/shared/criteria-security.md",
@@ -743,7 +743,7 @@
     "tk/skills/shared/criteria-ux.md": {
       "path": ".agents/tk/skills/shared/criteria-ux.md",
       "tool": "all",
-      "sha256": "11e008302d724e9b1b111b156a7b29be3a2824b7bc251b4fbed50c68b88bece0"
+      "sha256": "06332112053c6689e9cf26f9ecf2fc36c5d0e931154721e5a74877acc8efa26c"
     },
     "tk/skills/shared/design-profile-template.md": {
       "path": ".agents/tk/skills/shared/design-profile-template.md",
@@ -838,7 +838,7 @@
     "tk/skills/shared/report-format.md": {
       "path": ".agents/tk/skills/shared/report-format.md",
       "tool": "all",
-      "sha256": "37e5608ab2072d1a55240976c611426458fef0425adcd295154c1a38527ddde7"
+      "sha256": "18bdbb34ac7b0af74e55dc259f02c9e6e178bedc6c3f301430125ba0ca4cd0d8"
     },
     "tk/skills/shared/severity-anchors.md": {
       "path": ".agents/tk/skills/shared/severity-anchors.md",
