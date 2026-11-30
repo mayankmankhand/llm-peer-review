@@ -485,6 +485,10 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
     place: !!entry && entry.path === '.codex/rules/tk-checkpoint.rules' && entry.tool === 'codex' && entry.local === true && entry.template === true,
     onlyLocal: !!m && !!m.files && Object.keys(m.files).filter(r => m.files[r].local).join(',') === rulesRel,
     block: L('AGENTS.md').includes('- **Saving a checkpoint.** Codex\'s sandbox keeps git\'s folder locked, so `git add`, `git commit`, `git revert` and `git checkout` fail inside it. Run `node .agents/tk/scripts/checkpoint.js where` once: it prints the exact command that saves a checkpoint in this project.'),
+    // The save is typed alone: a line that joins it to another command stays
+    // inside the sandbox (the practice run joined it to the tests once). The
+    // owner approved this clause on 2026-11-30.
+    alone: L('AGENTS.md').includes(' Type that command as printed and on a line of its own, with the message file and the paths to save; this project\'s Codex rules let it run outside the sandbox without asking, and a line that joins it to another command stays inside. Undo a saved checkpoint'),
   };
   check('314: the copy carries the checkpoint script', Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
 }
@@ -565,9 +569,12 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   const question = {
     noQuestion: asking.length === 0 && !/^\s*> Models:/m.test(explore),
     stillAsksTheMode: /^ {3}> Scoping or vision\? \[scoping\]$/m.test(explore),
-    // The rule for reading the answer and the summary's two Models rows. (Two lines about the map still say
-    // "the Models answer" where they name the index command's mode word; the rules block covers them.)
+    // The rule for reading the answer and the summary's two Models rows.
     noAnswerRule: !explore.includes('**Models:** empty -> fit') && !/^- \*\*Models\*\* - the Models answer|^- Models: the Models answer/m.test(explore),
+    // The two lines about the map name no answer either: with no question asked
+    // there is none to pass on, so the index command runs with no mode word
+    // (the owner's yes, 2026-11-30).
+    noAnswerNamed: !/Models answer|mode:<m>/.test(explore) && explore.includes('run `/index` automatically per M12') && explore.includes('Then invoke `/index` to generate the map.'),
     rulesBlock: block.split('\n').includes(TEXT_7),
     before: block.indexOf(TEXT_7) !== -1 && block.indexOf(TEXT_7) < block.indexOf('- **Words written for Claude Code.**'),
   };

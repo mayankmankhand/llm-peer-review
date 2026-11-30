@@ -183,6 +183,11 @@ const LAYOUT_OVERRIDES = {
   'commands/explore.md': [
     // The C-codes are the upgrade's, whose conventions stay in the plugin.
     { phrase: 'C-<n> in `.claude/skills/shared/conventions.md`', replace: 'C-<n> in the plugin\'s upgrade conventions, read in Claude Code' },
+    // The map is refreshed with no mode word: this copy asks no Models
+    // question, so there is no answer to pass on (the owner's yes, 2026-11-30).
+    { phrase: 'run `/index mode:<m>` automatically per M12', replace: 'run `/index` automatically per M12' },
+    { phrase: ', with `<m>` the Models answer, then read the fresh map', replace: ', then read the fresh map' },
+    { phrase: 'Then invoke `/index mode:<m>`, with `<m>` the Models answer, to generate the map.', replace: 'Then invoke `/index` to generate the map.' },
   ],
   'skills/shared/toolkit-reference.md': [
     // Where the manual lives and how its paths read: this copy's own answer.

@@ -5,7 +5,7 @@
       "path": "AGENTS.md",
       "tool": "all",
       "block": true,
-      "sha256": "7657363569acea7fc0a134f5f9a6082e5e3102b0e01f87e2c68dce66a7aab1ee"
+      "sha256": "7dcab045899aac886eaa9310cb77d76d3ce9eccca91b803a52a6eb0510311329"
     },
     "antigravity/agents/audit-skeptic.md": {
       "path": ".agents/agents/audit-skeptic.md",
@@ -328,7 +328,7 @@
     "skills/explore/SKILL.md": {
       "path": ".agents/skills/explore/SKILL.md",
       "tool": "all",
-      "sha256": "547d6bbb38a7e20de1a26752a5b6e2f637d296feba61283252f9a578a5e8aab0"
+      "sha256": "f026fafddba220dab103dc184b1a48a8651160b415c6f2d0d7168b4eb496d07a"
     },
     "skills/html-viewing/SKILL.md": {
       "path": ".agents/skills/html-viewing/SKILL.md",
