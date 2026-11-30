@@ -1624,6 +1624,44 @@ section('272. --chain <stage>: the countable part of M14', function () {
   check('an inner dash ends the plain-words clause, so a term after the aside is not judged',
     aside.status === 0 && aside.json.pass === true, brief(aside) + JSON.stringify(aside.json));
 
+  // #316: a Digest line that opens with a finding number is a verdict only in
+  // the verdict shape (the number, a colon, a word in capitals). A note about a
+  // finding (it was dropped, two were one defect) used to be refused as a bad
+  // verdict line and blocked the hand-off; now it is skipped and named in the
+  // notes. A verdict word that is merely mistyped is still refused, so a
+  // NOT FIXED or PAGED line can never slip through as a note.
+  write(repo, 'reports/review-note.md', report('- R1: FIXED - the grep is empty now\n- R3 was dropped on its check\nR5 and R6 were one defect, kept as R5\n'));
+  const note = runScript(['--chain', 'review', '--report', 'reports/review-note.md'], repo);
+  check('316: a Digest note that opens with a finding number is read as a note',
+    note.status === 0 && note.json.pass === true, brief(note) + JSON.stringify(note.json));
+  write(repo, 'reports/review-colonnote.md', report('- R1: FIXED - the grep is empty now\n- R4: a split note in plain words\n- R7, R8: both were the same typo, so one line covers them\n'));
+  const colonNote = runScript(['--chain', 'review', '--report', 'reports/review-colonnote.md'], repo);
+  check('316: a Digest note written as a number, a colon and plain words is read as a note',
+    colonNote.status === 0 && colonNote.json.pass === true, brief(colonNote) + JSON.stringify(colonNote.json));
+  const refusedFor = function (name, line, why) {
+    write(repo, 'reports/review-' + name + '.md', report('- R1: FIXED - the grep is empty now\n' + line + '\n'));
+    const r = runScript(['--chain', 'review', '--report', 'reports/review-' + name + '.md'], repo);
+    return r.status === 1 && r.json.error === 'bad_shape' && why.test(String(r.json.detail)) && /R3/.test(String(r.json.detail)) ? '' : line + ' -> ' + brief(r) + JSON.stringify(r.json);
+  };
+  const lowerCase = [['lower-1', '- R3: Not fixed - still there'], ['lower-2', '- R3: fixed - the grep is empty now'], ['lower-3', 'R3: Paged - waiting on the owner'],
+    ['lower-4', '- R3: open - a decision for the owner'], ['lower-5', '- R3: **NOT FIXED** - still there'], ['lower-6', '- R3: `PAGED` - waiting']]
+    .map(function (c) { return refusedFor(c[0], c[1], /capitals/); }).filter(Boolean);
+  check('316: a verdict word in lower case after the colon is still refused', lowerCase.length === 0, lowerCase.join(' | '));
+  const lostColon = [['colon-1', '- R3 fixed in round 2'], ['colon-2', '- R3 NOT FIXED'], ['colon-3', 'R3 Paged for the owner'], ['colon-4', '- R3 OPEN'],
+    ['colon-5', '- R3 - NOT FIXED - still there'], ['colon-6', '- R3 **PAGED** - waiting on the owner'], ['colon-7', '- R3 WONTFIX - not worth it']]
+    .map(function (c) { return refusedFor(c[0], c[1], /colon/); }).filter(Boolean);
+  check('316: a verdict word right after the number, in any case, is still refused', lostColon.length === 0, lostColon.join(' | '));
+  check('316: the pass notes list the finding numbers of the note lines',
+    notes(note).some(function (n) { return /note/.test(n) && /R3/.test(n) && /R5/.test(n) && !/R1/.test(n); }) &&
+    notes(colonNote).some(function (n) { return /note/.test(n) && /R4/.test(n) && /R7, R8/.test(n); }) &&
+    !notes(settled).some(function (n) { return /read as notes/.test(n); }),
+    JSON.stringify(notes(note)) + ' / ' + JSON.stringify(notes(colonNote)));
+  // A colon with nothing after it is no note and no verdict: refused, as before.
+  write(repo, 'reports/review-emptytail.md', report('- R1: FIXED - the grep is empty now\n- R3:\n'));
+  const emptyTail = runScript(['--chain', 'review', '--report', 'reports/review-emptytail.md'], repo);
+  check('316: a finding number with a colon and nothing after it is still refused',
+    emptyTail.status === 1 && emptyTail.json.error === 'bad_shape', brief(emptyTail) + JSON.stringify(emptyTail.json));
+
   // explore: the closing summary file
   // #275: a Reaches section sits between Design direction and Open questions.
   // `reaches` is that section's body: left out, the three labelled items in

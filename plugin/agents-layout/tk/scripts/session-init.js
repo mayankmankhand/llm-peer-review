@@ -2001,12 +2001,56 @@ function plainWordsClause(text) {
   return { clause: clause };
 }
 
+// #316: what one Digest line that opens with a finding number is. A note about
+// a finding ("R3 was dropped on its check") used to be refused as a verdict in
+// the wrong shape, which blocked the hand-off twice after a lesson had already
+// told the writer to start such a note with words. The line is read in this
+// order, and returns { ids, verdict } for a verdict line, { ids, note: true }
+// for a note, or { error } for a refusal:
+//   1. a colon after the number, then a word in capitals (two letters or
+//      more): a verdict line, read exactly as before;
+//   2. a colon, then fixed, not fixed, paged or open in anything but capitals,
+//      bare or behind markup (`R3: Not fixed`, `R3: **PAGED**`): refused, with
+//      a message that says to write the verdict in capitals;
+//   3. no colon, and the number is followed directly by a word in capitals, or
+//      by one of those four words in any case, behind a dash or markup too
+//      (`R1 FIXED`, `R3 fixed in round 2`, `R3 - NOT FIXED`): refused as a
+//      verdict that lost its colon;
+//   4. anything else: a note.
+// So the four verdict words never pass as a note when they lead the line's
+// text, and a NOT FIXED or PAGED line cannot slip through mistyped. A colon
+// with nothing after it is neither, and is refused as before.
+const VERDICT_WORD = /^(?:not\s+fixed|fixed|paged|open)\b/i;
+const CAPS_WORD = /^[A-Z]{2,}(?![A-Za-z0-9])/;
+function digestLine(line) {
+  const head = line.match(/^(?:- )?(R\d+(?:,\s*R\d+)*)([\s\S]*)$/);
+  const ids = head[1];
+  const shown = line.trim().slice(0, 120);
+  const bare = function (s) { return s.replace(/^[\s*_`"'(\[\-.)=>~]+/, ""); };
+  const colon = head[2].match(/^:([\s\S]*)$/);
+  if (colon) {
+    const text = colon[1].trim();
+    if (!text) return { error: "a Digest line is not in the shape `- R<n>: <VERDICT>`: " + shown };
+    if (CAPS_WORD.test(text)) return { ids: ids, verdict: text };
+    if (VERDICT_WORD.test(bare(text))) {
+      return { error: ids + ": the verdict is not written in capitals (found `" + text.slice(0, 40) + "`); write it bare and in capitals, `R<n>: FIXED - <plain words>`, or start a note with other words" };
+    }
+    return { ids: ids, note: true };
+  }
+  if (CAPS_WORD.test(head[2].replace(/^\s+/, "")) || VERDICT_WORD.test(bare(head[2]))) {
+    return { error: "a Digest line is not in the shape `- R<n>: <VERDICT>`: " + shown + " (a verdict needs the colon after the finding number; a note starts with other words)" };
+  }
+  return { ids: ids, note: true };
+}
+
 // review -> document: no PAGED or NOT FIXED line in the report's Digest, and
 // every digest line carries its plain-words clause after the verdict (#271,
 // `plainWordsClause` above: missing, or holding a file name, hash or code
 // term, is a bad_shape refusal); with a ledger, every finding's latest verdict
 // is FIXED for its round, and the last checkpoint came after the last verdict.
-// The checkpoint's dirty count is a note, as M4 flags it.
+// The checkpoint's dirty count is a note, as M4 flags it. A line that opens
+// with a finding number and is no verdict is a note (#316, `digestLine` above):
+// skipped, with its finding numbers listed in the notes.
 function chainReview(opts) {
   if (!opts.report) return refuse("review", "usage", "--chain review needs --report <file>. " + CHAIN_USAGE);
   const text = readText(path.resolve(cwd, opts.report));
@@ -2017,13 +2061,16 @@ function chainReview(opts) {
   const notes = [];
   let fixedLines = 0;
   let otherLines = 0;
+  const noteIds = [];
   for (const line of digest.split("\n")) {
     // The review prompt shows the line as `R<n>: <VERDICT>` and the rule as a
     // dash bullet; both carry the verdict, so both are read (R7 of the #272 review).
     if (!/^(?:- )?R\d/.test(line)) continue;
-    const m = line.match(/^(?:- )?(R\d+(?:,\s*R\d+)*):\s*(.+)$/);
-    if (!m) return refuse("review", "bad_shape", "a Digest line is not in the shape `- R<n>: <VERDICT>`: " + line.trim().slice(0, 120));
-    const verdict = m[2].trim();
+    const read = digestLine(line);
+    if (read.error) return refuse("review", "bad_shape", read.error);
+    if (read.note) { noteIds.push(read.ids); continue; }
+    const m = [line, read.ids, read.verdict];
+    const verdict = m[2];
     // #271: the words after the verdict are for the owner; a line without
     // them, or with a code term in them, is refused before any condition is
     // judged, as the shape refusal above is.
@@ -2035,6 +2082,7 @@ function chainReview(opts) {
     else otherLines++;
   }
   notes.push("digest: " + fixedLines + " FIXED line" + (fixedLines === 1 ? "" : "s") + ", " + otherLines + " other");
+  if (noteIds.length) notes.push("digest lines read as notes, not verdicts: " + noteIds.join("; "));
   let lastGreen = null;
   if (opts.ledger) {
     let ledger;
