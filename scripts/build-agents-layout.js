@@ -14,6 +14,10 @@
 //   skills/<name>/SKILL.md      .agents/skills/<name>/      every command and skill
 //                                                           but cloud, setup, upgrade
 //                                                           and error-analysis
+//   skills/<name>/agents/openai.yaml  (same folder)         Codex's policy file, for
+//                                                           an entry that is not a
+//                                                           command: Codex never
+//                                                           starts it by itself
 //   tk/skills/shared/           .agents/tk/skills/shared/   the shared fragments and
 //                                                           the page shells
 //   tk/scripts/                 .agents/tk/scripts/         the portable scripts and
@@ -102,6 +106,25 @@ const STAGES = ['explore', 'create-plan', 'execute', 'review', 'document'];
 // is built from Claude Code's own session files.
 const CLAUDE_CODE_ONLY = ['cloud', 'setup', 'upgrade', 'error-analysis'];
 const CC_ONLY = CLAUDE_CODE_ONLY.join('|');
+// A skill that is not a command although its header does not say so: the
+// writing guide, which other skills and the rules open by its path before
+// drafting. With the skills whose header says `user-invocable: false` (rule
+// files and criteria, loaded by name), these are the entries Codex must never
+// start by itself (issue #314).
+const OPENED_BY_PATH = ['writing'];
+// Codex's policy file for such an entry, agents/openai.yaml inside the skill's
+// own folder. Codex's skills page (learn.chatgpt.com/docs/build-skills, read
+// 2026-11-29): "`allow_implicit_invocation` (default: `true`): When `false`,
+// Codex won't implicitly invoke the skill based on user prompt; explicit
+// `$skill` invocation still works." A command carries no such file: a plain
+// request may start it, as in Claude Code.
+const CODEX_SKILL_POLICY = [
+  '# The LLM Peer Review toolkit: this entry is not a command. Codex never starts',
+  '# it by itself from a request; the skill that needs it opens it by its path.',
+  'policy:',
+  '  allow_implicit_invocation: false',
+  '',
+].join('\n');
 // The upgrade's data: read only by the upgrade, which stays in Claude Code.
 const SHARED_NOT_EMITTED = ['conventions.md'];
 const INLINE_MAX_BYTES = 3 * 1024;
@@ -529,6 +552,8 @@ function helperFiles(agent, ctx) {
 function projectEntry(rel) {
   if (rel === 'AGENTS.md') return { path: 'AGENTS.md', tool: 'all', block: true };
   if (rel === 'gemini/GEMINI.md') return { path: 'GEMINI.md', tool: 'gemini', block: true };
+  // Codex's own policy file inside a skill's folder: for Codex only.
+  if (/^skills\/[^/]+\/agents\/openai\.yaml$/.test(rel)) return { path: '.agents/' + rel, tool: 'codex' };
   if (rel.startsWith('skills/') || rel.startsWith('tk/')) return { path: '.agents/' + rel, tool: 'all' };
   if (rel === 'codex/config.toml') return { path: '.codex/config.toml', tool: 'codex' };
   // Local and a template: written per machine, with this machine's full paths in
@@ -567,7 +592,12 @@ function buildLayout(opts) {
     }
     if (CLAUDE_CODE_ONLY.includes(top)) continue;
     const at = 'skills/' + emittedName(top) + '/' + rest;
-    if (rest === 'SKILL.md') put(at, skillFile(fs.readFileSync(f.abs, 'utf8'), top, 'skills/' + f.rel, '', ctx));
+    if (rest === 'SKILL.md') {
+      const raw = fs.readFileSync(f.abs, 'utf8');
+      put(at, skillFile(raw, top, 'skills/' + f.rel, '', ctx));
+      const invocable = parseFrontmatter(raw).fields['user-invocable'];
+      if ((invocable !== undefined && yamlScalar(invocable) === 'false') || OPENED_BY_PATH.includes(top)) put('skills/' + emittedName(top) + '/agents/openai.yaml', CODEX_SKILL_POLICY);
+    }
     else if (rest.endsWith('.md')) put(at, rewrite(fs.readFileSync(f.abs, 'utf8'), 'skills/' + f.rel, ctx));
     else put(at, fs.readFileSync(f.abs));
   }

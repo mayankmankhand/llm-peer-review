@@ -329,9 +329,10 @@ const agentNames = fs.readdirSync(path.join(SRC, 'agents')).filter(n => n.endsWi
 // and one rules file for the checkpoint script.
 
 // 15. A project's own instructions reach the other agents, which read AGENTS.md
-// and no other file name.
+// and no other file name. (Issue #314 added a sentence after this one, on the
+// project's own rules files; case 25 pins the whole bullet.)
 check('287: the AGENTS block says to read the project\'s CLAUDE.md',
-  /^- \*\*This project's own instructions\.\*\* When `CLAUDE\.md` exists at the project root, read it before you start: it holds this project's own instructions, and they apply to every agent\.$/m.test(L('AGENTS.md')),
+  /^- \*\*This project's own instructions\.\*\* When `CLAUDE\.md` exists at the project root, read it before you start: it holds this project's own instructions, and they apply to every agent\. /m.test(L('AGENTS.md')),
   why('the line is not in AGENTS.md'));
 
 // 16. Child programs. Inside Codex's sandbox a synchronous start fails with
@@ -607,6 +608,50 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
     manual: section(manual, '### Model Modes') === TEXT_9 && manual.includes('### Subagent Strategy') && manual.includes('## Git Workflow'),
   };
   check('314: the copy\'s model table keeps the rules other files point at', Object.values(kept).every(Boolean), why(JSON.stringify(kept)));
+}
+
+// 25. The small holes of issue #314.
+// (a) Codex may start a skill by itself when a request matches its description.
+// For a command that is what Claude Code does too. For an entry that is not a
+// command (the rule files and criteria other skills open by their path, and the
+// writing guide) it is not: each of those carries Codex's own policy file,
+// agents/openai.yaml inside the skill's folder, with allow_implicit_invocation
+// false (Codex's skills page, learn.chatgpt.com/docs/build-skills, read
+// 2026-11-29: "When `false`, Codex won't implicitly invoke the skill based on
+// user prompt; explicit `$skill` invocation still works."). Both lists are
+// literals: 16 entries that are not commands, 27 that are.
+{
+  const NOT_COMMANDS = ['design-rules', 'dispatch-contract', 'html-viewing', 'loop-rules', 'project-context', 'report-rules', 'review-browser-criteria', 'review-code-criteria',
+    'review-commands-criteria', 'review-copy-criteria', 'review-deps-criteria', 'review-page', 'review-plan-criteria', 'review-security-criteria', 'review-ux-criteria', 'writing'];
+  const COMMANDS = ['ask-gemini', 'ask-gpt', 'audit-html', 'codebase-to-course', 'create-issue', 'create-plan', 'document', 'execute', 'explore', 'index', 'learning-opportunity', 'merge',
+    'pair-debug', 'peer-review', 'playground', 'review', 'review-browser', 'review-code', 'review-commands', 'review-copy', 'review-deps', 'review-full', 'review-plan', 'review-security',
+    'review-ux', 'security-audit', 'worktree'];
+  const entries = [...new Set(relsUnder('skills/').map(r => r.split('/')[1]))].sort();
+  let m = null;
+  try { m = JSON.parse(L('tk/manifest.json')); } catch (e) { /* reported below */ }
+  const policy = (name) => 'skills/' + name + '/agents/openai.yaml';
+  const wrong = [];
+  for (const name of NOT_COMMANDS) {
+    const code = L(policy(name)).replace(/^#.*$/gm, '').split('\n').filter(l => l.trim() !== '').join('\n');
+    const entry = m && m.files ? m.files[policy(name)] : null;
+    if (!has(policy(name)) || code !== 'policy:\n  allow_implicit_invocation: false') wrong.push(name + ' has no policy file that says so');
+    else if (!entry || entry.path !== '.agents/' + policy(name) || entry.tool !== 'codex') wrong.push(name + ' policy file is placed wrong');
+  }
+  for (const name of COMMANDS) if (has(policy(name))) wrong.push(name + ' is a command and carries the policy file');
+  check('314: an entry that is not a command is never started by Codex itself',
+    NOT_COMMANDS.length === 16 && COMMANDS.length === 27 && entries.join(',') === NOT_COMMANDS.concat(COMMANDS).sort().join(',') && wrong.length === 0,
+    why(entries.length + ' entries; ' + wrong.slice(0, 5).join(' | ')));
+}
+// (b) A project's own rules files reach the other agents, and (c) the rule for
+// pages names every page a stage renders: two sentences the owner approved,
+// each at the end of its bullet. Literals.
+{
+  const lines = L('AGENTS.md').split('\n');
+  const OWN_RULES = '- **This project\'s own instructions.** When `CLAUDE.md` exists at the project root, read it before you start: it holds this project\'s own instructions, and they apply to every agent. When the folder `.claude/rules/` holds files other than `toolkit.md`, read them too: they are this project\'s own rules.';
+  const PAGES_ENDS = ' Render without `--no-abs`, and skip every step about publishing to claude.ai. This holds for every page a stage renders: the plan page, the review page and the cycle page.';
+  check('314: the rules block names the project\'s own rules files', lines.includes(OWN_RULES), why(String(lines.find(l => l.startsWith('- **This project\'s own instructions.**'))).slice(-160)));
+  const pages = lines.find(l => l.startsWith('- **Pages.**')) || '';
+  check('314: the rules block covers every page', pages.endsWith(PAGES_ENDS), why(pages.slice(-200)));
 }
 
 // Every rewrite the layout could not settle is listed by the build, never shipped silently.

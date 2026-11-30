@@ -2211,6 +2211,46 @@ fs.rmSync(layoutRepo, { recursive: true, force: true });
     verdicts[0] === null && /inside the project/.test(String(verdicts[1])) && /temp folder/.test(String(verdicts[2])), JSON.stringify(verdicts));
   for (const d of [oldPlugin, newPlugin, fresh, old, edited]) fs.rmSync(d, { recursive: true, force: true });
 }
+{
+  // Issue #314: two of Codex's limits that fail without a word. Codex stops
+  // reading project instructions at project_doc_max_bytes, 32 KiB by default
+  // (its AGENTS.md page), and gives its list of skills 8,000 characters when it
+  // does not know the model's context window, 2% of the window when it does
+  // (its skills page). Setup says so in one line each, and still does its work.
+  const CAP_LINE = /^ {4}warning: AGENTS\.md is ([0-9,]+) bytes with the toolkit block, over the 32,768 bytes Codex reads[^\n]*project_doc_max_bytes/m;
+  const BUDGET_LINE = /^ {4}warning: the descriptions of the (\d+) entries under \.agents\/skills\/ total ([0-9,]+) characters, over the 8,000 Codex gives[^\n]*/m;
+  const newRepo = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); initRepo(d); write(d, 'README.md', '# app\n'); return d; };
+  // A project whose own AGENTS.md is already near the cap.
+  const big = newRepo('setup-warn-cap-');
+  write(big, 'AGENTS.md', '# Our own notes for agents\n\n' + 'A line of our own instructions.\n'.repeat(1100));
+  commitAll(big, 'init');
+  const capRun = run(big, layoutPlugin, ['--agents', 'codex']);
+  const capSaid = CAP_LINE.exec(capRun.out);
+  const bigSize = fs.statSync(path.join(big, 'AGENTS.md')).size;
+  // The same project asked for a tool that has no such cap, and a small project.
+  const other = newRepo('setup-warn-other-');
+  write(other, 'AGENTS.md', '# Our own notes for agents\n\n' + 'A line of our own instructions.\n'.repeat(1100));
+  commitAll(other, 'init');
+  const otherRun = run(other, layoutPlugin, ['--agents', 'antigravity']);
+  const small = newRepo('setup-warn-small-');
+  commitAll(small, 'init');
+  const smallRun = run(small, layoutPlugin, ['--agents', 'codex']);
+  check('314: setup warns when the rules text would pass Codex\'s cap',
+    capRun.status === 0 && capSaid !== null && Number(capSaid[1].replace(/,/g, '')) === bigSize && bigSize > 32768 && read(big, 'AGENTS.md').includes('<!-- tk:begin -->')
+      && otherRun.status === 0 && !/warning: AGENTS\.md/.test(otherRun.out) && smallRun.status === 0 && !/^ {4}warning: /m.test(smallRun.out),
+    'status ' + capRun.status + ' size ' + bigSize + ' said ' + (capSaid ? capSaid[0].slice(0, 120) : 'nothing') + ' | other ' + /warning/.test(otherRun.out) + ' small ' + /warning/.test(smallRun.out) + ' | ' + capRun.out.slice(-300));
+  // A skill of the project's own with a very long description, beside the toolkit's.
+  const wordy = newRepo('setup-warn-budget-');
+  write(wordy, '.agents/skills/our-own/SKILL.md', '---\nname: our-own\ndescription: ' + JSON.stringify('Our own skill. ' + 'It does many things. '.repeat(400)) + '\n---\n\nOurs.\n');
+  commitAll(wordy, 'init');
+  const budgetRun = run(wordy, layoutPlugin, ['--agents', 'codex']);
+  const budgetSaid = BUDGET_LINE.exec(budgetRun.out);
+  check('314: setup warns when the entry descriptions pass Codex\'s list budget',
+    budgetRun.status === 0 && budgetSaid !== null && Number(budgetSaid[1]) === 2 && Number(budgetSaid[2].replace(/,/g, '')) > 8000 && exists(wordy, '.agents/skills/explore/SKILL.md')
+      && !BUDGET_LINE.test(smallRun.out) && !BUDGET_LINE.test(capRun.out),
+    'status ' + budgetRun.status + ' said ' + (budgetSaid ? budgetSaid[0].slice(0, 140) : 'nothing') + ' | ' + budgetRun.out.slice(-300));
+  for (const d of [big, other, small, wordy]) fs.rmSync(d, { recursive: true, force: true });
+}
 fs.rmSync(layoutPlugin, { recursive: true, force: true });
 
 console.log('\n5. a project that is not a git repository');

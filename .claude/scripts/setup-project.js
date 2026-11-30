@@ -345,6 +345,24 @@ function fillPluginCache(rows, pluginRoot) {
 // rewritten, its .gitignore line taken away, and a report line saying so.
 const AGENT_TOOLS = ['codex', 'antigravity', 'gemini'];
 const CODEX_SETTINGS = '.codex/config.toml';
+// Two of Codex's limits fail without a word (issue #314; its AGENTS.md page
+// and its skills page, read 2026-11-29). It stops reading project instructions
+// "once the combined size reaches the limit defined by project_doc_max_bytes
+// (32 KiB by default)", and its list of skills "uses at most 2% of the model's
+// context window, or 8,000 characters when the context window is unknown".
+// The copy block says so in one line each when a project passes one; neither
+// stops the copy. The list budget is judged on the smaller figure.
+const CODEX_DOC_CAP_BYTES = 32 * 1024;
+const CODEX_SKILL_LIST_CHARS = 8000;
+// A skill file's description, from its header: a quoted or a plain value.
+function skillDescription(buf) {
+  const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(buf.toString('utf8'));
+  const line = m ? /^description:[ \t]*(.*)$/m.exec(m[1]) : null;
+  if (!line) return '';
+  const v = line[1].trim();
+  if (v.startsWith('"')) { try { return String(JSON.parse(v)); } catch (e) { return v; } }
+  return v.replace(/^'|'$/g, '');
+}
 const LOCAL_IGNORE_NOTE = '# Added by the LLM Peer Review toolkit: written into this copy only, never saved in git';
 const LAYOUT_DIR = 'agents-layout';
 const LAYOUT_MANIFEST = 'tk/manifest.json';
@@ -412,7 +430,7 @@ function fillLayoutTemplate(source, project) {
 // last copy wrote that this layout no longer carries; `unchosen`, files for a
 // tool no longer chosen that the last copy wrote. Both are left in place.
 function planAgentsLayout(project, pluginRoot, agents, anyVersion) {
-  const plan = { layout: false, version: null, newer: null, manifest: null, files: [], stale: [], unchosen: [], problems: [], sideCopy: [], ignoreAdd: [], ignoreDrop: [], oldProfile: null };
+  const plan = { layout: false, version: null, newer: null, manifest: null, files: [], stale: [], unchosen: [], problems: [], sideCopy: [], ignoreAdd: [], ignoreDrop: [], oldProfile: null, warnings: [] };
   if (!agents || !agents.length) return plan;
   const root = path.join(pluginRoot, LAYOUT_DIR);
   const manifestBytes = readIfFile(path.join(root, LAYOUT_MANIFEST));
@@ -483,6 +501,34 @@ function planAgentsLayout(project, pluginRoot, agents, anyVersion) {
     const last = oldEntry(rel);
     if (manifest.files[rel] !== undefined || last === null || last.block || !safeLayoutPath(last.path)) continue;
     if (fs.existsSync(path.join(project, last.path))) plan.stale.push(last.path);
+  }
+  if (agents.includes('codex')) {
+    // What the project will hold once this plan is applied: a file the plan
+    // writes as it will be written, any other as it is on disk.
+    const after = (f) => (f.status === 'new' || f.status === 'update' ? f.next : readIfFile(path.join(project, f.dest)) || Buffer.alloc(0));
+    const say = (n) => n.toLocaleString('en-US');
+    const rulesText = plan.files.find(f => f.dest === 'AGENTS.md');
+    const bytes = rulesText ? after(rulesText).length : 0;
+    if (bytes > CODEX_DOC_CAP_BYTES) {
+      plan.warnings.push('AGENTS.md is ' + say(bytes) + ' bytes with the toolkit block, over the ' + say(CODEX_DOC_CAP_BYTES) + ' bytes Codex reads by default (project_doc_max_bytes), so Codex stops reading before the end: shorten the project\'s own text in AGENTS.md, or raise project_doc_max_bytes in your Codex settings');
+    }
+    // Every entry Codex will find under .agents/skills/: the toolkit's, and the project's own.
+    const described = new Map();
+    for (const f of plan.files) {
+      const m = /^\.agents\/skills\/([^/]+)\/SKILL\.md$/.exec(f.dest);
+      if (m) described.set(m[1], skillDescription(after(f)).length);
+    }
+    let own = [];
+    try { own = fs.readdirSync(path.join(project, '.agents', 'skills')); } catch (e) { own = []; }
+    for (const name of own) {
+      if (described.has(name)) continue;
+      const file = readIfFile(path.join(project, '.agents', 'skills', name, 'SKILL.md'));
+      if (file !== null) described.set(name, skillDescription(file).length);
+    }
+    const chars = [...described.values()].reduce((a, b) => a + b, 0);
+    if (chars > CODEX_SKILL_LIST_CHARS) {
+      plan.warnings.push('the descriptions of the ' + described.size + ' entries under .agents/skills/ total ' + say(chars) + ' characters, over the ' + say(CODEX_SKILL_LIST_CHARS) + ' Codex gives its list of skills when it does not know the model\'s context window (2% of the window when it does), so Codex may shorten them or leave entries out: shorten the descriptions of the project\'s own skills there');
+    }
   }
   // A local file this copy holds is kept out of git: in a repository, each
   // one's line is added to .gitignore unless it is already there. A file an
@@ -575,6 +621,7 @@ function agentsLayoutReport(plan, agents, recorded, done) {
   if (plan.stale.length) lines.push('    no longer in the toolkit, left in place (remove them by hand when unwanted): ' + plan.stale.join(', '));
   if (plan.unchosen.length) lines.push('    for a tool no longer chosen, left in place (remove them by hand when unwanted): ' + plan.unchosen.join(', '));
   if (plan.problems.length) lines.push('    not copied: ' + plan.problems.join(', '));
+  for (const warning of plan.warnings) lines.push('    warning: ' + warning + '.');
   return lines;
 }
 // <<< the toolkit copy for other agents <<<

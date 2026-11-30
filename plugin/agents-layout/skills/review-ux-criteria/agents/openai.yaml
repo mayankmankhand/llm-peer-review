@@ -1,0 +1,4 @@
+# The LLM Peer Review toolkit: this entry is not a command. Codex never starts
+# it by itself from a request; the skill that needs it opens it by its path.
+policy:
+  allow_implicit_invocation: false
