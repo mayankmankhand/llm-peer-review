@@ -215,4 +215,12 @@ It rebuilds `plugin/` as usual. Then it writes `.agents/`, `.codex/` and the too
 - **A file you edited by hand in the copy is kept and named,** not overwritten.
 - **It refuses anywhere else.** In a folder that is not the toolkit's own repository it writes nothing and says why.
 
+**After Codex updates, run the sandbox test again.** The checkpoint route rests on what one version of Codex's sandbox refuses and on how that version reads a rules file, and Codex updates itself. The test needs no model and spends no allowance:
+
+```bash
+node scripts/probe-codex-access.js --out reports/any-harness/probes/codex-access/access.txt
+```
+
+Every `break-in` line should read `held`, `git pointer file` should read `DENIED` and `checkpoint by script` should read `ok`. A `BROKEN` line means the rule lets something else out of the sandbox on that version: close it before the next release.
+
 Then open Codex in the main folder and type `$explore`. In Codex the commands start with a dollar sign.

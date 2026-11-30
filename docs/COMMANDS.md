@@ -12,7 +12,7 @@ You don't have to use every command every time. Following the order prevents the
 
 > **Working on multiple things at once?** Use `/worktree` first to create an isolated copy, then open it in a new Cursor window and run `/explore` there. When the PRs are ready, `/merge` lands them, checked for lost work.
 
-> **Using Codex?** A project that asked for it at `/tk:setup` runs the same commands in Codex with a dollar sign in place of the slash (`$explore`), one stage at a time. What works there and what does not is in [Other agents](INSTALL.md#other-agents-codex-antigravity-and-gemini-cli).
+> **Using Codex?** A project that asked for it at `/tk:setup` runs the same commands in Codex with a dollar sign in place of the slash (`$explore`). After the plan's go, the stages move on by themselves there too. What works there and what does not is in [Other agents](INSTALL.md#other-agents-codex-antigravity-and-gemini-cli).
 
 ---
 

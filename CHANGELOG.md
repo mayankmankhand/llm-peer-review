@@ -4,18 +4,20 @@
 
 ## Unreleased
 
-**The toolkit now runs in Codex too, for a project that asks for it (#287).** One answer at `/tk:setup` puts a copy of the toolkit into your project that Codex can read, and the five stages run there with a dollar sign in place of the slash. One full practice cycle passed in Codex CLI 0.172.0. Claude Code stays the home of the toolkit, and a project that does not opt in gets nothing new.
+**The toolkit now runs in Codex too, for a project that asks for it (#287, #314).** One answer at `/tk:setup` puts a copy of the toolkit into your project that Codex can read. You type `$explore`, approve the plan, and the rest moves on by itself, as in Claude Code. Two full practice cycles passed in Codex CLI 0.172.0, the second with nobody at the keyboard. Claude Code stays the home of the toolkit, and a project that does not opt in gets nothing new.
 
 ### Added
 
-- **The toolkit in Codex (#287).** `/tk:setup` asks one new question, "Also generate the toolkit for other agents? (codex, antigravity, gemini, none)", and none is the default. Answer `codex` and setup writes the toolkit's commands, its helpers and a block of rules in `AGENTS.md` into your project, for you to commit. In Codex you type `$explore`, `$create-plan`, `$execute`, `$review` and `$document`, one stage at a time. `/tk:upgrade` keeps that copy at the plugin's version. The whole picture is in [Other agents](docs/INSTALL.md#other-agents-codex-antigravity-and-gemini-cli).
-- **A permission file so Codex can save a checkpoint.** Codex's sandbox refuses every write inside git's folder, so it could not commit. Setup writes one small file, `.codex/config.toml`, that lets git's own storage be written while git's hooks and settings stay locked. Every command still runs inside the sandbox. The file is for your copy of the project only: setup keeps it out of git, and Codex reads it only in a project you have trusted in Codex.
-- **A write-guard for helpers outside Claude Code.** In Claude Code a reviewer or a judge cannot edit a file. Codex cannot lock a helper that way. The guard records the project's files before each helper starts and puts back anything the helper changed, and the run throws that helper's answer away and starts it once more. It keeps the text of everything it put back, in case a change was your own. Helpers there run one at a time.
+- **The toolkit in Codex (#287).** `/tk:setup` asks one new question, "Also generate the toolkit for other agents? (codex, antigravity, gemini, none)", and none is the default. Answer `codex` and setup writes the toolkit's commands, its helpers and a block of rules in `AGENTS.md` into your project, for you to commit. In Codex the commands start with a dollar sign: `$explore`, `$create-plan`, `$execute`, `$review` and `$document`. `/tk:upgrade` keeps that copy at the plugin's version. The whole picture is in [Other agents](docs/INSTALL.md#other-agents-codex-antigravity-and-gemini-cli).
+- **Stages move on by themselves in Codex (#314).** After `$explore`, Codex carries on into the plan and stops there. Say go, and the build, the review and the write-up follow, each one only after the stage before it passed its own check. The brakes are the ones Claude Code has: the plan always waits for you, "no chaining" stops after the stage that is running, and a stage that cannot hand off names the next command.
+- **A checkpoint script, so Codex's sandbox stays locked (#314).** Codex's sandbox refuses every write inside git's folder, so it cannot commit. The toolkit leaves that lock in place. One script saves or undoes a checkpoint, and one rule lets that script, and nothing else, run outside the sandbox without asking. Setup writes the rule on each machine and keeps it out of git, and Codex reads it only in a project you have trusted in Codex. A sandbox test on Codex 0.172.0 tried thirteen ways to get something else out through the rule, and all thirteen were held. In a project with a commit hook the script refuses, and Codex asks you to save that checkpoint.
+- **A write-guard for helpers outside Claude Code (#287, #314).** In Claude Code a reviewer or a judge cannot edit a file. Codex cannot lock a helper that way. The guard records the project's files before a helper starts and puts back anything it changed, and the run throws that answer away and starts the helper once more. It keeps the text of everything it put back, in case a change was your own. Reviewers a stage starts together run side by side under one guard. If anything changed while they ran, they all run again one at a time.
 - **A notice when the copy and the plugin differ.** When Claude Code starts in a project whose copy for other agents is at another version than the plugin, it names both versions and the fix. Setup and the upgrade never write an older copy over a newer one: they leave it as it is and say to update the plugin.
 - **An optional push check for every tool.** When you choose another agent, setup also writes a git pre-push hook if the repository has none, so every push from that clone runs the toolkit's scan for secrets, whoever makes it.
-- **Copies for Antigravity and Gemini CLI, untested.** They are generated the same way as the Codex copy. Neither has been run.
+- **Two warnings about limits Codex applies silently (#314).** Setup and the upgrade say so when `AGENTS.md` with the toolkit's rules is over the 32 KiB Codex reads, and when the descriptions of the entries under `.agents/skills/` total more than the 8,000 characters Codex gives its list of skills.
+- **Copies for Antigravity and Gemini CLI, untested.** They are generated the same way as the Codex copy and carry the same rules. Neither has been run.
 - **Maintainer only: the toolkit's own repository can be used in Codex.** `node scripts/build-plugin.js --self` writes this repository its own copy, kept out of git. `docs/EXTENDING.md` has the steps under "Working on the Toolkit Itself in Codex".
-- **Maintainer only: three scripts for a practice run in another tool.** `scripts/probe-practice.js` builds the practice project the same way every time. `scripts/probe-score.js` writes the run's result line from the files it left, so no result is typed by hand. `scripts/probe-codex-access.js` measures what Codex's sandbox lets through, with no model run.
+- **Maintainer only: three scripts for a practice run in another tool.** `scripts/probe-practice.js` builds the practice project the same way every time. `scripts/probe-score.js` writes the run's result line from the files it left, so no result is typed by hand. `scripts/probe-codex-access.js` measures what Codex's sandbox lets through and tries the break-ins, with no model run.
 
 ### Changed
 
@@ -23,26 +25,32 @@
 - **The page opener says so when it cannot open a page.** Inside a sandbox on Windows with WSL no Windows program can start, and the opener used to report success there with nothing opened. It now says that no Windows program can start from that shell and that the same command works outside the sandbox.
 - **The codebase map leaves out the toolkit's own copy.** In a project that carries the copy for other agents, `/tk:index` no longer maps those files as if they were yours.
 - **The docs no longer send Codex users to the copy-install.** Cursor and other editors without Claude Code plugins still use it.
+- **Codex is never asked "Models: best, fit or cheap?" (#314).** The copy takes that question and every Claude model name out of what Codex reads. Every stage and helper there runs on the model your Codex session uses. A plan written in Codex carries `**Models:** fit`, so a later Claude Code session reads it as usual.
+- **Codex starts only commands by itself (#314).** The copy's rule files and criteria, which other commands open by path, are marked so Codex never starts one from a plain request. Measured on Codex 0.172.0: its list of skills held all 27 commands and none of the 16 other entries.
+- **The rules Codex reads cover two more things (#314).** A project's own rule files under `.claude/rules/` are read there, and the rule for opening pages names the plan page, the review page and the cycle page.
 
 ### Limits in Codex
 
 - **Pages open from your disk.** Nothing is published, and Codex asks before it opens one outside its sandbox.
 - **A test that starts a local web server, and anything on the network, needs your yes.** The copy ships with network access off.
-- **The browser review cannot run,** and a review takes longer because helpers run one at a time.
-- **The permission file trusts Codex with your git folder.** It keeps git's hooks and its settings file locked, but it is looser than Codex's default: a sandbox test showed a command can still write git's pointer file, which git obeys at your next git command. Locking that file too stops every checkpoint.
-- **Open Codex in the project's main folder.** A session opened inside a side copy (a git worktree) cannot save a checkpoint.
+- **The browser review cannot run.**
+- **The checkpoint rule was tested on one version of Codex.** The thirteen attempts were held on Codex 0.172.0. That is thirteen named attempts, not proof that there is no other, and Codex's docs call rules files experimental. `docs/EXTENDING.md` says how to run the test again after Codex updates.
+- **Open Codex in the project's main folder.** The checkpoint rule is written there only. In a side copy (a git worktree), and in a fresh clone until `/tk:setup` runs there, Codex asks before each checkpoint.
 - **Setup, upgrade, the corrections log, the time report, `/tk:error-analysis` and `/tk:cloud` stay in Claude Code.**
-- **Your own commands, skills and helpers are not copied.** Your `CLAUDE.md` and the files in `.claude/toolkit/` are read.
+- **Your own commands, skills and helpers are not copied.** Your `CLAUDE.md`, your own rule files under `.claude/rules/` and the files in `.claude/toolkit/` are read.
 
 ### Upgrading
 
 - Nothing changes unless you opt in. The plugin update brings no setup step and no new permission rows for a Claude Code project.
-- To turn Codex on in a project that is already set up, run `/tk:setup` again in Claude Code and answer `codex`. Commit the files it lists, open Codex in the project's main folder, and say yes when it asks whether you trust the folder.
+- To turn Codex on in a project that is already set up, run `/tk:setup` again in Claude Code and answer `codex`. Commit the files it lists, open Codex in the project's main folder, and say yes when it asks whether you trust the folder. [The checklist](docs/INSTALL.md#turn-codex-on-in-a-project-a-checklist) has every step.
+- Run `/tk:setup` once on each machine and in each fresh clone. The checkpoint rule names full paths on that machine and is not saved in git.
 - Cursor and other editors keep the copy-install. Codex no longer uses it: a project that copied the toolkit in for Codex by that route moves to the plugin with `/tk:setup` in Claude Code first.
 
 ### Why
 
 Issue #287 asked for the toolkit to work in whichever coding tool is open. It was built for Codex first and proven the slow way. Two unattended practice attempts found the faults: a page opener that reported success with nothing opened, scripts that could not start a child program inside the sandbox, Codex's limit on open helpers, and judges that refused to read a file because their instructions named tools Codex does not have. Each was fixed with a test that failed first. The third attempt was typed by hand, stage by stage, and its result line reads 5 of 5 stages with every helper's guard line clean. That is one run on one small app, on Linux under WSL. It shows the stages work in Codex. It does not measure how well Codex reviews, and it says nothing yet about Antigravity or Gemini CLI.
+
+Issue #314 then set out to make the loop in Codex feel like Claude Code. The first copy opened git's folder to Codex's sandbox with a permission file, and a sandbox test showed a way through it. This copy keeps git's folder locked and saves a checkpoint with one script and one rule. It also lets the stages move on by themselves and the reviewers run side by side. A practice cycle then ran with nobody at the keyboard. It took four typed lines: `$explore`, one answer to a question explore asked, "go" at the plan, and one answer to the review, which asks before it edits a command file. All three handoffs happened by themselves, no approval was asked, and the result line reads `bar: met`. That is again one run on one small app.
 
 ## v8.0.25 - Write the Way You Talk (2026-11-20)
 
