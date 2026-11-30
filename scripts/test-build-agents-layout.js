@@ -389,7 +389,7 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   const block = L('AGENTS.md');
   const parts = {
     cap: /^\[agents\]\nmax_concurrent_threads_per_session = 32$/m.test(cfg),
-    close: block.includes('When a helper\'s answer is saved, close that helper before you start the next one. Codex keeps a finished helper open and refuses to start another once too many are open.'),
+    close: block.includes('When a helper\'s answer is saved, close that helper. Codex keeps a finished helper open and refuses to start another once too many are open.'),
     handsOff: block.includes('Between a guard\'s begin and its end, change nothing yourself: no edit, no staged file, no commit. Run `end` first, then do your own work. A commit of your own made while a guard is open reads as the helper\'s, and the guard will say HEAD moved.'),
     // A second practice run stopped at its last check: the test started a local
     // web server, which Codex's sandbox refuses (measured 2026-11-29).
@@ -517,6 +517,30 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
     handoffScript: has('tk/scripts/session-init.js'),
   };
   check('314: the rules block lets a stage hand off', Object.values(parts).every(Boolean), why(JSON.stringify(parts) + ' ' + wrong.concat(stale).slice(0, 4).join(' | ')));
+}
+
+// 23. Helpers a stage starts together run under one guard (issue #314). The
+// rules block carries the two texts the owner approved: a helper is closed when
+// its answer is saved (no longer "before you start the next one"), and the
+// write-guard paragraph opens with the batch form in place of "Never run two
+// guarded helpers at once", its other sentences word for word. The bullet on
+// the canary for judges is byte for byte what it was at 99720fc: a judge in a
+// batch is held to it like any other. Literals, as approved.
+{
+  const block = L('AGENTS.md');
+  const lines = block.split('\n');
+  const CLOSE = "When a helper's answer is saved, close that helper. Codex keeps a finished helper open and refuses to start another once too many are open.";
+  const GUARD_OPENS = "- **The write-guard.** In Claude Code no helper can change a file. Here one can, so wrap every helper in the write-guard:";
+  const BATCH = "  Helpers a skill starts together run as one batch: `node .agents/tk/scripts/write-guard.js begin <label> --batch <name>,<name>`, start them all, wait for every answer, then `node .agents/tk/scripts/write-guard.js end <label>`. It prints one line for each helper. `CLEAN`: use that answer. `INVALID`: something changed while the batch ran, and the guard cannot tell whose change it was, so it has put the files back; throw every answer in the batch away and run those helpers again one at a time, each under its own guard as above. The guard refuses a second begin while one is open. The canary rule below holds for every judge in a batch. Between a guard's begin and its end, change nothing yourself: no edit, no staged file, no commit. Run `end` first, then do your own work. A commit of your own made while a guard is open reads as the helper's, and the guard will say HEAD moved.";
+  const CANARY = "- **The canary for judges.** A judge (a skeptic of the double-check, the fix verifier, the plan critic, the design critic or comparer, the decision checker) must never see this conversation. Before the first judge of a run, run `node -e \"console.log('CANARY: ' + require('crypto').randomBytes(6).toString('hex'))\"` so its line sits in this conversation, and keep that line. Never put it in a helper's prompt. Each judge's helper file tells it to repeat a canary line it can see as its first line, so a judge whose answer starts with your canary line saw this conversation: throw that answer away and start the judge once more. A judge whose answer starts with it a second time counts as a helper that failed, handled as the skill says for one.";
+  const parts = {
+    close: block.includes(CLOSE) && !block.includes('close that helper before you start the next one'),
+    guardOpens: lines.includes(GUARD_OPENS) && !block.includes('one helper at a time:'),
+    batch: lines.includes(BATCH),
+    oldGone: !block.includes('Never run two guarded helpers at once') && !block.includes('because it cannot tell two helpers\' changes apart'),
+    canary: lines.filter(l => l === CANARY).length === 1,
+  };
+  check('314: the rules block describes a batch', Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
 }
 
 // Every rewrite the layout could not settle is listed by the build, never shipped silently.

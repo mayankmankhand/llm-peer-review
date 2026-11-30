@@ -5,7 +5,7 @@
       "path": "AGENTS.md",
       "tool": "all",
       "block": true,
-      "sha256": "689cc5e5201d8435d9f3efe749827f3511a7f8fd5793cf2cc56613f5482c2452"
+      "sha256": "f9c14ff7c998b794fb7f6218b7049b2c23bb71b722801a70591873e1a6661756"
     },
     "antigravity/agents/audit-skeptic.md": {
       "path": ".agents/agents/audit-skeptic.md",
@@ -613,7 +613,7 @@
     "tk/scripts/write-guard.js": {
       "path": ".agents/tk/scripts/write-guard.js",
       "tool": "all",
-      "sha256": "3bb927e0a7d05daf93b899ddabe0fe657a48839e6cc3704d3b1d2b4814e820b7"
+      "sha256": "eb965836f57c698ce6c86302866a95c8ef2b2b687e36e455dd7eee33ab8ee800"
     },
     "tk/seed/LESSONS-detail.md": {
       "path": ".agents/tk/seed/LESSONS-detail.md",

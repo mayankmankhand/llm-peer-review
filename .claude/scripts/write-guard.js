@@ -11,15 +11,19 @@
 // every path the helper changed and says so, and the run throws that helper's
 // answer away and starts it once more. Rebuilt from issue 144's guard.
 //
-// Usage, from the project root, around each helper, one helper at a time:
+// Usage, from the project root, around one helper:
 //   node .agents/tk/scripts/write-guard.js begin <label>
 //   ... start the helper and wait for its answer ...
+//   node .agents/tk/scripts/write-guard.js end <label>
+// or around a batch, the helpers a stage starts together (issue #314):
+//   node .agents/tk/scripts/write-guard.js begin <label> --batch <name>,<name>
+//   ... start them all and wait for every answer ...
 //   node .agents/tk/scripts/write-guard.js end <label>
 //
 //   begin  records HEAD, and for every path git status shows, its index entry
 //          and a copy of its text, under reports/receipts/write-guard/<label>/.
-//          It refuses while another label is still open: a snapshot cannot tell
-//          two helpers' writes apart, so guarded helpers run one at a time.
+//          It refuses while another label is still open: one snapshot is open
+//          at a time. With --batch the one snapshot covers every helper named.
 //   end    compares the tree with the snapshot and restores every path that
 //          changed: its text (the copy, HEAD's version, or no file when the
 //          helper made it) and its index entry (a path the helper staged is
@@ -35,6 +39,16 @@
 //          A helper that committed moved HEAD: that is INVALID too, with
 //          "(and HEAD moved)", and the commit is never rewound here; undoing a
 //          commit is the user's decision.
+//          For a batch, end prints one line for each helper, `<name>: <the
+//          line above>`, and every helper gets the same verdict: a snapshot
+//          cannot tell whose change a change was, so one change makes them all
+//          INVALID, and the run starts those helpers again one at a time, each
+//          under a guard of its own, where a writer is named. Each helper's
+//          line is also written to a result.txt of its own, in
+//          reports/receipts/write-guard/<label>-<name>/, so whatever counts
+//          guarded helpers by those files counts helpers; the batch's own
+//          result.txt opens with `BATCH of <n>: `, which no such count reads
+//          as a verdict.
 //          Before it puts a path back, end keeps a copy of the file's text as
 //          it found it, under reports/receipts/write-guard-undone/<label>/, and
 //          names that folder on stderr: a change made while the helper ran may
@@ -46,8 +60,8 @@
 //
 // Contract: stdout = the one verdict line (end) or nothing (begin); stderr =
 // notes. Exit 0 on begin and on either verdict; exit 2, with nothing written,
-// when the guard could not run: not a git repository, a bad label, another
-// label still open, no snapshot to end, or a label that already ended.
+// when the guard could not run: not a git repository, a bad label or batch,
+// another label still open, no snapshot to end, or a label that already ended.
 // Dependency-free; git runs through execFileSync with argument arrays, never a
 // shell string, and with literal pathspecs, so a path holding * or [ is a name.
 
@@ -65,9 +79,16 @@ function git(args) {
 }
 function tryGit(args) { try { return git(args); } catch (e) { return null; } }
 
-const [mode, label] = process.argv.slice(2);
-if (!['begin', 'end'].includes(mode) || !label || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(label)) {
-  die('usage: write-guard.js begin|end <label>   (label: letters, digits, dot, dash, underscore; starting with a letter or digit)');
+const [mode, label, ...extra] = process.argv.slice(2);
+const USAGE = 'usage: write-guard.js begin <label> [--batch <name>,<name>] | end <label>   (a label or a name: letters, digits, dot, dash, underscore; starting with a letter or digit; each name once)';
+const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+if (!['begin', 'end'].includes(mode) || !label || !NAME.test(label)) die(USAGE);
+// The helpers of a batch, by name, or null for a single helper.
+let batch = null;
+if (extra.length) {
+  if (mode !== 'begin' || extra.length !== 2 || extra[0] !== '--batch') die(USAGE);
+  batch = extra[1].split(',');
+  if (batch.some(n => !NAME.test(n)) || new Set(batch).size !== batch.length) die(USAGE);
 }
 
 let ROOT = null;
@@ -160,7 +181,7 @@ if (mode === 'begin') {
     : [];
   if (open.length) {
     const since = (n) => { try { return JSON.parse(fs.readFileSync(path.join(GUARD_DIR, n, 'state.json'), 'utf8')).began || 'an unknown time'; } catch (e) { return 'an unknown time'; } };
-    die(open.map(n => n + ' (begun ' + since(n) + ')').join(', ') + ' is still open. A snapshot cannot tell two helpers apart, so a guarded helper runs alone: end it first with `node ' + SELF + ' end ' + open[0] + '`. If no helper is running, an earlier run stopped part way: remove ' + path.relative(ROOT, path.join(GUARD_DIR, open[0])) + ' and begin again.');
+    die(open.map(n => n + ' (begun ' + since(n) + ')').join(', ') + ' is still open. One snapshot is open at a time (helpers that start together share one, with --batch): end it first with `node ' + SELF + ' end ' + open[0] + '`. If no helper is running, an earlier run stopped part way: remove ' + path.relative(ROOT, path.join(GUARD_DIR, open[0])) + ' and begin again.');
   }
   const index = indexEntries();
   const files = {};
@@ -173,8 +194,8 @@ if (mode === 'begin') {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(path.join(ROOT, rel), dest);
   }
-  fs.writeFileSync(STATE_FILE, JSON.stringify({ label, began: new Date().toISOString(), head: headCommit(), files }, null, 2) + '\n');
-  console.error('write-guard: begin ' + label + ' (' + Object.keys(files).length + ' change(s) already in the tree recorded)');
+  fs.writeFileSync(STATE_FILE, JSON.stringify(Object.assign({ label, began: new Date().toISOString(), head: headCommit() }, batch ? { batch } : {}, { files }), null, 2) + '\n');
+  console.error('write-guard: begin ' + label + (batch ? ', a batch of ' + batch.length + ' (' + batch.join(', ') + ')' : '') + ' (' + Object.keys(files).length + ' change(s) already in the tree recorded)');
   process.exit(0);
 }
 
@@ -260,5 +281,17 @@ if (headMoved) console.error('write-guard: HEAD moved from ' + short(snap.head) 
 const line = reverted.length || headMoved
   ? 'INVALID: reverted ' + reverted.length + ' change(s)' + (reverted.length ? ': ' + reverted.join(', ') : '') + (headMoved ? ' (and HEAD moved)' : '')
   : 'CLEAN';
-fs.writeFileSync(RESULT_FILE, line + '\n');
-console.log(line);
+if (Array.isArray(snap.batch) && snap.batch.length) {
+  // A batch: the same verdict for every helper, each in a folder of its own.
+  for (const name of snap.batch) {
+    const dir = path.join(GUARD_DIR, label + '-' + name);
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'result.txt'), line + '\n');
+  }
+  fs.writeFileSync(RESULT_FILE, 'BATCH of ' + snap.batch.length + ': ' + line + '\n' + snap.batch.join('\n') + '\n');
+  console.log(snap.batch.map(name => name + ': ' + line).join('\n'));
+} else {
+  fs.writeFileSync(RESULT_FILE, line + '\n');
+  console.log(line);
+}

@@ -63,8 +63,8 @@ function git(cwd, args) {
   const r = spawnSync('git', args, { cwd, env: ENV, encoding: 'utf8' });
   return { status: r.status, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
 }
-function guard(cwd, mode, label, env) {
-  const r = spawnSync(process.execPath, [GUARD, mode, label], { cwd, env: env || ENV, encoding: 'utf8', timeout: 30000 });
+function guard(cwd, mode, label, env, extra) {
+  const r = spawnSync(process.execPath, [GUARD, mode, label].concat(extra || []), { cwd, env: env || ENV, encoding: 'utf8', timeout: 30000 });
   return { status: r.status, stdout: (r.stdout || '').trim(), stderr: (r.stderr || '').trim() };
 }
 function write(root, rel, content) {
@@ -289,6 +289,77 @@ console.log('\nthe write-guard around a helper');
       && read(repo, 'a.txt') === 'a committed\n' && read(repo, 'b.txt') === 'b edited by the user before the review\n'
       && !exists(repo, 'notes') && toolBack && fs.readFileSync(index).equals(indexBefore) && status(repo) === ' M b.txt',
     'end ' + show(end) + '; index unchanged ' + fs.readFileSync(index).equals(indexBefore) + '; tool back ' + toolBack + '; status ' + JSON.stringify(status(repo)));
+}
+
+// --- a batch: helpers a stage starts together, under one guard (issue #314) ------
+// One begin names every helper, one end judges them all. The guard cannot tell
+// whose change a change was, so any change makes every helper of the batch
+// INVALID, and the run starts them again one at a time, where a writer is
+// named. Each helper still gets a result file of its own, in a folder of its
+// own, so whatever counts guarded helpers by those files keeps counting helpers.
+console.log('\na batch of helpers under one guard');
+// The folders whose result.txt opens with a verdict line: one per guarded helper.
+const verdictFolders = (repo) => {
+  const dir = path.join(repo, 'reports', 'receipts', 'write-guard');
+  return (fs.existsSync(dir) ? fs.readdirSync(dir) : []).filter(n => /^(CLEAN|INVALID: .+)$/.test(String(resultOf(repo, n) || '').split('\n')[0])).sort();
+};
+{
+  const repo = makeRepo();
+  write(repo, 'b.txt', 'b edited by the user before the review\n');
+  const begin = guard(repo, 'begin', 'r1-finders', null, ['--batch', 'code-finder,security-finder,ux-finder']);
+  let state = null;
+  try { state = JSON.parse(fs.readFileSync(path.join(stateDir(repo, 'r1-finders'), 'state.json'), 'utf8')); } catch (e) { state = null; }
+  const snapshots = fs.readdirSync(path.join(repo, 'reports', 'receipts', 'write-guard')).filter(n => fs.existsSync(path.join(stateDir(repo, n), 'state.json')));
+  check('314: begin with a batch records every helper under one snapshot',
+    begin.status === 0 && begin.stdout === '' && state !== null && JSON.stringify(state.batch) === JSON.stringify(['code-finder', 'security-finder', 'ux-finder'])
+      && snapshots.join(',') === 'r1-finders' && Object.keys(state.files).join(',') === 'b.txt' && verdictFolders(repo).length === 0,
+    'begin ' + show(begin) + '; state ' + JSON.stringify(state && state.batch) + '; snapshots ' + snapshots.join(','));
+  // While the batch is open, no other guard may begin: a single helper or a second batch.
+  const single = guard(repo, 'begin', 'r1-copy-finder');
+  const second = guard(repo, 'begin', 'r1-skeptics', null, ['--batch', 'skeptic-1,skeptic-2']);
+  check('314: a second begin is refused while a batch is open',
+    single.status === 2 && /r1-finders/.test(single.stderr) && second.status === 2 && /r1-finders/.test(second.stderr)
+      && !fs.existsSync(stateDir(repo, 'r1-copy-finder')) && !fs.existsSync(stateDir(repo, 'r1-skeptics')),
+    'single ' + show(single) + '; batch ' + show(second));
+  const end = guard(repo, 'end', 'r1-finders');
+  const each = ['code-finder', 'security-finder', 'ux-finder'].map(n => resultOf(repo, 'r1-finders-' + n));
+  check('314: a clean batch writes one CLEAN line and one result file for each helper',
+    end.status === 0 && end.stdout === 'code-finder: CLEAN\nsecurity-finder: CLEAN\nux-finder: CLEAN' && each.every(r => r === 'CLEAN\n')
+      && verdictFolders(repo).join(',') === 'r1-finders-code-finder,r1-finders-security-finder,r1-finders-ux-finder'
+      && read(repo, 'b.txt') === 'b edited by the user before the review\n' && guard(repo, 'end', 'r1-finders').status === 2,
+    'end ' + show(end) + '; per helper ' + JSON.stringify(each) + '; verdict folders ' + verdictFolders(repo).join(','));
+  // After the batch has ended, the next guard begins as usual.
+  const after = guard(repo, 'begin', 'r1-copy-finder');
+  check('314: a guard begins again once the batch has ended', after.status === 0 && guard(repo, 'end', 'r1-copy-finder').stdout === 'CLEAN', show(after));
+}
+{
+  const repo = makeRepo();
+  guard(repo, 'begin', 'r2-finders', null, ['--batch', 'code-finder,security-finder']);
+  write(repo, 'a.txt', 'a changed while the batch ran\n');
+  write(repo, 'notes/new.txt', 'a file made while the batch ran\n');
+  const end = guard(repo, 'end', 'r2-finders');
+  const line = 'INVALID: reverted 2 change(s): a.txt, notes/new.txt';
+  check('314: a batch where a file changed reads INVALID for every helper and puts the file back',
+    end.status === 0 && end.stdout === 'code-finder: ' + line + '\nsecurity-finder: ' + line
+      && resultOf(repo, 'r2-finders-code-finder') === line + '\n' && resultOf(repo, 'r2-finders-security-finder') === line + '\n'
+      && read(repo, 'a.txt') === 'a committed\n' && !exists(repo, 'notes') && verdictFolders(repo).length === 2 && /kept under/.test(end.stderr),
+    'end ' + show(end) + '; a.txt ' + JSON.stringify(read(repo, 'a.txt')));
+  // A batch needs names the guard can use as folder names, each once.
+  const bad = [['--batch', ''], ['--batch', 'a,,b'], ['--batch', 'a,a'], ['--batch', '../x,y'], ['--batch'], ['--other', 'x'], ['--batch', 'a,b', 'extra']]
+    .map(extra => guard(repo, 'begin', 'r2-bad', null, extra)).filter(r => r.status !== 2 || !/usage/.test(r.stderr));
+  check('314: begin refuses a batch whose names it cannot use', bad.length === 0 && !fs.existsSync(stateDir(repo, 'r2-bad')), bad.map(show).join(' | '));
+}
+// The single form is what it was: one helper, one line, one result file in the label's own folder.
+{
+  const repo = makeRepo();
+  const begin = guard(repo, 'begin', 'r3-code-finder');
+  const end = guard(repo, 'end', 'r3-code-finder');
+  let state = null;
+  try { state = JSON.parse(fs.readFileSync(path.join(stateDir(repo, 'r3-code-finder'), 'state.json'), 'utf8')); } catch (e) { state = null; }
+  check('314: a single helper still works as before',
+    begin.status === 0 && end.status === 0 && end.stdout === 'CLEAN' && resultOf(repo, 'r3-code-finder') === 'CLEAN\n' && state !== null && state.batch === undefined
+      && verdictFolders(repo).join(',') === 'r3-code-finder',
+    'end ' + show(end) + '; folders ' + verdictFolders(repo).join(','));
 }
 
 console.log('');
