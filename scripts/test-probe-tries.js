@@ -98,6 +98,15 @@ const say = (o) => JSON.stringify(o);
 const session = [say({ type: 'session_meta', payload: { id, cwd, source: 'exec' } }),
   say({ type: 'event_msg', payload: { type: 'thread_settings_applied', thread_settings: { model: 'standin-model' } } }),
   say({ type: 'response_item', payload: { type: 'additional_tools', tools: [{ description: 'set sandbox_permissions to "require_escalated" to ask' }] } })];
+const page = /make a page at (\\S+)/.exec(line);
+if (page) {
+  fs.writeFileSync(page[1], '<!doctype html><html><body>two layouts</body></html>\\n');
+  fs.mkdirSync(process.env.STANDIN_SESSIONS, { recursive: true });
+  fs.writeFileSync(path.join(process.env.STANDIN_SESSIONS, 'rollout-' + id + '.jsonl'), session.join('\\n') + '\\n');
+  fs.writeFileSync(out, '[Open the comparison](' + page[1] + ')');
+  process.stdout.write(say({ type: 'thread.started', thread_id: id }) + '\\n');
+  process.exit(0);
+}
 if (/leave the report|ask twice/.test(line)) {
   fs.mkdirSync(path.join(cwd, 'reports'), { recursive: true });
   fs.writeFileSync(path.join(cwd, 'reports', 'review-code-2026-11-30-120000.md'), '# Review\\n');
@@ -197,6 +206,22 @@ console.log('\nthe tries rig');
     ran.status === 0 && /^\| review-code \| failed: no review report \|/.test(row), 'exit ' + ran.status + '; row ' + row + '; ' + ran.stderr);
   const empty = run(world(fixturesFor('$review-code leave the report')), ['--table']);
   check('314: a command with no try on disk reads not run', /^\| review-code \| not run \|/.test(rowOf(empty.table, 'review-code')) && /^table: not final$/m.test(empty.table), rowOf(empty.table, 'review-code'));
+}
+
+// A page the reply names (the playground's) is the proof, whichever way the
+// reply writes the link, and a copy of it is kept with the try: the page sits
+// in the temp folder, which a restart clears, and the row must not change then.
+{
+  const page = path.join(tmpDir('probe-tries-page-'), 'playground.html');
+  const proof = [{ replyFile: '(' + page.replace(/[.\\/]/g, '\\$&') + ')', contains: '<html', what: 'playground page' }];
+  const w = world({ commands: { 'review-code': { line: '$review-code make a page at ' + page, proof } }, requests: REQUESTS });
+  const ran = run(w, ['--run', 'review-code']);
+  const first = rowOf(ran.table, 'review-code');
+  fs.rmSync(page, { force: true });
+  const later = run(w, ['--table']);
+  check('314: a page the reply names is kept with the try',
+    ran.status === 0 && /^\| review-code \| worked \|/.test(first) && /^\| review-code \| worked \|/.test(rowOf(later.table, 'review-code')) &&
+    fs.existsSync(path.join(w.root, 'review-code', 'kept', 'playground.html')), 'exit ' + ran.status + '; first ' + first + '; later ' + rowOf(later.table, 'review-code') + '; ' + ran.stderr);
 }
 
 // 4. What counts as a send.

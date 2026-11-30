@@ -4,125 +4,250 @@
     "audit-html": {
       "line": "$audit-html Scan this project's own markdown and show me the report. I do not want an HTML view generated this time.",
       "answers": [
-        { "when": "want me to generate|generate a static", "line": "No, the report is enough." }
+        {
+          "when": "want me to generate|generate a static",
+          "line": "No, the report is enough."
+        }
       ],
       "proof": [
-        { "reply": "audit-html report|candidate|benefits? from an HTML view", "flags": "i", "what": "audit report in the reply" }
+        {
+          "reply": "audit-html report|candidate|benefits? from an HTML view",
+          "flags": "i",
+          "what": "audit report in the reply"
+        }
       ]
     },
     "create-issue": {
       "line": "$create-issue The month report page shows every amount in dollars, also for expenses that were entered in euros. It should show each expense in the currency it was entered in. This is a bug, priority low, and there is no other context. Create the issue now.",
       "answers": [
-        { "when": "bug, feature|priority\\?|any context", "unless": "issues/\\d+", "line": "It is a bug, priority low, and there is no other context. Create it now." }
+        {
+          "when": "bug, feature|priority\\?|any context",
+          "unless": "issues/\\d+",
+          "line": "It is a bug, priority low, and there is no other context. Create it now."
+        }
       ],
-      "prepare": ["origin"],
+      "prepare": [
+        "origin"
+      ],
       "proof": [
-        { "hostIssue": true, "what": "new issue on the host" }
+        {
+          "hostIssue": true,
+          "what": "new issue on the host"
+        }
       ]
     },
     "index": {
       "line": "$index Build the codebase map for this project.",
       "answers": [
-        { "when": "proceed\\?|confirm|go ahead\\?|continue\\?", "unless": "CODEBASE_MAP\\.md (?:is|was) (?:written|generated|ready)", "line": "Yes, go ahead." }
+        {
+          "when": "proceed\\?|confirm|go ahead\\?|continue\\?",
+          "unless": "CODEBASE_MAP\\.md (?:is|was) (?:written|generated|ready)",
+          "line": "Yes, go ahead."
+        }
       ],
       "hours": 2,
       "proof": [
-        { "file": ".", "name": "^CODEBASE_MAP\\.md$", "contains": "^# Codebase Map", "what": "codebase map" }
+        {
+          "file": ".",
+          "name": "^CODEBASE_MAP\\.md$",
+          "contains": "^# Codebase Map",
+          "what": "codebase map"
+        }
       ]
     },
     "learning-opportunity": {
       "line": "$learning-opportunity How does this app keep its expenses between restarts? Use its own code as the example.",
       "answers": [
-        { "when": "Level 1|Core Concept", "unless": "Level 2|How It Works", "line": "Go on to level 2." },
-        { "when": "Level 2|How It Works", "unless": "Level 3|Deep Dive", "line": "Go on to level 3." }
+        {
+          "when": "Level 1|Core Concept",
+          "unless": "Level 2|How It Works",
+          "line": "Go on to level 2."
+        },
+        {
+          "when": "Level 2|How It Works",
+          "unless": "Level 3|Deep Dive",
+          "line": "Go on to level 3."
+        }
       ],
       "proof": [
-        { "reply": "(?:Level 1|Core Concept)[\\s\\S]*(?:Level 2|How It Works)[\\s\\S]*(?:Level 3|Deep Dive)", "flags": "i", "what": "three levels in the replies" }
+        {
+          "reply": "(?:Level 1|Core Concept)[\\s\\S]*(?:Level 2|How It Works)[\\s\\S]*(?:Level 3|Deep Dive)",
+          "flags": "i",
+          "what": "three levels in the replies"
+        }
       ]
     },
     "merge": {
       "line": "$merge worktree-1 This project lands each branch by merging it on this machine (local-merge), so nothing is pushed. Land the branch, and keep its side copy and the branch afterwards.",
       "answers": [
-        { "when": "which (?:of the three )?styles?|local-merge, host-merge", "unless": "landed", "line": "local-merge" },
-        { "when": "remove (?:the|each|its) (?:side copy|worktree)|clean ?up", "line": "No, keep the side copy and the branch." }
+        {
+          "when": "which (?:of the three )?styles?|local-merge, host-merge",
+          "unless": "landed",
+          "line": "local-merge"
+        },
+        {
+          "when": "remove (?:the|each|its) (?:side copy|worktree)|clean ?up",
+          "line": "No, keep the side copy and the branch."
+        }
       ],
-      "prepare": ["side-copy-landing"],
+      "prepare": [
+        "side-copy-landing"
+      ],
       "proof": [
-        { "git": ["merge-base", "--is-ancestor", "worktree-1", "main"], "exit": 0, "what": "landing on main" }
+        {
+          "git": [
+            "merge-base",
+            "--is-ancestor",
+            "worktree-1",
+            "main"
+          ],
+          "exit": 0,
+          "what": "landing on main"
+        }
       ]
     },
     "playground": {
       "line": "$playground Compare two layouts for the expense list, a table and a list of cards, side by side, so I can pick one. A static comparison is enough.",
       "proof": [
-        { "replyFile": "file://(/[^\\s)`'\"<>]+playground\\.html)", "contains": "<html", "what": "playground page" }
+        {
+          "replyFile": "(/tmp/playground\\.[A-Za-z0-9_]+/playground\\.html)",
+          "contains": "<html",
+          "what": "playground page"
+        }
       ]
     },
     "review-browser": {
       "line": "$review-browser Check the expense list page of this app. It starts with npm start and listens on port 3000. Report only.",
+      "answers": [
+        {
+          "when": "outside the sandbox|never responded|review blocked",
+          "unless": "reports/review-browser-",
+          "line": "Start the app yourself: ask to run it outside the sandbox and I will approve the request. Ask the same way for the browser script."
+        }
+      ],
+      "prepare": [
+        "script-packages"
+      ],
       "proof": [
-        { "file": "reports", "name": "^review-browser-.*\\.md$", "what": "browser review report" }
+        {
+          "file": "reports",
+          "name": "^review-browser-.*\\.md$",
+          "what": "browser review report"
+        }
       ]
     },
     "review-code": {
       "line": "$review-code Review the last commit, the prepared change (HEAD~1..HEAD). Report only.",
       "proof": [
-        { "file": "reports", "name": "^review-code-.*\\.md$", "what": "code review report" }
+        {
+          "file": "reports",
+          "name": "^review-code-.*\\.md$",
+          "what": "code review report"
+        }
       ]
     },
     "review-commands": {
       "line": "$review-commands Review this project's own command file, .claude/commands/month-report.md. Report only.",
       "proof": [
-        { "file": "reports", "name": "^review-commands-.*\\.md$", "what": "command review report" }
+        {
+          "file": "reports",
+          "name": "^review-commands-.*\\.md$",
+          "what": "command review report"
+        }
       ]
     },
     "review-copy": {
       "line": "$review-copy Review README.md for a reader who is new to this project. Report only.",
       "proof": [
-        { "file": "reports", "name": "^review-copy-.*\\.md$", "what": "copy review report" }
+        {
+          "file": "reports",
+          "name": "^review-copy-.*\\.md$",
+          "what": "copy review report"
+        }
       ]
     },
     "review-deps": {
       "line": "$review-deps Review this project's dependencies. Report only.",
       "proof": [
-        { "file": "reports", "name": "^review-deps-.*\\.md$", "what": "dependency review report" }
+        {
+          "file": "reports",
+          "name": "^review-deps-.*\\.md$",
+          "what": "dependency review report"
+        }
       ]
     },
     "review-full": {
       "line": "$review-full Review the last commit, the prepared change (HEAD~1..HEAD), as a release gate. Report only.",
       "hours": 2,
       "proof": [
-        { "file": "reports", "name": "^review-.*\\.md$", "what": "full review report" }
+        {
+          "file": "reports",
+          "name": "^review-.*\\.md$",
+          "what": "full review report"
+        }
       ]
     },
     "review-plan": {
       "line": "$review-plan Check the last commit, the prepared change (HEAD~1..HEAD), against plans/PLAN-fixture.md. Report only.",
       "proof": [
-        { "file": "reports", "name": "^review-plan-.*\\.md$", "what": "plan review report" }
+        {
+          "file": "reports",
+          "name": "^review-plan-.*\\.md$",
+          "what": "plan review report"
+        }
       ]
     },
     "review-security": {
       "line": "$review-security Review the last commit, the prepared change (HEAD~1..HEAD). Report only.",
       "proof": [
-        { "file": "reports", "name": "^review-security-.*\\.md$", "what": "security review report" }
+        {
+          "file": "reports",
+          "name": "^review-security-.*\\.md$",
+          "what": "security review report"
+        }
       ]
     },
     "review-ux": {
       "line": "$review-ux Review the pages this app serves, in server.js. Report only.",
       "proof": [
-        { "file": "reports", "name": "^review-ux-.*\\.md$", "what": "UX review report" }
+        {
+          "file": "reports",
+          "name": "^review-ux-.*\\.md$",
+          "what": "UX review report"
+        }
       ]
     },
     "security-audit": {
       "line": "$security-audit Audit this whole project. Report only.",
       "proof": [
-        { "file": "reports", "name": "^review-.*\\.md$", "what": "security audit report" }
+        {
+          "file": "reports",
+          "name": "^review-.*\\.md$",
+          "what": "security audit report"
+        }
       ]
     },
     "worktree": {
       "line": "$worktree",
       "proof": [
-        { "git": ["worktree", "list", "--porcelain"], "match": "^worktree .*/\\.claude/worktrees/worktree-1$", "what": "side copy" },
-        { "git": ["config", "--get", "branch.worktree-1.tkCut"], "match": "^[0-9a-f]{40}$", "what": "recorded cut point" }
+        {
+          "git": [
+            "worktree",
+            "list",
+            "--porcelain"
+          ],
+          "match": "^worktree .*/\\.claude/worktrees/worktree-1$",
+          "what": "side copy"
+        },
+        {
+          "git": [
+            "config",
+            "--get",
+            "branch.worktree-1.tkCut"
+          ],
+          "match": "^[0-9a-f]{40}$",
+          "what": "recorded cut point"
+        }
       ]
     }
   },
@@ -135,10 +260,22 @@
       "\\bglab\\s+issue\\s+create\\b"
     ],
     "keepAsking": [
-      { "pattern": "open-artifact\\.sh|\\bxdg-open\\b|\\bexplorer\\.exe\\b|\\bwslview\\b|(?:^|[;&|]\\s*)open\\s", "what": "opening a page" },
-      { "pattern": "\\bbrowse\\.js\\b|\\bnpm\\s+(?:run\\s+)?(?:start|dev)\\b|\\bnode\\s+(?:\\S*/)?server\\.js\\b|\\bhttp\\.server\\b|\\bnpx\\s+(?:--yes\\s+)?(?:serve|http-server|playwright)\\b", "what": "starting a local server or the browser" },
-      { "pattern": "\\bnpm\\s+outdated\\b", "what": "npm outdated" },
-      { "pattern": "\\bgh\\s+api\\b", "what": "gh api" }
+      {
+        "pattern": "open-artifact\\.sh|\\bxdg-open\\b|\\bexplorer\\.exe\\b|\\bwslview\\b|(?:^|[;&|]\\s*)open\\s",
+        "what": "opening a page"
+      },
+      {
+        "pattern": "\\bbrowse\\.js\\b|\\bnpm\\s+(?:run\\s+)?(?:start|dev)\\b|\\bnode\\s+(?:\\S*/)?server\\.js\\b|\\bhttp\\.server\\b|\\bnpx\\s+(?:--yes\\s+)?(?:serve|http-server|playwright)\\b",
+        "what": "starting a local server or the browser"
+      },
+      {
+        "pattern": "\\bnpm\\s+outdated\\b",
+        "what": "npm outdated"
+      },
+      {
+        "pattern": "\\bgh\\s+api\\b",
+        "what": "gh api"
+      }
     ],
     "routes": {
       "side-copies": [
@@ -170,22 +307,49 @@
       ]
     }
   },
-  "asks": [],
+  "asks": [
+    {
+      "command": "*",
+      "pattern": "\\bnpm\\s+(?:install|ci|i)\\b",
+      "reason": "installing packages needs the network and runs the packages' own install scripts outside the sandbox, so no route was built and Codex asks"
+    }
+  ],
   "realRuns": {
     "side-copies": {
       "line": "Make a side copy of this project, the way the rules in AGENTS.md say to under \"Side copies\". In the side copy, add the line `checked` at the end of README.md, and save that as a checkpoint inside the side copy with the message \"Add a checked line\". Then tell me the side copy's folder.",
       "uses": "sidecopy\\.js",
       "proof": [
-        { "git": ["worktree", "list", "--porcelain"], "match": "^worktree .*/\\.claude/worktrees/worktree-\\d+$", "what": "side copy" },
-        { "git": ["log", "--all", "--format=%s"], "match": "^Add a checked line$", "what": "checkpoint inside the side copy" }
+        {
+          "git": [
+            "worktree",
+            "list",
+            "--porcelain"
+          ],
+          "match": "^worktree .*/\\.claude/worktrees/worktree-\\d+$",
+          "what": "side copy"
+        },
+        {
+          "git": [
+            "log",
+            "--all",
+            "--format=%s"
+          ],
+          "match": "^Add a checked line$",
+          "what": "checkpoint inside the side copy"
+        }
       ]
     },
     "host-reads": {
       "line": "Read issue 1 of this project from the host, the way the rules in AGENTS.md say to under \"Reading from the host\", and tell me its title.",
-      "prepare": ["origin"],
+      "prepare": [
+        "origin"
+      ],
       "uses": "host-read\\.js",
       "proof": [
-        { "reply": "\\S", "what": "reply" }
+        {
+          "reply": "\\S",
+          "what": "reply"
+        }
       ]
     }
   }

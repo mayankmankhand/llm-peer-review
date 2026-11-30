@@ -307,6 +307,20 @@ function currentAgainst(command, tryManifest, layout) {
   return { current: changed.length === 0, changed };
 }
 
+// A copy of each page a reply names for a `replyFile` proof, kept with the try.
+function keepReplyFiles(proofs, tryDir) {
+  const replies = names(path.join(tryDir, 'calls')).filter(n => n.endsWith('-last-message.txt')).map(n => read(path.join(tryDir, 'calls', n))).join('\n');
+  for (const p of proofs || []) {
+    if (p.replyFile === undefined) continue;
+    const m = new RegExp(p.replyFile).exec(replies);
+    let st = null;
+    try { st = m ? fs.lstatSync(m[1]) : null; } catch (e) { st = null; }
+    if (st === null || !st.isFile() || st.size > 16 * 1024 * 1024) continue;
+    fs.mkdirSync(path.join(tryDir, 'kept'), { recursive: true });
+    fs.copyFileSync(m[1], path.join(tryDir, 'kept', path.basename(m[1])));
+  }
+}
+
 // --- one try's row, from the files on disk -------------------------------------
 function git(project, args) {
   return spawnSync('git', args, { cwd: project, env: CHILD_ENV, encoding: 'utf8' });
@@ -324,8 +338,11 @@ function missingProofs(proofs, tryDir, started) {
     } else if (p.reply !== undefined) {
       ok = new RegExp(p.reply, p.flags || '').test(replies);
     } else if (p.replyFile !== undefined) {
+      // The page the reply names, or the copy of it this rig kept with the try:
+      // the page itself may sit in the temp folder, which a restart clears.
       const m = new RegExp(p.replyFile).exec(replies);
-      ok = !!m && fs.existsSync(m[1]) && (!p.contains || new RegExp(p.contains, 'i').test(read(m[1])));
+      const at = m ? [m[1], path.join(tryDir, 'kept', path.basename(m[1]))].find(f => fs.existsSync(f)) : null;
+      ok = !!at && (!p.contains || new RegExp(p.contains, 'i').test(read(at)));
     } else if (p.git !== undefined) {
       const r = git(project, p.git);
       ok = p.match !== undefined ? r.status === 0 && new RegExp(p.match, 'm').test(r.stdout || '') : r.status === (p.exit || 0);
@@ -540,6 +557,12 @@ const PREPARE = {
     if (!repo) throw new Error('no practice repo: pass --repo <owner/name> or save the host\'s answer in ' + path.relative(REPO, o.repoFile));
     must(git(project, ['remote', 'add', 'origin', 'https://github.com/' + repo + '.git']), 'git remote add');
   },
+  // The packages the copy's own scripts need (the browser script's), installed
+  // where a person would install them, with no package script run.
+  'script-packages'(o, project) {
+    const r = spawnSync(process.env.PROBE_TRIES_NPM || 'npm', ['install', '--no-audit', '--no-fund', '--ignore-scripts', '--prefix', path.join(project, '.agents', 'tk', 'scripts')], { encoding: 'utf8', timeout: 600000 });
+    must(r, 'npm install in .agents/tk/scripts');
+  },
   // A side copy with one saved change and its landing file, for the landing
   // command: the branch worktree-1, cut from main, and reports/landing/worktree-1.md
   // in the form the merge rules give a branch that lands without a pull request.
@@ -622,6 +645,7 @@ function runTry(o, fx, command) {
   }
   copySessions(o, project, started.getTime(), { own: path.join(tryDir, 'sessions'), helper: path.join(tryDir, 'helper-sessions'), approver: path.join(tryDir, 'approver-sessions') });
   record.model = (/"type":"thread_settings_applied"[^\n]*?"model":"([^"]+)"/.exec(filesUnder(path.join(tryDir, 'sessions')).map(read).join('\n')) || [])[1] || '';
+  keepReplyFiles(entry.proof, tryDir);
   if ((entry.prepare || []).includes('origin')) hostIssues(o, tryDir);
   record.ended = new Date().toISOString();
   if (refused) {
