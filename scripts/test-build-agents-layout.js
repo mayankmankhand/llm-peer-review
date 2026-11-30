@@ -658,12 +658,14 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
 }
 // (b) A project's own rules files reach the other agents, and (c) the rule for
 // pages names every page a stage renders: two sentences the owner approved,
-// each at the end of its bullet. Literals.
+// each at the end of its bullet. Literals. (Pass 2 added one approved sentence
+// after (b), on the project's own commands: the bullet is pinned whole, with it.)
 {
   const lines = L('AGENTS.md').split('\n');
   const OWN_RULES = '- **This project\'s own instructions.** When `CLAUDE.md` exists at the project root, read it before you start: it holds this project\'s own instructions, and they apply to every agent. When the folder `.claude/rules/` holds files other than `toolkit.md`, read them too: they are this project\'s own rules.';
   const PAGES_ENDS = ' Render without `--no-abs`, and skip every step about publishing to claude.ai. This holds for every page a stage renders: the plan page, the review page and the cycle page.';
-  check('314: the rules block names the project\'s own rules files', lines.includes(OWN_RULES), why(String(lines.find(l => l.startsWith('- **This project\'s own instructions.**'))).slice(-160)));
+  const OWN_COMMANDS = ' This project\'s own commands, skills and helpers under `.claude/` are listed beside the toolkit\'s: each has a short entry that points at its file, and the bullet "Words written for Claude Code" applies to that file too.';
+  check('314: the rules block names the project\'s own rules files', lines.includes(OWN_RULES + OWN_COMMANDS), why(String(lines.find(l => l.startsWith('- **This project\'s own instructions.**'))).slice(-160)));
   const pages = lines.find(l => l.startsWith('- **Pages.**')) || '';
   check('314: the rules block covers every page', pages.endsWith(PAGES_ENDS), why(pages.slice(-200)));
 }
@@ -788,6 +790,18 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
     block: t.includes('- **What leaves this machine.** A push, a new pull request, a landing on the host and a new issue ask twice here: once in your reply, as the loop rules say for anything that leaves the machine, and once in Codex\'s own prompt. Type each of them in its plain form, on a line of its own (`git push ...`, `gh pr create ...`), so this project\'s rule for them applies even when the network is on. Never look for a way around either question. Opening a page in the browser and starting a local server go through Codex\'s own prompt as well.'),
   };
   check('314: the copy carries the rule that makes a send ask', Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
+}
+
+// Issue #314, pass 2: the rules block says a project's own commands, skills
+// and helpers are listed beside the toolkit's, at the end of the bullet about
+// the project's own instructions.
+{
+  const t = L('AGENTS.md');
+  const bullet = t.split('\n').find(l => l.startsWith('- **This project\'s own instructions.**')) || '';
+  const SENTENCE = 'This project\'s own commands, skills and helpers under `.claude/` are listed beside the toolkit\'s: each has a short entry that points at its file, and the bullet "Words written for Claude Code" applies to that file too.';
+  check('314: the rules block names the project\'s own commands',
+    bullet.endsWith(' ' + SENTENCE) && bullet.includes('When `CLAUDE.md` exists at the project root, read it before you start') && t.split(SENTENCE).length === 2,
+    why(bullet.slice(-260)));
 }
 
 // Every rewrite the layout could not settle is listed by the build, never shipped silently.

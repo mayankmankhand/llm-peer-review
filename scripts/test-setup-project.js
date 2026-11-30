@@ -2308,6 +2308,104 @@ fs.rmSync(layoutRepo, { recursive: true, force: true });
     'status ' + budgetRun.status + ' said ' + (budgetSaid ? budgetSaid[0].slice(0, 140) : 'nothing') + ' | ' + budgetRun.out.slice(-300));
   for (const d of [big, other, small, wordy]) fs.rmSync(d, { recursive: true, force: true });
 }
+{
+  // Issue #314, pass 2: a project's own commands, skills and helpers reach the
+  // other tools through pointers. The copy carries the toolkit's entries; for
+  // each own command or skill under .claude/ setup writes one short entry
+  // under .agents/skills/ that names the project's file and translates
+  // nothing, and for each own helper one Codex helper file. A record of its
+  // own lists the pointers written, so a later run removes one whose file is
+  // gone, refreshes one that is as it was written, and never touches a file
+  // the record does not list or one edited by hand.
+  const TEXT9 = (rel) => 'This is one of this project\'s own commands. Its text is `' + rel + '`. Read that file in full now and follow it as your instructions for this task. It was written for Claude Code: `AGENTS.md`, under "Words written for Claude Code", says how to read its terms here. Where it says `$ARGUMENTS`, it means what the user typed after the command\'s name.';
+  const TEXT10 = (rel) => 'This is one of this project\'s own helpers. Your instructions are the file `' + rel + '`: read it in full first, through the shell, and follow it. It was written for Claude Code: where it names the Read, Grep or Glob tool, read and search through the shell. Answer in the form that file asks for.';
+  const entry = (name, description, rel) => '---\nname: ' + name + '\ndescription: ' + JSON.stringify(description) + '\n---\n\n' + TEXT9(rel) + '\n';
+  const RECORD = '.agents/tk/own-pointers.json';
+  const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const pointersOf =(root) => { try { return JSON.parse(read(root, RECORD)).pointers; } catch (e) { return null; } };
+  const OWN_LINE = /^ {4}this project's own commands, skills and helpers under \.claude\/ \((\d+)\)[^\n]*\.agents\/tk\/own-pointers\.json/m;
+  const ownProject = (prefix) => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+    initRepo(d);
+    write(d, 'README.md', '# app\n');
+    write(d, '.claude/commands/month-report.md', '---\ndescription: Build the month report\n---\n\n# Month report\n\nBuild it. $ARGUMENTS\n');
+    write(d, '.claude/commands/no-header.md', '# Tidy the notes\n\nTidy them.\n');
+    write(d, '.claude/skills/our-skill/SKILL.md', '---\nname: our-skill\ndescription: "Our own skill: it checks the totals"\n---\n\nCheck them.\n');
+    write(d, '.claude/skills/our-rules/SKILL.md', '---\nname: our-rules\ndescription: Our house rules, loaded by name. Not a command.\nuser-invocable: false\n---\n\nRules.\n');
+    // Two own files with the name of a toolkit entry: the layout's explore skill and its review-code-finder helper.
+    write(d, '.claude/commands/explore.md', '# Our own explore\n\nOurs.\n');
+    write(d, '.claude/agents/review-code-finder.md', '---\nname: review-code-finder\ndescription: Our own finder.\n---\n\nFind.\n');
+    write(d, '.claude/agents/line-counter.md', '---\nname: line-counter\ndescription: Counts the lines of one file.\ntools: Read\n---\n\nCount them.\n');
+    commitAll(d, 'init');
+    return d;
+  };
+  const own = ownProject('setup-own-');
+  const ownSnap = fullSnapshot(own);
+  const first = run(own, layoutPlugin, ['--agents', 'codex']);
+  const pointer = (root, name) => readOr(root, '.agents/skills/' + name + '/SKILL.md');
+  const rec = pointersOf(own) || {};
+  const said = OWN_LINE.exec(first.out);
+  check('314: setup writes a pointer for each of the project\'s own commands and skills',
+    first.status === 0
+      && pointer(own, 'month-report') === entry('month-report', 'Build the month report', '.claude/commands/month-report.md')
+      && pointer(own, 'no-header') === entry('no-header', 'Tidy the notes', '.claude/commands/no-header.md')
+      && pointer(own, 'our-skill') === entry('our-skill', 'Our own skill: it checks the totals', '.claude/skills/our-skill/SKILL.md')
+      && isObj(rec['.agents/skills/month-report/SKILL.md']) && rec['.agents/skills/month-report/SKILL.md'].source === '.claude/commands/month-report.md'
+      && rec['.agents/skills/month-report/SKILL.md'].sha256 === sha(own, '.agents/skills/month-report/SKILL.md')
+      && said !== null && Number(said[1]) === 7 && /^ {6}to write: [^\n]*\.agents\/skills\/month-report\/SKILL\.md/m.test(first.out),
+    'status ' + first.status + ' pointer ' + JSON.stringify(String(pointer(own, 'month-report')).slice(0, 120)) + ' record ' + JSON.stringify(Object.keys(rec)) + ' | ' + first.out.slice(-600));
+  check('314: an own entry named like a toolkit entry is skipped and said so',
+    first.status === 0 && readOr(own, '.agents/skills/explore/SKILL.md') === read(layoutPlugin, 'agents-layout/skills/explore/SKILL.md')
+      && readOr(own, '.codex/agents/review-code-finder.toml') === read(layoutPlugin, 'agents-layout/codex/agents/review-code-finder.toml')
+      && rec['.agents/skills/explore/SKILL.md'] === undefined && rec['.codex/agents/review-code-finder.toml'] === undefined
+      && /^ {6}skipped, named like a toolkit entry[^\n]*: \.claude\/commands\/explore\.md, \.claude\/agents\/review-code-finder\.md$/m.test(first.out),
+    'explore ' + JSON.stringify(String(readOr(own, '.agents/skills/explore/SKILL.md')).slice(0, 60)) + ' | ' + first.out.slice(-600));
+  // The same project asked for a tool that is not Codex: the entries sit in the
+  // folder the tools share, and nothing of Codex's own is written.
+  const shared = ownProject('setup-own-shared-');
+  const sharedRun = run(shared, layoutPlugin, ['--agents', 'antigravity']);
+  check('314: an own helper gets a Codex helper file that points at it',
+    readOr(own, '.codex/agents/line-counter.toml') === '# One of this project\'s own helpers: a pointer to .claude/agents/line-counter.md, written by the LLM Peer Review toolkit\'s setup command in Claude Code; its upgrade command rewrites it.\n'
+      + 'name = "line-counter"\ndescription = "Counts the lines of one file."\ndeveloper_instructions = \'\'\'\n' + TEXT10('.claude/agents/line-counter.md') + '\n\'\'\'\n'
+      && isObj(rec['.codex/agents/line-counter.toml']) && rec['.codex/agents/line-counter.toml'].source === '.claude/agents/line-counter.md'
+      && sharedRun.status === 0 && !exists(shared, '.codex') && pointer(shared, 'month-report') === entry('month-report', 'Build the month report', '.claude/commands/month-report.md'),
+    'helper ' + JSON.stringify(String(readOr(own, '.codex/agents/line-counter.toml')).slice(0, 200)) + ' | shared ' + sharedRun.status + ' ' + exists(shared, '.codex') + ' | ' + sharedRun.out.slice(-300));
+  check('314: an own skill that is not a command is never started by Codex itself',
+    pointer(own, 'our-rules') === entry('our-rules', 'Our house rules, loaded by name. Not a command.', '.claude/skills/our-rules/SKILL.md')
+      && /^policy:\n {2}allow_implicit_invocation: false$/m.test(String(readOr(own, '.agents/skills/our-rules/agents/openai.yaml')))
+      && !exists(own, '.agents/skills/month-report/agents') && !exists(own, '.agents/skills/our-skill/agents')
+      && pointer(shared, 'our-rules') !== null && !exists(shared, '.agents/skills/our-rules/agents'),
+    'policy ' + JSON.stringify(String(readOr(own, '.agents/skills/our-rules/agents/openai.yaml'))) + ' shared ' + exists(shared, '.agents/skills/our-rules/agents'));
+  undoRestores('314 the pointers for a project\'s own commands', own, ownSnap, first.out);
+
+  // A second run after the project changed: one own command is gone, one
+  // pointer was edited by hand, one own skill has a new description, and one
+  // entry under .agents/skills/ was written by hand for an own command.
+  const again = ownProject('setup-own-again-');
+  run(again, layoutPlugin, ['--agents', 'codex']);
+  fs.rmSync(path.join(again, '.claude/commands/no-header.md'));
+  const edited = pointer(again, 'month-report') + '\nA line added by hand.\n';
+  write(again, '.agents/skills/month-report/SKILL.md', edited);
+  write(again, '.claude/skills/our-skill/SKILL.md', '---\nname: our-skill\ndescription: "Our own skill, with a new description"\n---\n\nCheck them.\n');
+  write(again, '.claude/commands/hand-made.md', '# Hand made\n\nOurs.\n');
+  write(again, '.agents/skills/hand-made/SKILL.md', '---\nname: hand-made\ndescription: "Written by hand for Codex"\n---\n\nOurs, by hand.\n');
+  const second = run(again, layoutPlugin, ['--agents', 'codex']);
+  const rec2 = pointersOf(again) || {};
+  // Then the edited pointer's own file goes too: the pointer is the project's now, and stays.
+  fs.rmSync(path.join(again, '.claude/commands/month-report.md'));
+  const third = run(again, layoutPlugin, ['--agents', 'codex']);
+  check('314: a pointer whose file is gone is removed and one edited by hand is kept',
+    second.status === 0 && !exists(again, '.agents/skills/no-header') && rec2['.agents/skills/no-header/SKILL.md'] === undefined
+      && /^ {6}to remove, their file under \.claude\/ is gone: \.agents\/skills\/no-header\/SKILL\.md$/m.test(second.out)
+      && pointer(again, 'our-skill') === entry('our-skill', 'Our own skill, with a new description', '.claude/skills/our-skill/SKILL.md')
+      && pointer(again, 'hand-made') === '---\nname: hand-made\ndescription: "Written by hand for Codex"\n---\n\nOurs, by hand.\n' && rec2['.agents/skills/hand-made/SKILL.md'] === undefined
+      && /^ {6}kept as they are, edited here or not written by setup: [^\n]*\.agents\/skills\/hand-made\/SKILL\.md/m.test(second.out)
+      && /^ {6}kept as they are, edited here or not written by setup: [^\n]*\.agents\/skills\/month-report\/SKILL\.md/m.test(second.out)
+      && third.status === 0 && pointer(again, 'month-report') === edited
+      && /^ {6}kept as they are, edited here or not written by setup: [^\n]*\.agents\/skills\/month-report\/SKILL\.md/m.test(third.out),
+    'second ' + second.status + ' no-header ' + exists(again, '.agents/skills/no-header') + ' our-skill ' + JSON.stringify(String(pointer(again, 'our-skill')).slice(40, 100)) + ' third ' + third.status + ' | ' + second.out.slice(-500) + ' | ' + third.out.slice(-300));
+  for (const d of [own, shared, again]) fs.rmSync(d, { recursive: true, force: true });
+}
 fs.rmSync(layoutPlugin, { recursive: true, force: true });
 
 console.log('\n5. a project that is not a git repository');

@@ -1194,6 +1194,14 @@ console.log('\n--self: the Codex copy at the repository root (#287)');
       && !exists(own.root, '.gemini') && !exists(own.root, '.agents/agents') && said.includes('Toolkit copy for codex'),
     'exit ' + first.status + '; missing: ' + wrote.join(', ') + '; ' + said.slice(-300));
 
+  // Issue #314, pass 2: in the toolkit's own repository every command, skill and
+  // helper under .claude/ is the toolkit's, already in the copy. It gets no
+  // pointer, no record of pointers, and no line about entries skipped by name.
+  check('314: the toolkit\'s own copy gets no pointers',
+    first.status === 0 && exists(own.root, '.agents/skills/explore/SKILL.md') && !exists(own.root, '.agents/tk/own-pointers.json')
+      && !/own commands, skills and helpers/.test(said) && !/named like a toolkit entry/.test(said),
+    'exit ' + first.status + '; record ' + exists(own.root, '.agents/tk/own-pointers.json') + '; ' + said.slice(-300));
+
   // Every path it wrote is ignored, and the ignore file itself was not touched.
   const loose = gitIn(own.root, ['status', '--porcelain', '--untracked-files=all', '--', '.agents', '.codex', 'AGENTS.md']);
   check('287: every path --self writes is ignored by git',

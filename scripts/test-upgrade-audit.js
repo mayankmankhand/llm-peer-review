@@ -2280,6 +2280,31 @@ if (OWN('7')) {
   const sn = spawnSync('node', stampWithRows([SCRIPT, '--project', none, '--plugin-root', PLUGIN, '--stamp']), { encoding: 'utf8' });
   check('287: --stamp writes no toolkit copy and no copy line when the state file records none', sn.status === 0 && !fs.existsSync(path.join(none, '.agents')) && !fs.existsSync(path.join(none, 'AGENTS.md')) && !/Toolkit copy/.test(sn.stderr), sn.stderr);
 }
+{
+  // Issue #314, pass 2: the pointers for a project's own commands follow the
+  // stamp too. The project chose Codex and has one command of its own; the
+  // stamp writes its pointer and the record, and a later stamp refreshes the
+  // pointer when the command's description changed.
+  const proj = path.join(TMP, 'stamp-own');
+  const POINTER = path.join(proj, '.agents', 'skills', 'month-report', 'SKILL.md');
+  const RECORD = path.join(proj, '.agents', 'tk', 'own-pointers.json');
+  const stampOwn = () => spawnSync('node', stampWithRows([SCRIPT, '--project', proj, '--plugin-root', PLUGIN, '--stamp']), { encoding: 'utf8' });
+  write(proj, '.claude/.toolkit-state.json', JSON.stringify({ version: '7.0.0', auditedVersion: '7.0.0', path: 'plugin', agents: ['codex'] }));
+  write(proj, '.claude/commands/month-report.md', '---\ndescription: Build the month report\n---\n\nBuild it.\n');
+  const one = stampOwn();
+  const first = fs.existsSync(POINTER) ? read(POINTER) : '';
+  let recorded = null;
+  try { recorded = JSON.parse(read(RECORD)).pointers['.agents/skills/month-report/SKILL.md']; } catch (e) { recorded = null; }
+  write(proj, '.claude/commands/month-report.md', '---\ndescription: Build the month report, in euros\n---\n\nBuild it.\n');
+  const two = stampOwn();
+  const second = fs.existsSync(POINTER) ? read(POINTER) : '';
+  check('314: the upgrade refreshes the pointers',
+    one.status === 0 && first.startsWith('---\nname: month-report\ndescription: "Build the month report"\n---\n\nThis is one of this project\'s own commands. Its text is `.claude/commands/month-report.md`.')
+    && recorded !== null && recorded.source === '.claude/commands/month-report.md'
+    && /upgrade-audit: +this project's own commands, skills and helpers under \.claude\/ \(1\)/.test(one.stderr) && /upgrade-audit: +written: \.agents\/skills\/month-report\/SKILL\.md/.test(one.stderr)
+    && two.status === 0 && second.includes('description: "Build the month report, in euros"') && fs.existsSync(path.join(proj, '.agents', 'skills', 'review', 'SKILL.md')),
+    'one ' + one.status + ' pointer ' + JSON.stringify(first.slice(0, 80)) + ' record ' + JSON.stringify(recorded) + ' two ' + two.status + ' ' + JSON.stringify(second.slice(0, 80)) + ' | ' + one.stderr.slice(-400));
+}
 }
 if (OWN('7b')) {
 

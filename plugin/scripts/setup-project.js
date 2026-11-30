@@ -343,6 +343,10 @@ function fillPluginCache(rows, pluginRoot) {
 // Codex settings file was the local one before (a permission profile that
 // opened git's folder, issue #287); a project that still carries it gets it
 // rewritten, its .gitignore line taken away, and a report line saying so.
+// Since issue #314, pass 2, the block also writes a pointer for each of the
+// project's own commands, skills and helpers under .claude/ (the note above
+// OWN_POINTERS has the rules), and reads the header of a markdown file
+// through skillDescription and ownHeader.
 const AGENT_TOOLS = ['codex', 'antigravity', 'gemini'];
 const CODEX_SETTINGS = '.codex/config.toml';
 // Two of Codex's limits fail without a word (issue #314; its AGENTS.md page
@@ -362,6 +366,91 @@ function skillDescription(buf) {
   const v = line[1].trim();
   if (v.startsWith('"')) { try { return String(JSON.parse(v)); } catch (e) { return v; } }
   return v.replace(/^'|'$/g, '');
+}
+// A project's own commands, skills and helpers (issue #314, pass 2). The copy
+// carries the toolkit's; what a project wrote itself under .claude/ reaches
+// these tools through pointers: one short entry under .agents/skills/ for each
+// own command or skill, and one Codex helper file under .codex/agents/ for each
+// own helper. A pointer names the project's file and translates nothing. An
+// own file with the name of a toolkit entry gets none, and the report says so.
+// The pointers written are listed in a record of their own, so a later run
+// removes one whose file under .claude/ is gone, refreshes one that is still
+// as it was written, and never touches a file the record does not list or one
+// edited by hand. The toolkit's own repository gets none: there every file
+// under .claude/ is the toolkit's, and the copy already carries it.
+const OWN_POINTERS = '.agents/tk/own-pointers.json';
+const OWN_POINTERS_NOTE = 'Written by the LLM Peer Review toolkit\'s setup and upgrade commands: the entries they wrote for this project\'s own commands, skills and helpers. A later run removes one whose file under .claude/ is gone, and leaves alone a file edited by hand or not listed here.';
+const OWN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const OWN_DEST = /^(?:\.agents\/skills\/[^/]+\/(?:SKILL\.md|agents\/openai\.yaml)|\.codex\/agents\/[^/]+\.toml)$/;
+const OWN_TOOLKIT_NAME = 'named like a toolkit entry (the toolkit\'s own entry is the one these tools list)';
+const OWN_ENTRY_TEXT = (source) => 'This is one of this project\'s own commands. Its text is `' + source + '`. Read that file in full now and follow it as your instructions for this task. It was written for Claude Code: `AGENTS.md`, under "Words written for Claude Code", says how to read its terms here. Where it says `$ARGUMENTS`, it means what the user typed after the command\'s name.';
+const OWN_HELPER_TEXT = (source) => 'This is one of this project\'s own helpers. Your instructions are the file `' + source + '`: read it in full first, through the shell, and follow it. It was written for Claude Code: where it names the Read, Grep or Glob tool, read and search through the shell. Answer in the form that file asks for.';
+// Codex's policy file for an own entry that is not started from a plain
+// request: its header says `user-invocable: false` (not a command) or
+// `disable-model-invocation: true` (only the user starts it). Codex's skills
+// page: with `allow_implicit_invocation` false, "explicit `$skill` invocation
+// still works".
+const OWN_POLICY = '# One of this project\'s own entries that a plain request does not start:\n# Codex never starts it by itself; naming it still does.\npolicy:\n  allow_implicit_invocation: false\n';
+// A markdown file's header fields (plain `key: value` lines, quotes dropped)
+// and the first heading under the header.
+function ownHeader(buf) {
+  const text = buf.toString('utf8');
+  const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+  const fields = {};
+  if (m) {
+    for (const line of m[1].split(/\r?\n/)) {
+      const kv = /^([A-Za-z][A-Za-z0-9_-]*):[ \t]*(.*)$/.exec(line);
+      if (kv) fields[kv[1]] = kv[2].trim().replace(/^(["'])(.*)\1$/, '$2');
+    }
+  }
+  const heading = /^#[ \t]+(.+?)[ \t]*$/m.exec(m ? text.slice(m[0].length) : text);
+  return { fields, heading: heading ? heading[1] : '' };
+}
+// The project's own entries for the chosen tools, as the pointers to write:
+// { count, entries: [{ dest, source, text }], skipped: [{ source, why }] }.
+// `going` holds the files this run removes (a migration's toolkit files),
+// which are not the project's own.
+function ownEntries(project, manifest, agents, going) {
+  const out = { count: 0, entries: [], skipped: [] };
+  const list = (rel) => { try { return fs.readdirSync(path.join(project, rel), { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)); } catch (e) { return []; } };
+  const toolkit = (rel) => isJsonObject(manifest.files[rel]);
+  // One file under .claude/, read once: null when it is not there or is on its way out.
+  const own = (source) => (going.has(source) ? null : readIfFile(path.join(project, source)));
+  const described = (buf, head, name) => { const d = skillDescription(buf); return (d && !/^[>|][+-]?$/.test(d) ? d : '') || head.heading || name; };
+  const put = (source, dest, text) => {
+    if (out.entries.some(e => e.dest === dest)) { out.skipped.push({ source, why: 'another own entry has the same name' }); return false; }
+    out.entries.push({ dest, source, text });
+    return true;
+  };
+  const entry = (name, source) => {
+    const buf = own(source);
+    if (buf === null) return;
+    out.count++;
+    if (!OWN_NAME.test(name)) { out.skipped.push({ source, why: 'a name these tools cannot list' }); return; }
+    if (toolkit('skills/' + name + '/SKILL.md')) { out.skipped.push({ source, why: OWN_TOOLKIT_NAME }); return; }
+    const head = ownHeader(buf);
+    if (!put(source, '.agents/skills/' + name + '/SKILL.md', '---\nname: ' + name + '\ndescription: ' + JSON.stringify(described(buf, head, name)) + '\n---\n\n' + OWN_ENTRY_TEXT(source) + '\n')) return;
+    if (agents.includes('codex') && (head.fields['user-invocable'] === 'false' || head.fields['disable-model-invocation'] === 'true')) put(source, '.agents/skills/' + name + '/agents/openai.yaml', OWN_POLICY);
+  };
+  // A skill first: where an own command has the name of an own skill, the skill's file is the one pointed at.
+  for (const d of list('.claude/skills')) if (d.isDirectory()) entry(d.name, '.claude/skills/' + d.name + '/SKILL.md');
+  for (const d of list('.claude/commands')) if (d.isFile() && d.name.endsWith('.md')) entry(d.name.slice(0, -3), '.claude/commands/' + d.name);
+  if (agents.includes('codex')) {
+    for (const d of list('.claude/agents')) {
+      if (!d.isFile() || !d.name.endsWith('.md')) continue;
+      const source = '.claude/agents/' + d.name;
+      const buf = own(source);
+      if (buf === null) continue;
+      out.count++;
+      const head = ownHeader(buf);
+      const name = head.fields.name || d.name.slice(0, -3);
+      if (!OWN_NAME.test(name) || !OWN_NAME.test(d.name.slice(0, -3))) { out.skipped.push({ source, why: 'a name these tools cannot list' }); continue; }
+      if (toolkit('codex/agents/' + name + '.toml')) { out.skipped.push({ source, why: OWN_TOOLKIT_NAME }); continue; }
+      put(source, '.codex/agents/' + name + '.toml', '# One of this project\'s own helpers: a pointer to ' + source + ', written by the LLM Peer Review toolkit\'s setup command in Claude Code; its upgrade command rewrites it.\n'
+        + 'name = ' + JSON.stringify(name) + '\ndescription = ' + JSON.stringify(described(buf, head, name)) + '\ndeveloper_instructions = \'\'\'\n' + OWN_HELPER_TEXT(source) + '\n\'\'\'\n');
+    }
+  }
+  return out;
 }
 const LOCAL_IGNORE_NOTE = '# Added by the LLM Peer Review toolkit: written into this copy only, never saved in git';
 const LAYOUT_DIR = 'agents-layout';
@@ -436,8 +525,9 @@ function fillLayoutTemplate(source, project) {
 // has no block, replaced in place when it has one. `stale` names files the
 // last copy wrote that this layout no longer carries; `unchosen`, files for a
 // tool no longer chosen that the last copy wrote. Both are left in place.
-function planAgentsLayout(project, pluginRoot, agents, anyVersion) {
-  const plan = { layout: false, version: null, newer: null, manifest: null, files: [], stale: [], unchosen: [], problems: [], sideCopy: [], ignoreAdd: [], ignoreDrop: [], oldProfile: null, warnings: [] };
+function planAgentsLayout(project, pluginRoot, agents, anyVersion, leaving) {
+  const plan = { layout: false, version: null, newer: null, manifest: null, files: [], stale: [], unchosen: [], problems: [], sideCopy: [], ignoreAdd: [], ignoreDrop: [], oldProfile: null, warnings: [],
+    ownFound: 0, ownSkipped: [], ownGone: [], ownLeft: [], ownRecord: null };
   if (!agents || !agents.length) return plan;
   const root = path.join(pluginRoot, LAYOUT_DIR);
   const manifestBytes = readIfFile(path.join(root, LAYOUT_MANIFEST));
@@ -512,6 +602,47 @@ function planAgentsLayout(project, pluginRoot, agents, anyVersion) {
     if (manifest.files[rel] !== undefined || last === null || last.block || !safeLayoutPath(last.path)) continue;
     if (fs.existsSync(path.join(project, last.path))) plan.stale.push(last.path);
   }
+  // This project's own commands, skills and helpers: a pointer for each (the
+  // note above OWN_POINTERS has the rules). `leaving` names the files this run
+  // removes, and the maintainer build (anyVersion) writes the toolkit's own
+  // copy, which gets none.
+  if (!anyVersion) {
+    const going = new Set(leaving || []);
+    const found = ownEntries(project, manifest, agents, going);
+    plan.ownFound = found.count;
+    plan.ownSkipped = found.skipped;
+    const record = readJson(path.join(project, OWN_POINTERS), null);
+    const recorded = isJsonObject(record) && isJsonObject(record.pointers) ? record.pointers : {};
+    const lastOf = (dest) => (isJsonObject(recorded[dest]) && typeof recorded[dest].sha256 === 'string' && typeof recorded[dest].source === 'string' ? recorded[dest] : null);
+    const toolkitDests = new Set(plan.files.map(f => f.dest));
+    const next = {};
+    for (const e of found.entries) {
+      const current = readIfFile(path.join(project, e.dest));
+      const bytes = Buffer.from(e.text, 'utf8');
+      const last = lastOf(e.dest);
+      // Written when it is not there, refreshed when it is still as the last run
+      // wrote it, and kept when it was edited by hand or setup never wrote it.
+      const status = current === null ? 'new' : sha256Lf(current) === sha256Lf(bytes) ? 'same' : last !== null && sha256Lf(current) === last.sha256 ? 'update' : 'kept';
+      plan.files.push({ rel: 'own:' + e.dest, dest: e.dest, next: bytes, status, block: false, local: false, own: e.source });
+      if (status !== 'kept') next[e.dest] = { source: e.source, sha256: sha256Lf(bytes) };
+      else if (last !== null) next[e.dest] = last;
+    }
+    // A pointer an earlier run wrote that this run does not plan. Its file
+    // under .claude/ is gone: the pointer goes too when it is still as it was
+    // written, and stays, as the project's own, when it was edited. Its file
+    // is still there (a tool no longer chosen, a name now skipped): left as it is.
+    for (const dest of Object.keys(recorded).sort()) {
+      const last = lastOf(dest);
+      if (last === null || found.entries.some(e => e.dest === dest) || !OWN_DEST.test(dest) || !safeLayoutPath(dest) || !safeLayoutPath(last.source) || toolkitDests.has(dest)) continue;
+      const current = readIfFile(path.join(project, dest));
+      if (current === null) continue;
+      if (!going.has(last.source) && readIfFile(path.join(project, last.source)) !== null) { next[dest] = last; continue; }
+      if (sha256Lf(current) === last.sha256) plan.ownGone.push(dest); else plan.ownLeft.push(dest);
+    }
+    const text = Buffer.from(JSON.stringify({ note: OWN_POINTERS_NOTE, pointers: Object.fromEntries(Object.keys(next).sort().map(k => [k, next[k]])) }, null, 2) + '\n', 'utf8');
+    const have = readIfFile(path.join(project, OWN_POINTERS));
+    if ((Object.keys(next).length || have !== null) && (have === null || !have.equals(text))) plan.ownRecord = text;
+  }
   if (agents.includes('codex')) {
     // What the project will hold once this plan is applied: a file the plan
     // writes as it will be written, any other as it is on disk.
@@ -531,7 +662,7 @@ function planAgentsLayout(project, pluginRoot, agents, anyVersion) {
     let own = [];
     try { own = fs.readdirSync(path.join(project, '.agents', 'skills')); } catch (e) { own = []; }
     for (const name of own) {
-      if (described.has(name)) continue;
+      if (described.has(name) || plan.ownGone.includes('.agents/skills/' + name + '/SKILL.md')) continue;
       const file = readIfFile(path.join(project, '.agents', 'skills', name, 'SKILL.md'));
       if (file !== null) described.set(name, skillDescription(file).length);
     }
@@ -564,6 +695,17 @@ function applyAgentsLayout(project, plan) {
     fs.mkdirSync(path.dirname(path.join(project, f.dest)), { recursive: true });
     fs.writeFileSync(path.join(project, f.dest), f.next);
     written.push(f.dest);
+  }
+  for (const dest of plan.ownGone) {
+    fs.rmSync(path.join(project, dest), { force: true });
+    // The entry's own folder goes with it, when nothing else is left inside.
+    for (let d = path.posix.dirname(dest); d.split('/').length > 2; d = path.posix.dirname(d)) { try { fs.rmdirSync(path.join(project, d)); } catch (e) { break; } }
+    written.push(dest);
+  }
+  if (plan.ownRecord !== null) {
+    fs.mkdirSync(path.dirname(path.join(project, OWN_POINTERS)), { recursive: true });
+    fs.writeFileSync(path.join(project, OWN_POINTERS), plan.ownRecord);
+    written.push(OWN_POINTERS);
   }
   if (plan.layout) {
     const abs = path.join(project, PROJECT_LAYOUT_MANIFEST);
@@ -609,7 +751,7 @@ function agentsLayoutReport(plan, agents, recorded, done) {
   if (!plan.layout) return ['  Toolkit copy for ' + who + ': this plugin carries no such copy (no ' + LAYOUT_DIR + '/ folder), so nothing is written; update the plugin to one that does.'];
   if (plan.newer) return ['  Toolkit copy for ' + who + ': the copy in this project is at toolkit ' + plan.newer + ', newer than this plugin\'s (' + plan.version + '), so nothing is written. Update the plugin, then run this again.'];
   const lines = ['  Toolkit copy for ' + who + ' (toolkit ' + (plan.version || 'of an unknown version') + ')' + (recorded ? ', as the state file records' : '') + ':'];
-  const by = (s) => plan.files.filter(f => f.status === s);
+  const by = (s) => plan.files.filter(f => !f.own && f.status === s);
   const writes = by('new').concat(by('update')).filter(f => !f.local);
   lines.push('    ' + (done ? 'written' : 'to write') + ' (' + writes.length + (writes.length ? ', with ' + PROJECT_LAYOUT_MANIFEST + ' recording them' : '') + ')' + (writes.length ? ':' : ': nothing, every file is current'));
   const folders = new Map();
@@ -630,6 +772,18 @@ function agentsLayoutReport(plan, agents, recorded, done) {
   if (by('kept').length) lines.push('    kept as they are, edited here or not the toolkit\'s (its copy is not written): ' + by('kept').map(f => f.dest).join(', '));
   if (plan.stale.length) lines.push('    no longer in the toolkit, left in place (remove them by hand when unwanted): ' + plan.stale.join(', '));
   if (plan.unchosen.length) lines.push('    for a tool no longer chosen, left in place (remove them by hand when unwanted): ' + plan.unchosen.join(', '));
+  const own = plan.files.filter(f => f.own);
+  if (plan.ownFound || plan.ownGone.length || plan.ownLeft.length) {
+    lines.push('    this project\'s own commands, skills and helpers under .claude/ (' + plan.ownFound + '), each listed for these tools by a short entry that points at its file; ' + OWN_POINTERS + ' records the entries written');
+    const ownWrites = own.filter(f => f.status === 'new' || f.status === 'update');
+    if (ownWrites.length) lines.push('      ' + (done ? 'written' : 'to write') + ': ' + ownWrites.map(f => f.dest).join(', '));
+    const ownSame = own.filter(f => f.status === 'same').length;
+    if (ownSame) lines.push('      already current: ' + ownSame);
+    if (plan.ownGone.length) lines.push('      ' + (done ? 'removed' : 'to remove') + ', their file under .claude/ is gone: ' + plan.ownGone.join(', '));
+    const ownKept = own.filter(f => f.status === 'kept').map(f => f.dest).concat(plan.ownLeft);
+    if (ownKept.length) lines.push('      kept as they are, edited here or not written by setup: ' + ownKept.join(', '));
+    for (const why of [...new Set(plan.ownSkipped.map(x => x.why))]) lines.push('      skipped, ' + why + ': ' + plan.ownSkipped.filter(x => x.why === why).map(x => x.source).join(', '));
+  }
   if (plan.problems.length) lines.push('    not copied: ' + plan.problems.join(', '));
   for (const warning of plan.warnings) lines.push('    warning: ' + warning + '.');
   return lines;
@@ -1506,7 +1660,7 @@ function main() {
   const agentsRecorded = recordedAgents(state);
   const agents = opts.agents !== null ? opts.agents : agentsRecorded;
   const agentsChanged = agents !== null && JSON.stringify(agents) !== JSON.stringify(agentsRecorded);
-  const layoutPlan = planAgentsLayout(project, pluginRoot, agents || []);
+  const layoutPlan = planAgentsLayout(project, pluginRoot, agents || [], false, removed);
   for (const line of agentsLayoutReport(layoutPlan, agents, opts.agents === null, false)) say(line);
   if (mode === 'plugin' && agentsChanged) {
     say('  Agents recorded in .claude/.toolkit-state.json: ' + (agents.length ? agents.join(', ') : 'none') + ' (was ' + (agentsRecorded === null ? 'no choice' : agentsRecorded.length ? agentsRecorded.join(', ') : 'none') + ').');
@@ -1550,7 +1704,7 @@ function main() {
   // differ from the index (a `git checkout --` restores the index copy, so it
   // would also discard an uncommitted edit made before the run).
   const mayWrite = seedWrite.map(s => s[0]).concat(['.gitignore', '.gitattributes', '.claude/settings.json', '.claude/settings.local.json', STATE_REL],
-    layoutPlan.files.map(f => f.dest), layoutPlan.layout ? [PROJECT_LAYOUT_MANIFEST] : []);
+    layoutPlan.files.map(f => f.dest), layoutPlan.layout ? [PROJECT_LAYOUT_MANIFEST] : [], layoutPlan.ownGone, layoutPlan.ownRecord !== null ? [OWN_POINTERS] : []);
   const touched = [...new Set(removed.concat(mayWrite, migrating ? [MIGRATION_REL] : []))];
   const bytesBefore = new Map(touched.map(rel => [rel, readIfFile(P(rel))]));
   const mayCreateDirs = new Set(['plans', 'artifacts']);
