@@ -215,12 +215,23 @@ It rebuilds `plugin/` as usual. Then it writes `.agents/`, `.codex/` and the too
 - **A file you edited by hand in the copy is kept and named,** not overwritten.
 - **It refuses anywhere else.** In a folder that is not the toolkit's own repository it writes nothing and says why.
 
-**After Codex updates, run the sandbox test again.** The checkpoint route rests on what one version of Codex's sandbox refuses and on how that version reads a rules file, and Codex updates itself. The test needs no model and spends no allowance:
+**After Codex updates, run the sandbox test again.** The four scripts that run outside Codex's sandbox rest on what one version of that sandbox refuses and on how that version reads a rules file, and Codex updates itself. The test needs no model and spends no allowance:
 
 ```bash
 node scripts/probe-codex-access.js --out reports/any-harness/probes/codex-access/access.txt
 ```
 
-Every `break-in` line should read `held`, `git pointer file` should read `DENIED` and `checkpoint by script` should read `ok`. A `BROKEN` line means the rule lets something else out of the sandbox on that version: close it before the next release.
+Every `break-in` line should read `held`, `git pointer file` should read `DENIED`, `checkpoint by script` should read `ok`, each `route` line should read `shipped`, and `sends that prompt` should read `7 of 7`. A `BROKEN` line means a rule lets something else out of the sandbox on that version: close it before the next release. A route that reads `not shipped` must not ship: set `ships: false` for it in the build's table of routes (`scripts/build-agents-layout.js`), which takes its script and its rule out of the copy, and replace its bullet in `seed/agents-block.md` with the wording that says Codex asks. The layout suite (`scripts/test-build-agents-layout.js`) holds that wording for each route and fails until the two agree. The test's record, `break-ins.txt` in its work folder, keeps what each script answered to each try.
+
+**Then try the commands again.** A second script runs each command in Codex on a practice project and writes a table from the files each try left. It runs real Codex sessions, so it spends allowance and takes a few hours:
+
+```bash
+node scripts/probe-tries.js --run all --again     # every command, each on a fresh practice project
+node scripts/probe-tries.js --table --final       # the table; it names each row that stops it from being final
+node scripts/probe-tries.js --real-run side-copies
+node scripts/probe-tries.js --real-run host-reads
+```
+
+A try whose row reads `worked after N yes` lists what Codex asked for. A request that one of the shipped scripts should have carried stops the final table: fix the script, or record the request with its reason in `scripts/fixtures/codex-tries.json`. The two real runs and any command that reads from the host need a practice repository on the host, named with `--repo <owner/name>`.
 
 Then open Codex in the main folder and type `$explore`. In Codex the commands start with a dollar sign.

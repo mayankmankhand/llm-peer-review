@@ -12,7 +12,16 @@ You don't have to use every command every time. Following the order prevents the
 
 > **Working on multiple things at once?** Use `/worktree` first to create an isolated copy, then open it in a new Cursor window and run `/explore` there. When the PRs are ready, `/merge` lands them, checked for lost work.
 
-> **Using Codex?** A project that asked for it at `/tk:setup` runs the same commands in Codex with a dollar sign in place of the slash (`$explore`). After the plan's go, the stages move on by themselves there too. What works there and what does not is in [Other agents](INSTALL.md#other-agents-codex-antigravity-and-gemini-cli).
+> **Using Codex?** A project that asked for it at `/tk:setup` runs the same commands in Codex with a dollar sign in place of the slash (`$explore`). After the plan's go, the stages move on by themselves there too. What works there and what does not is in [Other agents](INSTALL.md#other-agents-codex-antigravity-and-gemini-cli). A few commands behave differently in Codex:
+>
+> - **`$worktree`** makes the side copy and leaves Codex in the project's main folder. Codex works in the side copy from there; do not open a second Codex session inside it.
+> - **`$merge`** does every local step of a landing without asking. The push and the merge on the host ask.
+> - **`$document`** asks before it pushes the branch and opens the pull request.
+> - **`$create-issue`** asks before the issue is created.
+> - **`$review-browser`** asks before it starts your app and the browser, and needs the copy's packages installed once.
+> - **`$review-deps`** asks for `npm outdated` and for the scan of the toolkit's own script packages. The scan of your own packages runs without asking.
+> - **A command that shows a page** asks before it opens the page in your browser, or prints the page's path.
+> - **Your own commands** are typed with a dollar sign too, such as `$month-report`.
 
 ---
 

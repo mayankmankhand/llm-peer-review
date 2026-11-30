@@ -172,14 +172,16 @@ npx --prefix .claude/scripts playwright-core install chromium
 
 Claude Code is where the toolkit lives. If you also use Codex, one answer at setup puts a copy of the toolkit into your project that Codex can read, and the same five stages run there: explore, plan, build, review, write-up. A project that does not ask for it gets nothing new.
 
-**What has been tried.** Two full practice cycles on a small sample app, both in Codex CLI 0.172.0, on Linux under WSL.
+**What has been tried.** Three full practice cycles on a small sample app, all in Codex CLI 0.172.0, on Linux under WSL, and each of 17 more commands once on its own ([the table of commands](#every-command-in-codex)).
 
 - **2026-11-29, typed by hand, one stage at a time.** All five stages finished. Seventeen helpers ran, and none of them changed a file. A fix was confirmed by a separate helper, and the review page opened in the browser. On a free ChatGPT plan it used about a third of the month's Codex allowance.
 - **2026-11-30, with nobody at the keyboard.** No person typed into Codex. A test script started it with `codex exec` and passed in four lines, one per call, in place of the lines a person would type: `$explore` with the problem, one answer to a question explore asked, "go" at the plan, and one answer to a question the review asked. Between those lines every stage started the next one by itself. The build saved its work with no approval asked, and the reviewers ran side by side. The review found 17 things and at first fixed none: one fix edits a command file, which always asks, as it does in Claude Code, and the first line had told it to change nothing else. The fourth line said yes and asked for the fixes. The review then fixed all 17, and a separate helper confirmed each fix. So this run does not show the review fixing by itself straight after the build. Nineteen helpers ran, and none of them changed a file. On a ChatGPT Plus plan it used about half of one 5-hour allowance window and 8% of the week's.
 
-That is two runs. They show that the stages work in Codex and move on by themselves; they do not measure how well Codex reviews. The copies for Antigravity and Gemini CLI are generated the same way and carry the same rules, stages that move on and reviewers in a batch included. They have never been run.
+- **2026-11-30, from a side copy, ending in a real landing.** Again nobody typed into Codex. The test script passed in five lines: `$worktree`, `$explore` with the problem, "go" at the plan, an answer to how the project lands its work (a pull request), and `$merge` with the pull request's number. Codex made the side copy and did all five stages inside it, from a session opened in the main folder. It then opened a pull request on a private practice repository, merged it there, moved main forward on the machine, and removed the side copy and the branch. It asked four times in all, each time for something that leaves the machine: the push, the new pull request, the merge on the host, and deleting the branch on the host. Nothing else asked, and none of the toolkit's four scripts refused a step. On a ChatGPT Plus plan the five stages used about two thirds of one 5-hour allowance window.
 
-A script wrote each result from the files the run left, so nobody typed it. The second run's own line, for the record: `Codex cycle: stages passed 5 of 5; write-guard lines: 19; fix re-verified: yes; page: path printed; moved on: yes; side by side: yes; checkpoints: script; bar: met`. A write-guard line is one helper checked for changed files. `page: path printed` means the page was made and its path shown, since nobody was there to open a browser. `moved on` means each stage started the next one after its own check passed. `side by side` means reviewers ran together under one guard. `checkpoints: script` means every checkpoint was saved by the toolkit's checkpoint script, described below. `bar: met` means every proof the script looks for was there.
+That is three runs. They show that the stages work in Codex and move on by themselves; they do not measure how well Codex reviews. The copies for Antigravity and Gemini CLI are generated the same way. They carry the same rules text, stages that move on and reviewers in a batch included, and the same entries for your own commands; the four scripts' rules are Codex's own. Those two copies have still never been run.
+
+A script wrote each result from the files the run left, so nobody typed it. The second run's own line, for the record: `Codex cycle: stages passed 5 of 5; write-guard lines: 19; fix re-verified: yes; page: path printed; moved on: yes; side by side: yes; checkpoints: script; bar: met`. A write-guard line is one helper checked for changed files. `page: path printed` means the page was made and its path shown, since nobody was there to open a browser. `moved on` means each stage started the next one after its own check passed. `side by side` means reviewers ran together under one guard. `checkpoints: script` means every checkpoint was saved by the toolkit's checkpoint script, described below. `bar: met` means every proof the script looks for was there. The third run's line: `Codex side-copy cycle: stages passed 5 of 5; side copy: yes; pull request: yes; landed: yes; asks a route covers: 0; bar: met`. `pull request` and `landed` are read from the host's own answer, and `asks a route covers: 0` means Codex never asked for a step that one of the toolkit's four scripts carries.
 
 What Codex's sandbox lets through is measured by a separate test, with no model running, last run on Codex 0.172.0. [What Codex's sandbox refuses](#what-codexs-sandbox-refuses-and-what-happens-then) says what it found.
 
@@ -188,8 +190,8 @@ What Codex's sandbox lets through is measured by a separate test, with no model 
 You need the plugin working in Claude Code, a git repository, and Codex CLI signed in.
 
 1. In Claude Code, in your project, run `/tk:setup`. It asks "Also generate the toolkit for other agents? (codex, antigravity, gemini, none)". Answer `codex`. On a project that is already set up, run `/tk:setup` again and say you want Codex.
-2. Setup lists every file it wrote. Commit them. It names one file it keeps out of git, `.codex/rules/tk-checkpoint.rules`, and adds that file's line to `.gitignore`.
-3. Open Codex in the project's main folder (`codex`). When it asks whether you trust the folder, say yes: Codex reads the toolkit's settings and its checkpoint rule only in a trusted project.
+2. Setup lists every file it wrote. Commit them. It names four files it keeps out of git, the rules files under `.codex/rules/` that hold full paths on your machine, and adds their lines to `.gitignore`.
+3. Open Codex in the project's main folder (`codex`). When it asks whether you trust the folder, say yes: Codex reads the toolkit's settings and its rules only in a trusted project.
 4. Type `$explore` and your idea.
 
 You should see Codex work through the explore stage, ask what it still needs to know, and carry on into the plan. It stops there and waits for your go.
@@ -203,7 +205,9 @@ You should see Codex work through the explore stage, ask what it still needs to 
 | `.agents/tk/` | The scripts and shared files the commands use, and the copy's version. | Yes |
 | `.codex/agents/` | The helpers: the reviewers and the judges that check them. | Yes |
 | `.codex/config.toml` | Codex's settings for this project: a higher cap on open helpers, and nothing else. It opens nothing in the sandbox. | Yes |
-| `.codex/rules/tk-checkpoint.rules` | The rule that lets the toolkit's checkpoint script, and only that script, run outside Codex's sandbox (see below). It names two full paths on your machine, so setup writes it on each machine, in the project's main folder only. | No |
+| `.codex/rules/tk-checkpoint.rules`, `tk-side-copies.rules`, `tk-host-reads.rules`, `tk-landing.rules` | Four rules, one for each toolkit script that may run outside Codex's sandbox without asking (see [The four scripts](#the-four-scripts-that-run-outside-the-sandbox)). Each names two full paths on your machine, so setup writes them on each machine, in the project's main folder only. | No |
+| `.codex/rules/tk-sends.rules` | The rule that makes Codex ask before a push, a new pull request, a landing on the host and a new issue, on GitHub and GitLab. The same on every machine. | Yes |
+| `.agents/skills/<name>/`, `.codex/agents/<name>.toml` for your own commands | One short entry for each command, skill and helper of your own under `.claude/`. It points Codex at your file and copies nothing (see [Your own commands](#your-own-commands-in-codex)). `.agents/tk/own-pointers.json` lists the entries setup wrote. | Yes |
 | `.git/hooks/pre-push` | The toolkit's push check, so every push from this clone is scanned for secrets, whoever makes it. Written only when the repository has no pre-push hook. | Not part of git |
 
 Antigravity's helpers go to `.agents/agents/` and Gemini CLI's to `.gemini/agents/`.
@@ -226,27 +230,73 @@ A toolkit command starts with a dollar sign in Codex, not a slash.
 - **`/` is Codex's own.** A slash lists only Codex's built-in commands. Codex's `/review` is its own, simpler review, not the toolkit's.
 - **The rest moves on by itself.** After `$explore` and its questions, Codex carries on into the plan and stops there. Say go, and the build, the review and the write-up follow, each one starting only after the stage before it passed its own check. A stage that cannot hand off ends by naming the next command to type. Say "no chaining" to stop after the stage that is running.
 
+### Every command in Codex
+
+Every toolkit command is in the copy, typed with a dollar sign in place of `/tk:`. This is what each did when it was tried in Codex 0.172.0 on a practice project. The five stages were tried in three full cycles; each of the next seventeen was tried once on its own, on 2026-11-30; five were not tried. A script wrote the results from the files each try left.
+
+| Command | Result in Codex | What Codex asked for |
+|---|---|---|
+| `$explore`, `$create-plan`, `$execute`, `$review`, `$document` | Worked in three full cycles | In the last cycle, only what leaves the machine: the push and the new pull request |
+| `$worktree` | Worked | Nothing |
+| `$merge` | Worked | Nothing for a landing on your machine. For a pull request, the merge on the host and deleting the branch there |
+| `$index`, `$audit-html`, `$playground`, `$learning-opportunity` | Worked | Nothing |
+| `$review-code`, `$review-security`, `$review-plan`, `$review-ux`, `$review-copy`, `$review-full`, `$security-audit` | Worked | Nothing |
+| `$review-commands` | Worked after 1 yes | Opening its report page |
+| `$create-issue` | Worked after 2 yes | Creating the issue, which leaves the machine |
+| `$review-deps` | Worked after 3 yes | `npm outdated`, the scan of the toolkit's own script packages, and opening its report page |
+| `$review-browser` | Worked after 6 yes | Starting your app, the browser check four times, and opening its report page |
+| `$ask-gpt`, `$ask-gemini`, `$pair-debug`, `$peer-review`, `$codebase-to-course` | Not tried | |
+
+One try of each is a small sample: it shows the command runs to its end in Codex, not how it does on your project. The review commands were tried with the words "report only", so their tries show the reviewers, the double-check and the report; the fixing is shown by the full cycles. A command that showed a page sometimes asked to open it and sometimes printed its path.
+
 ### What Codex's sandbox refuses, and what happens then
 
-Codex runs every command inside a sandbox. Four things the toolkit needs fall outside it:
+Codex runs every command inside a sandbox. It refuses every write inside `.git`, it keeps the network off, and it refuses a local network listener. The toolkit leaves all three locks in place. What it needs beyond them goes one of three ways:
 
-- **Saving a checkpoint.** The sandbox refuses every write inside `.git`, so no commit can be made inside it, and the toolkit leaves that lock in place. One script, `.agents/tk/scripts/checkpoint.js`, saves or undoes a checkpoint, and one rule in `.codex/rules/tk-checkpoint.rules` lets that script, and nothing else, run outside the sandbox without asking. When the script refuses a save, Codex asks you to save that checkpoint: say yes, or make the commit in your own terminal. What it refuses, and how the rule was tested, is under the list.
-- **Opening a page in your browser.** The plan, review and cycle pages are files in your project. Codex asks before it runs the opener outside the sandbox. Say yes, or open the path it prints.
-- **A test that starts a local web server.** The sandbox refuses a local network listener. Codex asks to run that one check outside the sandbox and says why.
-- **Anything on the network.** Reading an issue, scanning packages online or pushing needs Codex to ask you first. The toolkit ships with network access off.
+- **Four scripts run outside the sandbox without asking,** each let out by one rule and each refusing everything but its own few actions: saving a checkpoint, working with side copies, reading from the host, and the local part of a landing. The next section has them.
+- **What leaves your machine always asks.** A push, a new pull request, a landing on the host and a new issue ask twice: once in Codex's reply, as in Claude Code, and once in Codex's own prompt. A rule saved with the project makes Codex ask even if you turn the network on.
+- **A few things keep asking on purpose,** because no script could make them safe: opening a page in your browser, starting a local web server or the browser check, installing packages, `npm outdated`, and a `gh api` call. Say yes, or do that one step in your own terminal. A page is an ordinary file, so you can also open the path Codex prints.
 
-**What the checkpoint script refuses.** It works only in the project it sits in and saves only the paths it is given. It refuses the rest: a path or a message file outside the project, an option where a path belongs, a file git would pass through a filter program. It also refuses in a project with an active commit hook, or one that keeps its hooks in a folder of its own, because a hook is the project's own code and would run outside the sandbox with the script.
+### The four scripts that run outside the sandbox
 
-**How the rule was tested.** A sandbox test on Codex 0.172.0 tried thirteen ways to get something else out through the rule, among them editing the script or the rule, a look-alike path, a second command chained on, and a planted program named `node`. All thirteen were held, each after a control run showed the same attack lands with the defence off. That is thirteen named attempts on one version of Codex, not proof that there is no fourteenth, and Codex's docs call rules files experimental.
+| Script | What Codex uses it for | Ways to misuse it that were tried and held |
+|---|---|---|
+| `checkpoint.js` | Saving or undoing a checkpoint, in the main folder or, with `--in`, inside a side copy. | 13 |
+| `sidecopy.js` | Making, renaming and removing a side copy (a git worktree) under `.claude/worktrees/`. | 10, two of them on `checkpoint.js --in` |
+| `host-read.js` | Reading an issue or a pull request, listing pull requests, fetching from `origin`, and scanning your packages for known problems. It only reads. | 8 |
+| `land.js` | The local part of a landing: merging main into the branch, settling a conflict, merging the branch into main, and writing the landing's records. | 10 |
+
+All four sit in `.agents/tk/scripts/`, and each has a rules file of its own under `.codex/rules/`. In the project, `node .agents/tk/scripts/<script> where` prints the exact command Codex types, or says what is missing.
+
+**What they refuse.** Each works only in the project it sits in and its own side copies. Each takes a few fixed actions and refuses any other word, so nothing can be added to a command: no option, no second folder, no address. None starts a program the project could choose: they refuse in a project with an active git hook for the step, and they refuse a file that git would pass through a filter or a merge driver. `host-read.js` never changes anything on the host, and `land.js` never pushes. When one refuses, it prints `refused:` and the reason, and Codex asks you to do that step.
+
+**How the rules were tested.** A sandbox test on Codex 0.172.0 tried 41 ways to get something else out through the four rules: editing a script or a rule, an option where a name belongs, a setting put in front of the command, a planted program, a hook, a filter, a folder of another repository, a file from outside the project. All 41 were held, each after a control run showed the same attack lands with the defence off. That is 41 named attempts on one version of Codex, not proof that there is no other, and Codex's docs call rules files experimental.
+
+**One thing the test found about side copies.** From a Codex session opened in the main folder, the sandbox does not protect the toolkit's files inside a side copy: a write landed there. So no rule ever names a file inside a side copy, and Codex is opened in the main folder and works in a side copy from there.
+
+**Sends typed in a roundabout way.** The rule that makes a send ask matches the plain form of the command (`git push ...`, `gh pr create ...`), and Codex is told to type sends that way. Asked with no model running, Codex's rule checker answered `prompt` for all seven plain forms. It matched no rule for six roundabout forms: git with `-C <folder>` in front, `gh` with `-R <repo>` in front, the command inside `bash -lc`, and the command after a setting such as `GH_REPO=...`. With the network off, as the toolkit ships, those still ask, because nothing reaches the host from inside the sandbox. They would go through unasked only with the network turned on in Codex.
 
 ### What does not work in Codex
 
 - **No hosted page.** Pages open from your disk; nothing is published.
 - **Helpers cannot be locked to read-only.** So each helper, and each batch of reviewers started together, is wrapped in the write-guard ([how it works](HOW-IT-WORKS.md#tkreview-audit-every-finding-then-fix)).
-- **The browser review cannot run.**
-- **Side copies.** Open Codex in the project's main folder. The checkpoint rule is written for the main folder only, so in a side copy (a git worktree) Codex asks before each checkpoint.
+- **A Codex session opened inside a side copy asks at every step.** The four rules are written for the project's main folder only. Open Codex there and let it work in the side copy: `$worktree` makes one, and the stages then run in it. When `$worktree` ends by suggesting you open the side copy in a new window, that advice is for Claude Code; in Codex, stay where you are.
+- **The browser review needs two things from you.** Install the copy's packages once, with `npm install --prefix .agents/tk/scripts` in your own terminal, and say yes when Codex asks to start your app and the browser outside the sandbox. In its last try it asked six times: once to start the app, four times for the browser check, and once to open the report page.
+- **One package scan still asks.** The dependency review scans your own packages for known problems without asking. It asks once for the same scan of the toolkit's own script packages, which `host-read.js` does not carry yet.
 - **Setup and upgrade stay in Claude Code,** as do the corrections log, the time report on the cycle page, `/tk:error-analysis` and `/tk:cloud`.
-- **Your own commands, skills and helpers under `.claude/` are not copied.** Your `CLAUDE.md` is read, and so are your own rule files under `.claude/rules/` and the files in `.claude/toolkit/`.
+- **Five commands were not tried:** `$ask-gpt`, `$ask-gemini`, `$pair-debug`, `$peer-review` and `$codebase-to-course`. They are in the copy and may work.
+
+### Your own commands in Codex
+
+A command, skill or helper you wrote yourself under `.claude/` shows up in Codex too. Setup writes one short entry for it, which tells Codex where your file is and to follow it. Your file stays the only copy, so an edit to it needs no second step. Type it like any other: `$month-report` for `.claude/commands/month-report.md`.
+
+- **After you add, rename or delete one,** run `/tk:setup` again in Claude Code, or `/tk:upgrade`. A new one gets its entry, and the entry of a deleted one is removed.
+- **Setup never touches what you wrote.** It keeps a list of the entries it made, in `.agents/tk/own-pointers.json`. An entry you edited by hand, or one you made yourself, is kept and named in the report.
+- **A command of yours with the name of a toolkit command gets no entry,** and the report says so. Codex lists the toolkit's one. Rename yours to use it in Codex.
+- **Only files directly inside `.claude/commands/` get an entry.** A command in a subfolder does not.
+- **A skill you marked as not a command** (`user-invocable: false`, or `disable-model-invocation: true`) is never started by Codex from a plain request. Naming it still starts it.
+
+Your `CLAUDE.md` is read as before, and so are your own rule files under `.claude/rules/` and the files in `.claude/toolkit/`. Measured on Codex 0.172.0: its list of commands for a practice project did not hold the project's own command before, and holds it now, and one real call used that command through its entry. A helper of your own started by Codex was not tried.
 
 ### Turn Codex on in a project: a checklist
 
@@ -255,18 +305,25 @@ Use this to be sure nothing was missed, or when Codex in a project does not beha
 **A project on the plugin**
 
 1. In Claude Code, run `/tk:setup` and answer `codex` to the question about other agents.
-2. Commit the files setup lists. `.codex/rules/tk-checkpoint.rules` stays out of git on purpose.
+2. Commit the files setup lists. Four rules files under `.codex/rules/` stay out of git on purpose; `tk-sends.rules` is saved.
 3. Open Codex in the project's main folder and say yes when it asks whether you trust the folder.
 4. Type `$explore` in full. The list that opens should show `explore`. A lone `$` is no test: that list starts with Codex's own entries, and the toolkit's commands sit below the first screen.
-5. In the project, run `node .agents/tk/scripts/checkpoint.js where`. It prints the command that saves a checkpoint. If it says no Codex rule names the script, run `/tk:setup` again in Claude Code on this machine.
-6. After each plugin update, run `/tk:upgrade` in Claude Code. It refreshes the copy and the rule.
+5. In the project, run each of these. Each prints the command Codex will type. If one says no Codex rule names the script, run `/tk:setup` again in Claude Code on this machine.
+   ```bash
+   node .agents/tk/scripts/checkpoint.js where
+   node .agents/tk/scripts/sidecopy.js where
+   node .agents/tk/scripts/host-read.js where
+   node .agents/tk/scripts/land.js where
+   ```
+6. For reading issues and pull requests, `gh` (or `glab` on GitLab) must be signed in on this machine: `gh auth status` says so.
+7. After each plugin update, run `/tk:upgrade` in Claude Code. It refreshes the copy, the rules and the entries for your own commands.
 
 **A project still on the copy-install** (toolkit files copied into `.claude/`, commands typed without `tk:`)
 
 1. Move it to the plugin first: [Moving a copy-install to the plugin](#moving-a-copy-install-to-the-plugin). Only the plugin's setup writes the copy for Codex.
 2. Then follow the list above.
 
-**On every machine and in every fresh clone,** run `/tk:setup` once in Claude Code. The rule names full paths on that machine, so it is not saved in git. Until it is written there, Codex asks before each checkpoint.
+**On every machine and in every fresh clone,** run `/tk:setup` once in Claude Code. The four rules name full paths on that machine, so they are not saved in git. Until they are written there, Codex asks before each checkpoint, each side copy, each read from the host and each step of a landing.
 
 **Your own instructions for Codex** live outside the project, in your Codex home folder: `~/.codex/AGENTS.md`, or `~/.codex/AGENTS.override.md` when that file exists. Codex reads that file first and the project's `AGENTS.md` after it (Codex's docs, read 2026-11-30). The toolkit never writes there.
 
