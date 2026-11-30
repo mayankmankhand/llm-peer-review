@@ -543,7 +543,8 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   const lines = block.split('\n');
   const CLOSE = "When a helper's answer is saved, close that helper. Codex keeps a finished helper open and refuses to start another once too many are open.";
   const GUARD_OPENS = "- **The write-guard.** In Claude Code no helper can change a file. Here one can, so wrap every helper in the write-guard:";
-  const BATCH = "  Helpers a skill starts together run as one batch: `node .agents/tk/scripts/write-guard.js begin <label> --batch <name>,<name>`, start them all, wait for every answer, then `node .agents/tk/scripts/write-guard.js end <label>`. It prints one line for each helper. `CLEAN`: use that answer. `INVALID`: something changed while the batch ran, and the guard cannot tell whose change it was, so it has put the files back; throw every answer in the batch away and run those helpers again one at a time, each under its own guard as above. The guard refuses a second begin while one is open. The canary rule below holds for every judge in a batch. Between a guard's begin and its end, change nothing yourself: no edit, no staged file, no commit. Run `end` first, then do your own work. A commit of your own made while a guard is open reads as the helper's, and the guard will say HEAD moved.";
+  // Pass 2 added one approved sentence after the batch command, on the label a batch takes.
+  const BATCH = "  Helpers a skill starts together run as one batch: `node .agents/tk/scripts/write-guard.js begin <label> --batch <name>,<name>`, start them all, wait for every answer, then `node .agents/tk/scripts/write-guard.js end <label>`. Label a batch with the run's stamp and `batch-<n>`, counting from 1 within the run (`2026-10-31-120000-batch-1`), never with the bare stamp: a helper that is run again one at a time takes the stamp and its own name, and the guard refuses a label an earlier batch already used. It prints one line for each helper. `CLEAN`: use that answer. `INVALID`: something changed while the batch ran, and the guard cannot tell whose change it was, so it has put the files back; throw every answer in the batch away and run those helpers again one at a time, each under its own guard as above. The guard refuses a second begin while one is open. The canary rule below holds for every judge in a batch. Between a guard's begin and its end, change nothing yourself: no edit, no staged file, no commit. Run `end` first, then do your own work. A commit of your own made while a guard is open reads as the helper's, and the guard will say HEAD moved.";
   const CANARY = "- **The canary for judges.** A judge (a skeptic of the double-check, the fix verifier, the plan critic, the design critic or comparer, the decision checker) must never see this conversation. Before the first judge of a run, run `node -e \"console.log('CANARY: ' + require('crypto').randomBytes(6).toString('hex'))\"` so its line sits in this conversation, and keep that line. Never put it in a helper's prompt. Each judge's helper file tells it to repeat a canary line it can see as its first line, so a judge whose answer starts with your canary line saw this conversation: throw that answer away and start the judge once more. A judge whose answer starts with it a second time counts as a helper that failed, handled as the skill says for one.";
   const parts = {
     close: block.includes(CLOSE) && !block.includes('close that helper before you start the next one'),
@@ -605,20 +606,22 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   };
   check('314: the copy\'s plan stage closes with say go', Object.values(closing).every(Boolean), why(JSON.stringify(closing)));
 
-  // The model table: every heading the source has is still a heading here, the
-  // rules other files point at are whole, and the three sections cut hold the
-  // note and nothing else.
+  // The model table. Pass 1 shipped Claude Code's page with three sections cut;
+  // pass 2 replaced it with a page of the copy's own (its cases are further
+  // down). What this case still holds: every heading the source has is a
+  // heading here, the rules other files point at are there in the new page's
+  // words, and the three sections that were cut hold the note and nothing else.
   const table = L('tk/skills/shared/model-routing.md');
   const manual = L('tk/skills/shared/toolkit-reference.md');
-  const HEADINGS = ['# Model Routing (subagent pins)', '## The rule', '## The roster', '## Model modes', '## Guardrails', '## Fallback', '## Tested and revoked', '## Decision models, tested'];
-  const KEPT = ['**Pin down, inherit up, never pin the judges or the code-writers.**', '| Agent | Model | Effort | Tools | Used by |', '| `audit-skeptic` | inherit | high | Read, Grep, Glob |',
-    '1. **Structured output contracts.**', '2. **Bounded re-dispatch.**', '3. **A/B receipt before a new pin ships.**', '4. **Rollback is one line.**', 'If a named agent type from the roster is unavailable'];
+  const HEADINGS = ['# Models and helpers in this tool', '## The rule', '## The roster', '## Model modes', '## Guardrails', '## Fallback', '## Tested and revoked', '## Decision models, tested'];
+  const KEPT = ['Every stage and every helper runs on the model this session uses. Nothing here picks a model', '- **A judge never sees this conversation.**', '| Helper | Thinking | Used by |', '| `audit-skeptic` | high |',
+    '1. **Answers in a fixed form.**', '2. **One more start, at most.**', 'When a named helper has no file, start a plain helper with no helper file'];
   const section = (t, heading) => { const lines = t.split('\n'); const at = lines.indexOf(heading); if (at === -1) return null; let end = at + 1; while (end < lines.length && !/^#{1,6} /.test(lines[end])) end++; return lines.slice(at + 1, end).join('\n').trim(); };
   const kept = {
     headings: table.split('\n').filter(l => /^#{1,2} /.test(l)).join('|') === HEADINGS.join('|'),
     rules: KEPT.every(k => table.includes(k)),
     cutHoldTheNote: ['## Model modes', '## Tested and revoked', '## Decision models, tested'].every(h => section(table, h) === TEXT_9),
-    tiersGone: !table.includes('Why these tiers') && table.split('\n').filter(l => l === TEXT_9).length === 4,
+    tiersGone: !table.includes('Why these tiers') && table.split('\n').filter(l => l === TEXT_9).length === 3,
     manual: section(manual, '### Model Modes') === TEXT_9 && manual.includes('### Subagent Strategy') && manual.includes('## Git Workflow'),
   };
   check('314: the copy\'s model table keeps the rules other files point at', Object.values(kept).every(Boolean), why(JSON.stringify(kept)));
@@ -802,6 +805,41 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   check('314: the rules block names the project\'s own commands',
     bullet.endsWith(' ' + SENTENCE) && bullet.includes('When `CLAUDE.md` exists at the project root, read it before you start') && t.split(SENTENCE).length === 2,
     why(bullet.slice(-260)));
+}
+
+// Issue #314, pass 2: the copy's page about models is written for these tools.
+// Pass 1 shipped Claude Code's page with three sections cut, and its roster
+// still named a Claude model beside every helper. The copy now carries a page
+// of its own, seed/agents-model-routing.md, as it is: no Claude model in any
+// case, one table row for each helper file the copy holds with the thinking
+// level that file sets, and every section heading of the page it replaces,
+// because skills point at those by name. The rules block also says what label
+// a batch of helpers takes.
+{
+  const REL = 'tk/skills/shared/model-routing.md';
+  const page = has(REL) ? L(REL) : '';
+  const seedFile = path.join(REPO, 'seed', 'agents-model-routing.md');
+  const seed = fs.existsSync(seedFile) ? fs.readFileSync(seedFile, 'utf8') : null;
+  const named = (page.match(/\b(opus|sonnet|haiku)\b/gi) || []);
+  check('314: the copy\'s model page is written for Codex',
+    seed !== null && page === seed && page.startsWith('# Models and helpers in this tool\n') && named.length === 0,
+    why('seed file ' + (seed === null ? 'missing' : 'there') + '; same text ' + (page === seed) + '; opens ' + JSON.stringify(page.slice(0, 40)) + '; model words ' + named.length));
+  // The table: each helper named in a first cell, with the row's second cell.
+  const table = new Map();
+  for (const row of page.split('\n').filter(l => /^\| `/.test(l))) {
+    const cells = row.split('|').map(c => c.trim());
+    for (const m of cells[1].matchAll(/`([^`]+)`/g)) table.set(m[1], cells[2]);
+  }
+  const helpers = [...live.files.keys()].map(rel => /^codex\/agents\/([^/]+)\.toml$/.exec(rel)).filter(Boolean).map(m => m[1]).sort();
+  const effortOf = (name) => (/^model_reasoning_effort = "([a-z]+)"$/m.exec(L('codex/agents/' + name + '.toml')) || [])[1];
+  const off = helpers.filter(n => table.get(n) !== effortOf(n)).map(n => n + ' ' + table.get(n) + '/' + effortOf(n)).concat([...table.keys()].filter(n => !helpers.includes(n)).map(n => n + ' has no helper file'));
+  check('314: the model page\'s table matches the helper files', helpers.length > 0 && table.size === helpers.length && off.length === 0, why(helpers.length + ' helper files, ' + table.size + ' in the table; ' + off.join(' | ')));
+  const sourceHeadings = fs.readFileSync(path.join(SRC, 'skills', 'shared', 'model-routing.md'), 'utf8').split('\n').filter(l => /^## /.test(l));
+  const lost = sourceHeadings.filter(h => !page.split('\n').includes(h));
+  check('314: the model page keeps every heading another file points at', sourceHeadings.length > 0 && lost.length === 0, why(lost.join(' | ')));
+  check('314: the rules block says what label a batch takes',
+    L('AGENTS.md').includes('then `node .agents/tk/scripts/write-guard.js end <label>`. Label a batch with the run\'s stamp and `batch-<n>`, counting from 1 within the run (`2026-10-31-120000-batch-1`), never with the bare stamp: a helper that is run again one at a time takes the stamp and its own name, and the guard refuses a label an earlier batch already used. It prints one line for each helper.'),
+    why(String(L('AGENTS.md').split('\n').find(l => l.includes('--batch <name>,<name>'))).slice(0, 420)));
 }
 
 // Every rewrite the layout could not settle is listed by the build, never shipped silently.

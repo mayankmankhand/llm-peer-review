@@ -49,8 +49,12 @@
 //          guarded helpers by those files counts helpers; the batch's own
 //          result.txt opens with `BATCH of <n>: `, which no such count reads
 //          as a verdict. Begin refuses a label that is one of those per-helper
-//          folders, and a batch whose per-helper folder is already a guard's
-//          own, so no verdict is written over another.
+//          folders, a label an earlier batch already used, and a batch one of
+//          whose per-helper folders is already a guard's own or already holds
+//          a verdict, so no verdict is written over another and two batches
+//          never share one helper's folder. A run labels each batch with its
+//          stamp and batch-<n>, and a helper it runs again alone with the
+//          stamp and the helper's own name, so those names never meet.
 //          A submodule that changed is the one thing end never puts back: HEAD
 //          holds only a link to one of its commits, and deleting its folder
 //          would lose work in it that was never pushed. It is left as it is,
@@ -197,8 +201,17 @@ if (mode === 'begin') {
   // batch whose helper folder is already a guard's own, would write one verdict
   // over another, so begin refuses both and every verdict stays on record.
   if (fs.existsSync(RESULT_FILE) && !fs.existsSync(STATE_FILE)) die(label + ' is the folder that holds one helper\'s verdict from an earlier batch; begin under another label, so that verdict stays on record');
-  const taken = (batch || []).map(n => label + '-' + n).filter(n => fs.existsSync(path.join(GUARD_DIR, n, 'state.json')));
-  if (taken.length) die(taken.join(', ') + ' is already a guard\'s own label, and this batch would write a helper\'s verdict over it; begin the batch under another label');
+  // A label an earlier batch already used: that batch's end wrote a verdict for
+  // each of its helpers beside this folder, and a second batch under the same
+  // label would write over them. (A single helper may begin again under its
+  // own label: its second run replaces its first.)
+  let earlier = '';
+  try { earlier = fs.readFileSync(RESULT_FILE, 'utf8'); } catch (e) { earlier = ''; }
+  if (earlier.startsWith('BATCH of ')) die(label + ' is a label an earlier batch already used, and its helpers\' verdicts are on record under it; begin under another label (a batch takes the run\'s stamp and batch-<n>, counting from 1)');
+  // A helper folder of this batch that is a guard's own, or already holds a
+  // verdict of an earlier batch (two labels can spell one <label>-<name>).
+  const taken = (batch || []).map(n => label + '-' + n).filter(n => fs.existsSync(path.join(GUARD_DIR, n, 'state.json')) || fs.existsSync(path.join(GUARD_DIR, n, 'result.txt')));
+  if (taken.length) die(taken.join(', ') + ' is already a guard\'s own label or holds a verdict of an earlier batch, and this batch would write a helper\'s verdict over it; begin the batch under another label');
   const index = indexEntries();
   const files = {};
   for (const [rel, xy] of Object.entries(status())) files[rel] = { xy, state: stateOf(rel), index: index.get(rel) || null };

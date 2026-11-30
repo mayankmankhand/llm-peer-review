@@ -5,7 +5,7 @@
       "path": "AGENTS.md",
       "tool": "all",
       "block": true,
-      "sha256": "5a8e3a064da93921c628b8666139c5a2df80c201a85a7c9eed398080e5066df0"
+      "sha256": "5b0f4cc998178d981cb4a8ac016df20ce9a70cd5d8b32ec10a0d49f69fb34305"
     },
     "antigravity/agents/audit-skeptic.md": {
       "path": ".agents/agents/audit-skeptic.md",
@@ -739,7 +739,7 @@
     "tk/scripts/write-guard.js": {
       "path": ".agents/tk/scripts/write-guard.js",
       "tool": "all",
-      "sha256": "47d93262e77a32723613b8d45ed6ef739d77b058add7089a268e5bab392633ba"
+      "sha256": "29bf8ac05d3873a28ec5bd993fcc59b20c38ea561f54f466b053f2bebb116b9a"
     },
     "tk/seed/LESSONS-detail.md": {
       "path": ".agents/tk/seed/LESSONS-detail.md",
@@ -874,7 +874,7 @@
     "tk/skills/shared/model-routing.md": {
       "path": ".agents/tk/skills/shared/model-routing.md",
       "tool": "all",
-      "sha256": "9626f520a5dd43a25831ad3f8e80d748e6689766ce914aaa385b319767b55810"
+      "sha256": "e58f0c7226d24b311757b7a0292f810141bfd12f2a5d78ad588476e7af06ada3"
     },
     "tk/skills/shared/reading-budget.md": {
       "path": ".agents/tk/skills/shared/reading-budget.md",

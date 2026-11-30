@@ -131,6 +131,14 @@ const CODEX_SKILL_POLICY = [
 ].join('\n');
 // The upgrade's data: read only by the upgrade, which stays in Claude Code.
 const SHARED_NOT_EMITTED = ['conventions.md'];
+// A shared page the copy carries in a version of its own, written for these
+// tools and kept in seed/, in place of Claude Code's page of that name (issue
+// #314, pass 2). The page about models is one: Claude Code's names a Claude
+// model beside every helper and explains how each was chosen, and none of
+// that applies where every helper runs on the session's model. The copy's
+// page keeps the headings of the page it replaces, because skills point at
+// them by name, and is emitted as it is written, with no rewrite.
+const SHARED_REPLACED = { 'model-routing.md': 'agents-model-routing.md' };
 const INLINE_MAX_BYTES = 3 * 1024;
 const PORTABLE_SCRIPTS = ['ask-gemini.js', 'ask-gpt.js', 'browse.js', 'checkpoint.js', 'doc-check.js', 'env-local.js', 'gen-media.js', 'generate-index.js', 'merge-check.js', 'merge-findings.js', 'open-artifact.sh', 'pre-push-check.js', 'render-html.js', 'run-checks.js', 'session-init.js', 'write-guard.js'];
 const PACKAGE_FILES = ['package.json', 'package-lock.json'];
@@ -274,11 +282,6 @@ const LINE_CUTS = {
   'commands/execute.md': [
     { opens: '**Model check:** ' },
   ],
-  'skills/shared/model-routing.md': [
-    // Why each helper has the Claude model it has.
-    { opens: 'Why these tiers: ', replace: MODELS_NOTE },
-    { opens: 'Read the measured settings as smoke-level evidence' },
-  ],
 };
 // Sections replaced whole, by source file: from the heading to the next
 // heading of its level or above, outside fenced blocks.
@@ -290,11 +293,6 @@ const SECTION_CUTS = {
     { heading: '### Model Modes', replace: '### Model Modes\n\n' + MODELS_NOTE + '\n' },
     { heading: '## Versions and Updates', replace: '## Versions and Updates\n\nClaude Code only. This copy\'s version is in `.agents/tk/version.json`; the plugin\'s setup and upgrade commands, run in Claude Code, write and refresh it.\n' },
     { heading: '## Permissions', replace: '## Permissions\n\nClaude Code only. The agents that read this copy run under their own permission modes. The toolkit ships two files for them, both for Codex. `.codex/config.toml` raises the cap on open helpers and opens nothing: Codex\'s sandbox keeps git\'s folder locked. A rules file under `.codex/rules/`, which setup writes per machine, lets one command run outside that sandbox, the toolkit\'s checkpoint script; `AGENTS.md` says how a checkpoint is saved.\n' },
-  ],
-  'skills/shared/model-routing.md': [
-    { heading: '## Model modes', replace: '## Model modes\n\n' + MODELS_NOTE + '\n' },
-    { heading: '## Tested and revoked', replace: '## Tested and revoked\n\n' + MODELS_NOTE + '\n' },
-    { heading: '## Decision models, tested', replace: '## Decision models, tested\n\n' + MODELS_NOTE + '\n' },
   ],
   'skills/shared/html-viewing.md': [
     { heading: '## Publishing the Artifact (the primary viewport)', replace: '## Publishing the Artifact\n\nNot in this copy: this session cannot publish, so no page is published and none is recorded in the index. Every page opens locally, as "Opening it locally" above says.\n' },
@@ -675,7 +673,11 @@ function buildLayout(opts) {
     const rest = f.rel.slice(top.length + 1);
     if (top === 'shared') {
       if (rest.startsWith('shells/') || !rest.endsWith('.md')) put('tk/skills/shared/' + rest, fs.readFileSync(f.abs));
-      else if (!SHARED_NOT_EMITTED.includes(rest)) put('tk/skills/shared/' + rest, sharedText(fs.readFileSync(f.abs, 'utf8'), 'skills/' + f.rel, ctx));
+      else if (SHARED_REPLACED[rest]) {
+        const own = path.join(repo, 'seed', SHARED_REPLACED[rest]);
+        if (fs.existsSync(own)) put('tk/skills/shared/' + rest, fs.readFileSync(own, 'utf8'));
+        else ctx.unresolved.push('tk/skills/shared/' + rest + ': missing source seed/' + SHARED_REPLACED[rest]);
+      } else if (!SHARED_NOT_EMITTED.includes(rest)) put('tk/skills/shared/' + rest, sharedText(fs.readFileSync(f.abs, 'utf8'), 'skills/' + f.rel, ctx));
       continue;
     }
     if (CLAUDE_CODE_ONLY.includes(top)) continue;

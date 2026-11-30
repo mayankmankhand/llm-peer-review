@@ -407,10 +407,45 @@ const verdictFolders = (repo) => {
     own.stdout === 'CLEAN' && batchClash.status === 2 && /r5-finders-ux-finder/.test(batchClash.stderr) && /another label/.test(batchClash.stderr)
       && !fs.existsSync(stateDir(repo, 'r5-finders')) && resultOf(repo, 'r5-finders-ux-finder') === 'CLEAN\n',
     'own ' + show(own) + '; batch ' + show(batchClash));
-  // The same batch, begun again under its own label, is no clash.
+  // The same batch, begun again under its own label: refused since pass 2, where
+  // a batch takes a label of its own, so the first batch's verdicts stay on record.
   const again = guard(repo, 'begin', 'r4-finders', null, ['--batch', 'code-finder,ux-finder']);
-  const againEnd = guard(repo, 'end', 'r4-finders');
-  check('314: a batch begins again under its own label', again.status === 0 && againEnd.stdout === 'code-finder: CLEAN\nux-finder: CLEAN', 'begin ' + show(again) + '; end ' + show(againEnd));
+  check('314: a batch never begins again under a label an earlier batch used',
+    again.status === 2 && /an earlier batch already used/.test(again.stderr) && resultOf(repo, 'r4-finders-code-finder') === line + '\n' && resultOf(repo, 'r4-finders-ux-finder') === line + '\n', 'begin ' + show(again));
+}
+// Two batches never write to one helper's result folder (issue #314, pass 2).
+// A run labels each batch with its stamp and batch-<n>, and a helper run again
+// one at a time takes the stamp and its own name, so none of the names meet.
+// The guard holds the rest: it refuses a label an earlier batch already used,
+// and a batch one of whose helper folders already holds a verdict.
+{
+  const repo = makeRepo();
+  const S = '2026-10-31-120000';
+  guard(repo, 'begin', S + '-batch-1', null, ['--batch', 'code-finder,audit-skeptic']);
+  write(repo, 'a.txt', 'a changed while the first batch ran\n');
+  const first = guard(repo, 'end', S + '-batch-1');
+  const line = 'INVALID: reverted 1 change(s): a.txt';
+  // The same label for the run's next batch: refused, and the first batch's verdicts stay.
+  const reused = guard(repo, 'begin', S + '-batch-1', null, ['--batch', 'audit-skeptic']);
+  const single = guard(repo, 'begin', S + '-batch-1');
+  const kept = resultOf(repo, S + '-batch-1-audit-skeptic') === line + '\n' && String(resultOf(repo, S + '-batch-1')).startsWith('BATCH of 2: ' + line + '\n');
+  // The next batch under its own label, with a helper the first batch also had.
+  const second = guard(repo, 'begin', S + '-batch-2', null, ['--batch', 'audit-skeptic']);
+  const secondEnd = guard(repo, 'end', S + '-batch-2');
+  // A helper of the first batch, run again alone under the stamp and its own name.
+  const alone = guard(repo, 'begin', S + '-code-finder');
+  const aloneEnd = guard(repo, 'end', S + '-code-finder');
+  // Two labels that would spell one helper folder: <label>-<name> is r6-a-b for both.
+  guard(repo, 'begin', 'r6', null, ['--batch', 'a-b']);
+  guard(repo, 'end', 'r6');
+  const spelled = guard(repo, 'begin', 'r6-a', null, ['--batch', 'b']);
+  check('314: two batches never share one helper\'s result folder',
+    first.status === 0 && first.stdout === 'code-finder: ' + line + '\naudit-skeptic: ' + line
+      && reused.status === 2 && /an earlier batch already used/.test(reused.stderr) && single.status === 2 && /an earlier batch already used/.test(single.stderr) && kept
+      && second.status === 0 && secondEnd.stdout === 'audit-skeptic: CLEAN' && resultOf(repo, S + '-batch-2-audit-skeptic') === 'CLEAN\n' && resultOf(repo, S + '-batch-1-audit-skeptic') === line + '\n'
+      && alone.status === 0 && aloneEnd.stdout === 'CLEAN' && resultOf(repo, S + '-code-finder') === 'CLEAN\n' && resultOf(repo, S + '-batch-1-code-finder') === line + '\n'
+      && spelled.status === 2 && /r6-a-b/.test(spelled.stderr) && /another label/.test(spelled.stderr) && resultOf(repo, 'r6-a-b') === 'CLEAN\n' && !fs.existsSync(stateDir(repo, 'r6-a')),
+    'reused ' + show(reused) + '; single ' + show(single) + '; kept ' + kept + '; second ' + show(secondEnd) + '; alone ' + show(aloneEnd) + '; spelled ' + show(spelled));
 }
 // The single form is what it was: one helper, one line, one result file in the label's own folder.
 {
