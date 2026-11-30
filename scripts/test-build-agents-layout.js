@@ -231,11 +231,17 @@ const agentNames = fs.readdirSync(path.join(SRC, 'agents')).filter(n => n.endsWi
 // 8. The portable scripts, copied byte for byte; the plugin paths some of them
 //    name are pinned above, with the reason each still runs from the layout.
 {
-  const want = PORTABLE_SCRIPTS.concat(['package-lock.json', 'package.json']).sort();
+  // A route that ships (issue #314, pass 2) adds its own script, and the first
+  // one the module the routes' scripts share; the manifest says which ship.
+  const ROUTE_SCRIPTS = { 'side-copies': 'sidecopy.js', 'host-reads': 'host-read.js', landing: 'land.js' };
+  let routes = {};
+  try { routes = JSON.parse(L('tk/manifest.json')).routes || {}; } catch (e) { routes = {}; }
+  const carried = Object.keys(ROUTE_SCRIPTS).filter(r => routes[r] === 'carried').map(r => ROUTE_SCRIPTS[r]);
+  const want = PORTABLE_SCRIPTS.concat(carried, carried.length ? ['outside-git.js'] : [], ['package-lock.json', 'package.json']).sort();
   const got = relsUnder('tk/scripts/').map(r => r.slice('tk/scripts/'.length));
   const differ = got.filter(n => !fs.existsSync(path.join(SRC, 'scripts', n)) || !Buffer.from(live.files.get('tk/scripts/' + n)).equals(fs.readFileSync(path.join(SRC, 'scripts', n))));
   const naming = PORTABLE_SCRIPTS.filter(n => /CLAUDE_PLUGIN_ROOT|~\/\.claude/.test(L('tk/scripts/' + n))).sort();
-  check('287: tk/scripts holds exactly the sixteen portable scripts and the package files, byte for byte, and only the named ones mention a plugin path',
+  check('287: tk/scripts holds exactly the sixteen portable scripts, each shipped route\'s script and the package files, byte for byte, and only the named ones mention a plugin path',
     got.join(',') === want.join(',') && differ.length === 0 && naming.join(',') === NAMES_PLUGIN_PATHS.join(','),
     why('got ' + got.join(',') + '; differ ' + differ.join(',') + '; naming ' + naming.join(',')));
 }
@@ -483,7 +489,8 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
     rules: has(rulesRel) && rules.includes('\nprefix_rule(\n    pattern = [{{node}}, {{checkpoint}}],\n    decision = "allow",\n'),
     oneRule: (rules.replace(/^#.*$/gm, '').match(/prefix_rule\(/g) || []).length === 1 && (rules.match(/\{\{[a-z]+\}\}/g) || []).join(',') === '{{node}},{{checkpoint}}',
     place: !!entry && entry.path === '.codex/rules/tk-checkpoint.rules' && entry.tool === 'codex' && entry.local === true && entry.template === true,
-    onlyLocal: !!m && !!m.files && Object.keys(m.files).filter(r => m.files[r].local).join(',') === rulesRel,
+    // The only files written per machine are rules files: this one, and one for each route that ships (issue #314, pass 2).
+    onlyLocal: !!m && !!m.files && Object.keys(m.files).filter(r => m.files[r].local).every(r => /^codex\/rules\/tk-[a-z-]+\.rules$/.test(r) && m.files[r].template === true) && m.files[rulesRel].local === true,
     block: L('AGENTS.md').includes('- **Saving a checkpoint.** Codex\'s sandbox keeps git\'s folder locked, so `git add`, `git commit`, `git revert` and `git checkout` fail inside it. Run `node .agents/tk/scripts/checkpoint.js where` once: it prints the exact command that saves a checkpoint in this project.'),
     // The save is typed alone: a line that joins it to another command stays
     // inside the sandbox (the practice run joined it to the tests once). The
@@ -659,6 +666,37 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   check('314: the rules block names the project\'s own rules files', lines.includes(OWN_RULES), why(String(lines.find(l => l.startsWith('- **This project\'s own instructions.**'))).slice(-160)));
   const pages = lines.find(l => l.startsWith('- **Pages.**')) || '';
   check('314: the rules block covers every page', pages.endsWith(PAGES_ENDS), why(pages.slice(-200)));
+}
+
+// Issue #314, pass 2: the route for side copies. When it ships, the copy carries
+// its script, the module the routes' scripts share and its rules template, and
+// the rules block says how to use it, right after the checkpoint bullet. When
+// the sandbox test broke it, none of that is in the copy, the manifest names
+// the route withheld, and the block says Codex asks.
+{
+  const t = L('AGENTS.md');
+  let m = null;
+  try { m = JSON.parse(L('tk/manifest.json')); } catch (e) { /* reported below */ }
+  const rulesRel = 'codex/rules/tk-side-copies.rules';
+  const state = m && m.routes ? m.routes['side-copies'] : undefined;
+  const entry = m && m.files ? m.files[rulesRel] : null;
+  const after = t.indexOf('- **Saving a checkpoint.**') !== -1 && t.indexOf('- **Side copies.**') > t.indexOf('- **Saving a checkpoint.**') && t.indexOf('- **Side copies.**') < t.indexOf('- **Local servers.**');
+  const parts = state === 'carried' ? {
+    scripts: has('tk/scripts/sidecopy.js') && has('tk/scripts/outside-git.js'),
+    rules: has(rulesRel) && L(rulesRel).includes('\nprefix_rule(\n    pattern = [{{node}}, {{script:sidecopy.js}}],\n    decision = "allow",\n'),
+    place: !!entry && entry.path === '.codex/rules/tk-side-copies.rules' && entry.tool === 'codex' && entry.local === true && entry.template === true,
+    after,
+    block: t.includes('- **Side copies.** Work in a side copy from a Codex session opened in the project\'s main folder. Git\'s folder is locked for side copies too. Run `node .agents/tk/scripts/sidecopy.js where` once: it prints the command that makes, renames or removes a side copy.')
+      && t.includes('`add <n>` makes `.claude/worktrees/worktree-<n>` on a new branch and records where it was cut, `rename <n> <branch>` renames its branch, `remove <name>` removes one that holds no unsaved work.')
+      && t.includes('Save a checkpoint inside a side copy with the checkpoint command and `--in <the side copy\'s folder>` before `save`.')
+      && t.includes('When a script refuses, it says why: ask the user, and never look for another way to write git\'s folder.'),
+  } : {
+    withheld: state === 'withheld',
+    noScript: !has('tk/scripts/sidecopy.js') && !has(rulesRel),
+    after,
+    block: t.includes('- **Side copies.** Codex\'s sandbox keeps git\'s folder locked for side copies too. Making, renaming or removing a side copy, and saving a checkpoint inside one, each need the user\'s yes through Codex\'s own prompt: say in one line what the command does.'),
+  };
+  check('314: the rules block says how to work in a side copy', Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
 }
 
 // Every rewrite the layout could not settle is listed by the build, never shipped silently.

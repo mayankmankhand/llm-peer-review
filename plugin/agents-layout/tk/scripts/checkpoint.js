@@ -17,6 +17,8 @@
 //   node <project>/.agents/tk/scripts/checkpoint.js where
 //   node <project>/.agents/tk/scripts/checkpoint.js save --message-file <file> -- <path> [<path> ...]
 //   node <project>/.agents/tk/scripts/checkpoint.js undo <commit>
+//   node <project>/.agents/tk/scripts/checkpoint.js --in <side copy> save ...
+//   node <project>/.agents/tk/scripts/checkpoint.js --in <side copy> undo <commit>
 //
 //   where  prints the two commands to type, read from this project's rules file
 //          (.codex/rules/tk-checkpoint.rules, which the plugin's setup command
@@ -29,6 +31,14 @@
 //   undo   reverses one commit of this branch with a new commit (git revert).
 //          A revert that does not apply cleanly is cleared again, so nothing is
 //          left half done in a folder the agent cannot write.
+//   --in   (issue #314, pass 2) the same two actions inside one of this
+//          project's side copies: a folder directly under .claude/worktrees/
+//          that git itself lists as this repository's, reached through no
+//          link. The message file and the paths are then read from the side
+//          copy's top folder, and the checkpoint lands on its branch. Git is
+//          told where the side copy's records are; the `.git` file inside the
+//          side copy, which the agent can rewrite, is never trusted. The
+//          shared module beside this file (outside-git.js) finds the side copy.
 //
 // What keeps it safe to run outside the sandbox:
 //   * The project is the one this copy of the script sits in, never the folder
@@ -77,7 +87,7 @@ const RULES_REL = path.join('.codex', 'rules', 'tk-checkpoint.rules');
 // The hooks git may run while it stages, commits or reverts.
 const COMMIT_HOOKS = ['pre-commit', 'pre-merge-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit', 'post-index-change', 'post-rewrite', 'reference-transaction'];
 const MAX_MESSAGE_BYTES = 16 * 1024;
-const USAGE = 'the three forms are `where`, `save --message-file <file> -- <path> [<path> ...]` and `undo <commit>`';
+const USAGE = 'the three forms are `where`, `save --message-file <file> -- <path> [<path> ...]` and `undo <commit>`; inside a side copy, `--in <the side copy\'s folder>` goes right before `save` or `undo`';
 
 function refuse(why) { console.error('checkpoint.js: refused: ' + why); process.exit(2); }
 function gitFailed(what, r) {
@@ -153,13 +163,18 @@ function main() {
   // Hooks and the file-system monitor are programs git starts by itself; both
   // are switched off for every git started here, and for the gits those start.
   const QUIET = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
+  // The folder whose files this run saves, and the words that make git act on
+  // it: the project itself, until the side-copy form below names a side copy.
+  let work = root;
+  let there = [];
+  let gitDirs = [];
   // Git by its full path (see findProgram), looked up at its first use, so
   // `where`, which starts nothing, never needs it.
   let gitProgram;
   const start = (args) => {
     if (gitProgram === undefined) gitProgram = findProgram('git', ENV);
     if (gitProgram === null) refuse('no git program was found on the search path, outside the project and the temp folder, so nothing was changed');
-    return spawnSync(gitProgram, args, { cwd: root, env: ENV, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
+    return spawnSync(gitProgram, there.concat(args), { cwd: work, env: ENV, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
   };
   const git = (args) => start(QUIET.concat(args));
   // A question about the project as it really is, asked without the two
@@ -168,10 +183,17 @@ function main() {
   const out = (r) => (r.stdout || '').trim();
 
   const args = process.argv.slice(2);
+  // The side-copy form: `--in <folder>` in front of save or undo (issue #314, pass 2).
+  let sideFolder = null;
+  if (args[0] === '--in') {
+    if (args.length < 3 || typeof args[1] !== 'string' || args[1] === '' || args[1].startsWith('-')) refuse(USAGE);
+    sideFolder = args[1];
+    args.splice(0, 2);
+  }
   const action = args[0];
 
   if (action === 'where') {
-    if (args.length !== 1) refuse(USAGE);
+    if (args.length !== 1 || sideFolder !== null) refuse(USAGE);
     const typed = (word) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : "'" + word.split("'").join("'\\''") + "'");
     let rules = '';
     try { rules = fs.readFileSync(path.join(root, RULES_REL), 'utf8'); } catch (e) { rules = ''; }
@@ -206,6 +228,21 @@ function main() {
   const activeHook = COMMIT_HOOKS.find(name => fs.existsSync(path.join(hooksDir, name)));
   if (activeHook) refuse('this project has a ' + activeHook + ' hook, which would run outside Codex\'s sandbox: ask the user to save this checkpoint');
 
+  gitDirs = [gitDir];
+  if (sideFolder !== null) {
+    // Only a folder git itself lists as this repository's side copy, directly
+    // under .claude/worktrees/ and reached through no link. From here on git
+    // acts on it by its own records of it: the `.git` file inside the side
+    // copy, which the agent can rewrite, is never trusted.
+    const name = path.relative(path.join(root, '.claude', 'worktrees'), path.resolve(root, sideFolder));
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/.test(name)) refuse('--in takes a side copy of this project, a folder directly under .claude/worktrees/: ' + sideFolder);
+    const copy = require('./outside-git.js').kit('checkpoint.js', __filename).sideCopy(gitDir, name);
+    work = copy.folder;
+    there = copy.there;
+    gitDirs = [gitDir, copy.admin];
+  }
+  const place = sideFolder === null ? 'the project' : 'the side copy';
+
   // A path as the user wrote it, held to the project: its name from the top
   // folder, with forward slashes. Refused when it starts with a dash, leaves
   // the project (by its own text, or through a linked folder on the way), or
@@ -214,18 +251,18 @@ function main() {
     if (typeof given !== 'string' || given === '') refuse(what + ' is missing: ' + USAGE);
     if (given.startsWith('-')) refuse(what + ' may not start with a dash: ' + given);
     if (given.includes('\0')) refuse(what + ' is not a name');
-    const abs = path.resolve(root, given);
-    if (abs === root) refuse(what + ' names the whole project: name the files or folders instead');
-    if (!inside(root, abs)) refuse(what + ' is outside the project: ' + given);
+    const abs = path.resolve(work, given);
+    if (abs === work) refuse(what + ' names the whole of ' + place + ': name the files or folders instead');
+    if (!inside(work, abs)) refuse(what + ' is outside ' + place + ': ' + given);
     // The folder that holds it, as the disk resolves it; a folder that does not
     // exist yet (a deleted file's) is judged by the nearest one that does.
     let holder = path.dirname(abs);
-    while (!fs.existsSync(holder) && holder !== root && inside(root, holder)) holder = path.dirname(holder);
+    while (!fs.existsSync(holder) && holder !== work && inside(work, holder)) holder = path.dirname(holder);
     const real = realOrNull(holder);
-    if (real === null || !inside(root, real)) refuse(what + ' is outside the project, through a linked folder: ' + given);
+    if (real === null || !inside(work, real)) refuse(what + ' is outside ' + place + ', through a linked folder: ' + given);
     const resolved = path.join(real, path.relative(holder, abs));
-    if (inside(gitDir, resolved) || inside(path.join(root, '.git'), resolved)) refuse(what + ' is inside git\'s own folder: ' + given);
-    const rel = path.relative(root, resolved).split(path.sep).join('/');
+    if (gitDirs.some(g => inside(g, resolved)) || inside(path.join(work, '.git'), resolved)) refuse(what + ' is inside git\'s own folder: ' + given);
+    const rel = path.relative(work, resolved).split(path.sep).join('/');
     if (rel === '' || rel.startsWith('-')) refuse(what + ' may not start with a dash: ' + given);
     return rel;
   }
@@ -253,10 +290,10 @@ function main() {
     const paths = [...new Set(args.slice(4).map(p => projectPath(p, 'a path to save')))];
     // The message, read here and handed to git as text, so git opens no file
     // the caller named.
-    const messageAbs = path.join(root, messageRel);
+    const messageAbs = path.join(work, messageRel);
     let stat = null;
     try { stat = fs.lstatSync(messageAbs); } catch (e) { stat = null; }
-    if (stat === null || !stat.isFile()) refuse('the message file is not a file in this project: ' + args[2]);
+    if (stat === null || !stat.isFile()) refuse('the message file is not a file in ' + place + ': ' + args[2]);
     if (stat.size > MAX_MESSAGE_BYTES) refuse('the message file is over ' + MAX_MESSAGE_BYTES + ' bytes');
     const message = fs.readFileSync(messageAbs, 'utf8').replace(/\r\n/g, '\n').trim();
     if (message === '' || message.includes('\0')) refuse('the message file holds no message');
@@ -302,5 +339,7 @@ function main() {
   process.exit(0);
 }
 
+// Set before main runs: the side-copy form loads the shared module, which loads
+// this file back for these four helpers.
+module.exports = { childEnv, findProgram, inside, realOrNull };
 if (require.main === module) main();
-module.exports = { childEnv, findProgram };

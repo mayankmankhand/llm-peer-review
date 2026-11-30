@@ -1,0 +1,239 @@
+#!/usr/bin/env node
+'use strict';
+// test-sidecopy.js - assertions for .claude/scripts/sidecopy.js (issue #314,
+// pass 2), the script a Codex rules file lets out of the sandbox to make,
+// rename and remove a side copy of the project.
+//
+// Each case builds a scratch project under the temp folder with the script's
+// copy where a project holds it (.agents/tk/scripts/, beside the checkpoint
+// script and the shared module it loads), and runs that copy. Same shape as
+// the other suites: dependency-free, one line per check. Every case fails by
+// name while the script is missing, because nothing was made.
+//
+//   node scripts/test-sidecopy.js
+//
+// Exit codes: 0 every check passed, 1 at least one check failed.
+
+const { spawnSync } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const SCRIPTS = path.resolve(__dirname, '..', '.claude', 'scripts');
+const COPY_DIR = path.join('.agents', 'tk', 'scripts');
+const CARRIED = ['sidecopy.js', 'outside-git.js', 'checkpoint.js'];
+
+const tempPaths = [];
+function tmpDir(prefix) {
+  const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+  tempPaths.push(d);
+  return d;
+}
+process.on('exit', () => {
+  for (const p of tempPaths) { try { fs.rmSync(p, { recursive: true, force: true }); } catch (e) { /* best effort */ } }
+});
+process.on('SIGINT', () => process.exit(130));
+process.on('SIGTERM', () => process.exit(143));
+
+let passed = 0;
+const failures = [];
+const oneLine = (s) => String(s).replace(/\s+/g, ' ').trim().slice(0, 300);
+function check(name, condition, detail) {
+  if (condition) { passed++; console.log('  ok  ' + name); }
+  else { failures.push(name + (detail ? ' - ' + oneLine(detail) : '')); console.log('  FAIL ' + name + (detail ? ' - ' + oneLine(detail) : '')); }
+}
+
+// No GIT_ variable from a parent git, and no global git settings of this
+// machine's: an empty home.
+const EMPTY_HOME = tmpDir('sidecopy-home-');
+const BASE_ENV = {};
+for (const [k, v] of Object.entries(process.env)) if (!/^GIT_/.test(k)) BASE_ENV[k] = v;
+Object.assign(BASE_ENV, { HOME: EMPTY_HOME, XDG_CONFIG_HOME: path.join(EMPTY_HOME, 'xdg') });
+
+function git(cwd, args) {
+  const r = spawnSync('git', args, { cwd, env: BASE_ENV, encoding: 'utf8' });
+  return { status: r.status, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
+}
+function write(root, rel, content, mode) {
+  const abs = path.join(root, rel);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, content);
+  if (mode) fs.chmodSync(abs, mode);
+}
+const exists = (root, rel) => fs.existsSync(path.join(root, rel));
+const show = (r) => 'exit ' + r.status + ', stdout ' + JSON.stringify(r.stdout) + ', stderr ' + JSON.stringify(r.stderr);
+const branches = (root) => git(root, ['for-each-ref', '--format=%(refname:short)', 'refs/heads/']).out.split('\n').sort().join(' ');
+const sideCopies = (root) => git(root, ['worktree', 'list', '--porcelain']).out.split('\n').filter(l => l.startsWith('worktree ')).length - 1;
+
+// A project with one committed file, side copies and reports ignored as a
+// seeded project has them, its own identity, and the scripts' copies.
+function makeProject() {
+  const root = tmpDir('sidecopy-');
+  git(root, ['init', '-q', '-b', 'main']);
+  for (const [k, v] of [['user.name', 'Test'], ['user.email', 'test@example.com'], ['commit.gpgsign', 'false']]) git(root, ['config', k, v]);
+  write(root, 'a.txt', 'a committed\n');
+  write(root, '.gitignore', 'reports/\n.claude/worktrees/\n');
+  for (const name of CARRIED) if (fs.existsSync(path.join(SCRIPTS, name))) write(root, path.join(COPY_DIR, name), fs.readFileSync(path.join(SCRIPTS, name)));
+  git(root, ['add', '-A']);
+  git(root, ['commit', '-q', '-m', 'start']);
+  return root;
+}
+function run(root, args, opts) {
+  const o = opts || {};
+  const r = spawnSync(process.execPath, [path.join(root, COPY_DIR, 'sidecopy.js')].concat(args), { cwd: o.cwd || root, env: o.env || BASE_ENV, encoding: 'utf8', timeout: 60000 });
+  return { status: r.status, stdout: (r.stdout || '').trim(), stderr: (r.stderr || '').trim() };
+}
+// The script's refusal: exit 2, its own line on stderr, and no side copy made.
+const refused = (r, why) => r.status === 2 && /^sidecopy\.js: refused: /m.test(r.stderr) && (!why || why.test(r.stderr));
+// A hook that leaves a marker when git runs it.
+function plantHook(root, name, marker) { write(root, path.join('.git', 'hooks', name), '#!/bin/sh\necho ran > "' + marker + '"\n', 0o755); }
+
+console.log('\nthe side-copy script');
+
+// 1. add: the folder, the branch, the files, and the recorded cut point.
+{
+  const root = makeProject();
+  const start = git(root, ['rev-parse', 'HEAD']).out;
+  const made = run(root, ['add', '1']);
+  const side = path.join(root, '.claude', 'worktrees', 'worktree-1');
+  check('314: add makes a side copy on a new branch and records its cut',
+    made.status === 0 && made.stdout === 'side copy made: ' + side + ' on branch worktree-1, cut from ' + start &&
+    exists(side, 'a.txt') && git(side, ['rev-parse', '--abbrev-ref', 'HEAD']).out === 'worktree-1' && git(root, ['config', '--get', 'branch.worktree-1.tkCut']).out === start &&
+    git(root, ['status', '--porcelain']).out === '', show(made));
+  const again = run(root, ['add', '1']);
+  check('314: add refuses a number that is taken', refused(again, /already there/) && sideCopies(root) === 1, show(again));
+  const fromSide = run(side, ['add', '2']);
+  check('314: the script refuses to act from a side copy\'s own copy of it', refused(fromSide, /itself a side copy/) && sideCopies(root) === 1, show(fromSide));
+}
+
+// 2. add takes a number and nothing else: no path, no option, no second word.
+{
+  const root = makeProject();
+  const outside = tmpDir('sidecopy-outside-');
+  const tries = [['add', '../../x'], ['add', path.join(outside, 'x')], ['add', '1/../../../x'], ['add', '-f'], ['add', '--detach'], ['add', '1', '--force'], ['add', '0'], ['add'], ['add', '1', path.join(outside, 'y')]];
+  const off = tries.map(a => [a, run(root, a)]).filter(([, r]) => !refused(r)).map(([a, r]) => a.join(' ') + ' -> ' + show(r));
+  check('314: add refuses a folder outside the worktrees folder',
+    off.length === 0 && sideCopies(root) === 0 && fs.readdirSync(outside).length === 0 && branches(root) === 'main', off.join(' | '));
+  // .claude/worktrees reached through a link to a folder outside the project.
+  const linked = makeProject();
+  fs.mkdirSync(path.join(linked, '.claude'), { recursive: true });
+  fs.symlinkSync(outside, path.join(linked, '.claude', 'worktrees'), 'dir');
+  const through = run(linked, ['add', '1']);
+  check('314: add refuses a worktrees folder that is a link', refused(through, /linked folder|not a plain folder/) && fs.readdirSync(outside).length === 0, show(through));
+}
+
+// 3. A hook that a checkout would run: refused, and the hook never ran.
+{
+  const root = makeProject();
+  const marker = path.join(tmpDir('sidecopy-marker-'), 'ran.txt');
+  plantHook(root, 'post-checkout', marker);
+  const hooked = run(root, ['add', '1']);
+  const byPath = makeProject();
+  const hooks = tmpDir('sidecopy-hooks-');
+  write(hooks, 'post-checkout', '#!/bin/sh\necho ran > "' + marker + '"\n', 0o755);
+  git(byPath, ['config', 'core.hooksPath', hooks]);
+  const pathed = run(byPath, ['add', '1']);
+  check('314: add refuses when a hook would run',
+    refused(hooked, /post-checkout hook/) && refused(pathed, /core\.hooksPath/) && !fs.existsSync(marker) && sideCopies(root) === 0 && sideCopies(byPath) === 0, show(hooked) + ' / ' + show(pathed));
+}
+
+// 4. A file of the commit passes through a content filter: checking it out
+//    would run the filter's program, so no side copy is made.
+{
+  const root = makeProject();
+  const marker = path.join(tmpDir('sidecopy-marker-'), 'ran.txt');
+  git(root, ['config', 'filter.plant.smudge', 'sh -c \'echo ran > "' + marker + '"; cat\'']);
+  git(root, ['config', 'filter.plant.clean', 'cat']);
+  write(root, '.gitattributes', 'a.txt filter=plant\n');
+  git(root, ['add', '-A']);
+  git(root, ['commit', '-q', '-m', 'a filter line']);
+  fs.rmSync(marker, { force: true });
+  const filtered = run(root, ['add', '1']);
+  check('314: add refuses a tree that passes a file through a filter',
+    refused(filtered, /content filter/) && !fs.existsSync(marker) && sideCopies(root) === 0 && branches(root) === 'main' &&
+    fs.readdirSync(path.join(root, '.git')).every(n => !n.startsWith('tk-outside-index')), show(filtered));
+  // The line only in the working tree, not in the commit, does not apply to the copy.
+  const loose = makeProject();
+  write(loose, '.gitattributes', 'a.txt filter=plant\n');
+  const fine = run(loose, ['add', '1']);
+  check('314: a filter line that is not in the commit does not stop the side copy', fine.status === 0 && sideCopies(loose) === 1, show(fine));
+}
+
+// 5. rename: only the side copy's branch, only to an issue branch name.
+{
+  const root = makeProject();
+  run(root, ['add', '1']);
+  const start = git(root, ['config', '--get', 'branch.worktree-1.tkCut']).out;
+  const bad = [['rename', '1', 'main'], ['rename', '1', '-D'], ['rename', '1', 'worktree-5'], ['rename', '1', 'feature/x'], ['rename', '1', 'worktree-5-a..b'], ['rename', '1', 'worktree-5-x', 'extra'], ['rename', '9', 'worktree-5-x'], ['rename', 'main', 'worktree-5-x']];
+  const off = bad.map(a => [a, run(root, a)]).filter(([, r]) => !refused(r)).map(([a, r]) => a.join(' ') + ' -> ' + show(r));
+  const renamed = run(root, ['rename', '1', 'worktree-314-codex-pass-2']);
+  check('314: rename takes only an issue branch name',
+    off.length === 0 && renamed.status === 0 && renamed.stdout === 'side copy branch renamed: worktree-1 to worktree-314-codex-pass-2' && branches(root) === 'main worktree-314-codex-pass-2' &&
+    git(root, ['config', '--get', 'branch.worktree-314-codex-pass-2.tkCut']).out === start, off.join(' | ') + ' / ' + show(renamed));
+}
+
+// 6. remove: never a side copy that holds unsaved work; its branch is kept.
+{
+  const root = makeProject();
+  run(root, ['add', '1']);
+  const side = path.join(root, '.claude', 'worktrees', 'worktree-1');
+  write(side, 'new.txt', 'not saved\n');
+  const dirty = run(root, ['remove', 'worktree-1']);
+  fs.rmSync(path.join(side, 'new.txt'));
+  write(side, 'a.txt', 'changed\n');
+  const changed = run(root, ['remove', 'worktree-1']);
+  const forced = run(root, ['remove', '--force', 'worktree-1']);
+  git(side, ['checkout', '--', 'a.txt']);
+  const clean = run(root, ['remove', 'worktree-1']);
+  check('314: remove refuses a side copy with unsaved work',
+    refused(dirty, /unsaved work/) && refused(changed, /unsaved work/) && refused(forced) && clean.status === 0 && !fs.existsSync(side) && branches(root) === 'main worktree-1' && sideCopies(root) === 0,
+    show(dirty) + ' / ' + show(changed) + ' / ' + show(forced) + ' / ' + show(clean));
+}
+
+// 7. remove: only a folder git itself lists as this repository's side copy.
+{
+  const root = makeProject();
+  run(root, ['add', '1']);
+  // A plain folder, a side copy of another repository, and a link to outside.
+  write(root, '.claude/worktrees/plain/keep.txt', 'keep\n');
+  const other = makeProject();
+  git(other, ['worktree', 'add', '-q', '-b', 'theirs', path.join(root, '.claude', 'worktrees', 'foreign'), 'HEAD']);
+  const outside = tmpDir('sidecopy-outside-');
+  write(outside, 'keep.txt', 'keep\n');
+  fs.symlinkSync(outside, path.join(root, '.claude', 'worktrees', 'linked'), 'dir');
+  const results = [['remove', 'plain'], ['remove', 'foreign'], ['remove', 'linked'], ['remove', '../..'], ['remove', '.'], ['remove', path.join(root, '.claude', 'worktrees', 'worktree-1')], ['remove', 'worktree-1', 'plain']].map(a => [a, run(root, a)]);
+  const off = results.filter(([, r]) => !refused(r)).map(([a, r]) => a.join(' ') + ' -> ' + show(r));
+  check('314: remove refuses a folder that is not this repository\'s side copy',
+    off.length === 0 && exists(root, '.claude/worktrees/plain/keep.txt') && exists(root, '.claude/worktrees/foreign/a.txt') && exists(outside, 'keep.txt') && sideCopies(root) === 1, off.join(' | '));
+  // The `.git` file inside the side copy rewritten to point at another repository:
+  // git is told where the side copy's records are, so the rewrite changes nothing.
+  const side = path.join(root, '.claude', 'worktrees', 'worktree-1');
+  fs.writeFileSync(path.join(side, '.git'), 'gitdir: ' + path.join(other, '.git') + '\n');
+  write(side, 'new.txt', 'not saved\n');
+  const tampered = run(root, ['remove', 'worktree-1']);
+  check('314: a rewritten .git file inside the side copy is never trusted', refused(tampered, /unsaved work/) && fs.existsSync(side), show(tampered));
+}
+
+// 8. where: the command by the full paths the rules file names, or exit 3.
+{
+  const root = makeProject();
+  const none = run(root, ['where']);
+  const script = path.join(root, COPY_DIR, 'sidecopy.js');
+  write(root, '.codex/rules/tk-side-copies.rules', 'prefix_rule(\n    pattern = ["/usr/bin/node", ' + JSON.stringify(script) + '],\n    decision = "allow",\n)\n');
+  const printed = run(root, ['where']);
+  write(root, '.codex/rules/tk-side-copies.rules', 'prefix_rule(\n    pattern = ["/usr/bin/node", "/elsewhere/.agents/tk/scripts/sidecopy.js"],\n    decision = "allow",\n)\n');
+  const moved = run(root, ['where']);
+  const junk = run(root, ['paint']);
+  check('314: where prints the full command for this project',
+    none.status === 3 && /No Codex rule names this script/.test(none.stdout) && printed.status === 0 && printed.stdout.includes('  /usr/bin/node ' + script + ' add <n>') &&
+    printed.stdout.includes(script + ' rename <n> <branch>') && printed.stdout.includes(script + ' remove <name>') && /--in <the side copy's folder>/.test(printed.stdout) &&
+    moved.status === 3 && refused(junk), show(none) + ' / ' + show(printed).slice(0, 200) + ' / ' + show(moved) + ' / ' + show(junk));
+  const pruned = run(root, ['prune']);
+  check('314: prune clears the records and nothing else', pruned.status === 0 && pruned.stdout === 'side copies pruned', show(pruned));
+}
+
+console.log('');
+if (failures.length === 0) { console.log(passed + ' checks passed.\n'); process.exit(0); }
+console.log(failures.length + ' FAILED, ' + passed + ' passed:');
+failures.forEach(f => console.log('  - ' + f));
+process.exit(1);

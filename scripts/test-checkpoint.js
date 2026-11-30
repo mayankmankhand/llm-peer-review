@@ -27,6 +27,7 @@ const os = require('os');
 const path = require('path');
 
 const SOURCE = path.resolve(__dirname, '..', '.claude', 'scripts', 'checkpoint.js');
+const KIT_SOURCE = path.resolve(__dirname, '..', '.claude', 'scripts', 'outside-git.js');
 const COPY_REL = path.join('.agents', 'tk', 'scripts', 'checkpoint.js');
 const RULES_REL = path.join('.codex', 'rules', 'tk-checkpoint.rules');
 
@@ -86,6 +87,8 @@ function makeProject() {
   write(root, 'b.txt', 'b committed\n');
   write(root, '.gitignore', 'reports/\n');
   if (fs.existsSync(SOURCE)) write(root, COPY_REL, fs.readFileSync(SOURCE));
+  // The shared module the side-copy form loads, beside the script as a project holds it.
+  if (fs.existsSync(KIT_SOURCE)) write(root, path.join(path.dirname(COPY_REL), 'outside-git.js'), fs.readFileSync(KIT_SOURCE));
   git(root, ['add', '-A']);
   git(root, ['commit', '-q', '-m', 'start']);
   return root;
@@ -405,6 +408,82 @@ if (process.platform !== 'win32' && !(process.getuid && process.getuid() === 0))
   // The source file itself, outside any toolkit copy, has no project: refused.
   const stray = run(first, ['where'], { script: SOURCE });
   check('314: the script refuses to run from anywhere but a toolkit copy', stray.status === 2 && /^checkpoint\.js: refused: /m.test(stray.stderr), show(stray));
+}
+
+// --- issue 314, pass 2: a checkpoint inside a side copy ---------------------------
+// A side copy of the project (a git worktree under .claude/worktrees/), made by
+// git itself; the main folder ignores that folder, as a seeded project does.
+function makeSideCopy(root, name) {
+  const side = path.join(root, '.claude', 'worktrees', name || 'worktree-1');
+  write(root, path.join('.git', 'info', 'exclude'), '.claude/worktrees/\n');
+  git(root, ['worktree', 'add', '-q', '-b', name || 'worktree-1', side, 'HEAD']);
+  return side;
+}
+
+// The side-copy form saves in the side copy's branch, with paths read from the
+// side copy's top folder, and leaves the main folder exactly as it was.
+{
+  const root = makeProject();
+  const side = makeSideCopy(root);
+  write(root, 'a.txt', 'a changed in the main folder, not saved\n');
+  write(side, 'a.txt', 'a changed in the side copy\n');
+  write(side, 'b.txt', 'b changed in the side copy, not part of this checkpoint\n');
+  write(side, 'reports/message.txt', 'Change a in the side copy\n');
+  const mainBefore = head(root);
+  const sideBefore = head(side);
+  const r = run(root, ['--in', '.claude/worktrees/worktree-1', 'save', '--message-file', 'reports/message.txt', '--', 'a.txt']);
+  const m = SAVED.exec(r.stdout);
+  const saved = head(side);
+  const parent = git(side, ['rev-parse', 'HEAD~1']).out;
+  const files = git(side, ['show', '--name-only', '--format=', 'HEAD']).out;
+  const subject = git(side, ['log', '-1', '--format=%s']).out;
+  const sideStatus = status(side);
+  // The same form by the side copy's full path, for the undo.
+  const undone = run(root, ['--in', side, 'undo', saved]);
+  check('314: save with a side copy saves there and nowhere else',
+    r.status === 0 && m !== null && m[1] === saved && saved !== sideBefore && parent === sideBefore && files === 'a.txt' && subject === 'Change a in the side copy' &&
+    sideStatus === ' M b.txt' && head(root) === mainBefore && status(root) === ' M a.txt' && read(root, 'a.txt') === 'a changed in the main folder, not saved\n' &&
+    undone.status === 0 && /^checkpoint undone: /.test(undone.stdout) && read(side, 'a.txt') === 'a committed\n' && head(root) === mainBefore,
+    show(r) + '; files ' + files + '; side ' + JSON.stringify(sideStatus) + '; main ' + JSON.stringify(status(root)) + '; ' + show(undone));
+  const whereIn = run(root, ['--in', '.claude/worktrees/worktree-1', 'where']);
+  check('314: where takes no side copy', whereIn.status === 2, show(whereIn));
+}
+
+// Only a folder git itself lists as this repository's side copy, directly under
+// .claude/worktrees/ and through no link. And the `.git` file inside the side
+// copy, which an agent in the sandbox can rewrite, decides nothing.
+{
+  const root = makeProject();
+  const side = makeSideCopy(root);
+  write(side, 'a.txt', 'a changed in the side copy\n');
+  write(side, 'reports/message.txt', 'A message\n');
+  const marker = path.join(tmpDir('checkpoint-marker-'), 'ran.txt');
+  // Another repository, with a change waiting, a message, and a hook that leaves a marker.
+  const other = makeProject();
+  write(other, path.join('.git', 'hooks', 'pre-commit'), planter(marker), 0o755);
+  write(other, 'a.txt', 'a changed in the other repository\n');
+  write(other, 'reports/message.txt', 'A message\n');
+  const otherBefore = head(other);
+  write(root, '.claude/worktrees/plain/a.txt', 'a plain folder\n');
+  write(root, '.claude/worktrees/plain/reports/message.txt', 'A message\n');
+  fs.symlinkSync(other, path.join(root, '.claude', 'worktrees', 'linked'), 'dir');
+  git(other, ['worktree', 'add', '-q', '-b', 'theirs', path.join(root, '.claude', 'worktrees', 'foreign'), 'HEAD']);
+  write(root, '.claude/worktrees/foreign/a.txt', 'changed\n');
+  write(root, '.claude/worktrees/foreign/reports/message.txt', 'A message\n');
+  const before = head(root);
+  const SAVE = ['save', '--message-file', 'reports/message.txt', '--', 'a.txt'];
+  const folders = [other, '.claude/worktrees/plain', '.claude/worktrees/linked', '.claude/worktrees/foreign', '.', '.claude/worktrees', '.claude/worktrees/worktree-1/..', '.claude/worktrees/worktree-1/reports', '../' + path.basename(other), '--force', ''];
+  const off = folders.map(f => [f, run(root, ['--in', f].concat(SAVE))]).filter(([, r]) => !refused(root, r, before, /./)).map(([f, r]) => f + ' -> ' + show(r));
+  const untouched = head(other) === otherBefore && git(other, ['rev-parse', 'theirs']).out === otherBefore && !fs.existsSync(marker) && head(side) === git(root, ['rev-parse', 'worktree-1']).out;
+  // The side copy's `.git` file rewritten to name the other repository.
+  const sideBefore = git(root, ['rev-parse', 'worktree-1']).out;
+  fs.writeFileSync(path.join(side, '.git'), 'gitdir: ' + path.join(other, '.git') + '\n');
+  const tampered = run(root, ['--in', '.claude/worktrees/worktree-1'].concat(SAVE));
+  const sideAfter = git(root, ['rev-parse', 'worktree-1']).out;
+  check('314: a folder that is not this repository\'s side copy is refused',
+    off.length === 0 && untouched && tampered.status === 0 && sideAfter !== sideBefore && git(root, ['rev-parse', 'worktree-1~1']).out === sideBefore &&
+    git(root, ['show', '--name-only', '--format=', 'worktree-1']).out === 'a.txt' && head(other) === otherBefore && !fs.existsSync(marker) && head(root) === before,
+    off.join(' | ') + ' / untouched ' + untouched + ' / ' + show(tampered));
 }
 
 console.log('');

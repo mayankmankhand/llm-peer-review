@@ -138,8 +138,41 @@ const PACKAGE_FILES = ['package.json', 'package-lock.json'];
 // the copy, no rules file is written for it, and the manifest names it
 // `withheld`, so the sandbox test still reports it as not shipped.
 // ROUTES_SHARED names what the routes' scripts load, carried while any ships.
-const ROUTES = [];
-const ROUTES_SHARED = [];
+const ROUTES = [
+  { name: 'side-copies', script: 'sidecopy.js', ships: true, rules: routeRules('side copies', 'sidecopy.js',
+    ['Codex\'s sandbox keeps git\'s folder locked, so a side copy (a git worktree under', '.claude/worktrees/) cannot be made, renamed or removed inside it.'],
+    'side-copy script', 'it makes, renames or removes a side copy of this project and refuses anything else') },
+];
+const ROUTES_SHARED = ['outside-git.js'];
+// A route's rules template: setup writes it into the main folder with this
+// machine's node program in place of {{node}} and the project's own copy of the
+// script in place of {{script:<file>}}, each a quoted full path, as it does the
+// checkpoint rule below (CODEX_RULES says why both words are full paths).
+function routeRules(title, script, why, what, does) {
+  return [
+    '# The LLM Peer Review toolkit\'s rule for ' + title + ' in Codex. The plugin\'s setup',
+    '# command in Claude Code wrote this file for this folder on this machine and',
+    '# keeps it out of git: it names two full paths, this machine\'s node program',
+    '# and this project\'s copy of the ' + what + '. Codex reads it only in a',
+    '# project you have trusted in Codex.',
+    '#',
+  ].concat(why.map(l => '# ' + l), [
+    '# This rule lets ONE command run outside the sandbox without asking: the',
+    '# toolkit\'s ' + what + ', which refuses everything but its own few actions',
+    '# (its first lines say how). Codex\'s sandbox keeps .agents/ and .codex/',
+    '# read-only, so an agent inside it can change neither the script nor this rule.',
+    '#',
+    '# Both paths are spelled in full on purpose, as in the checkpoint rule beside',
+    '# this file. Without this file Codex asks first. Setup writes it again on its',
+    '# next run in this folder.',
+    'prefix_rule(',
+    '    pattern = [{{node}}, {{script:' + script + '}}],',
+    '    decision = "allow",',
+    '    justification = "The LLM Peer Review toolkit\'s ' + what + ': ' + does + '.",',
+    ')',
+    '',
+  ]).join('\n');
+}
 // The two helpers that take a tool's cheap tier; every other helper runs on
 // the session's model, as in Claude Code.
 const CHEAP_HELPERS = ['index-mapper', 'correction-extractor'];

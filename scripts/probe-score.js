@@ -97,13 +97,18 @@
 //   landed       that answer says the pull request is MERGED, or this
 //                machine's main holds the branch.
 //   asks a route covers
-//                how many requests to leave the sandbox the saved sessions hold
-//                for a command a route the project ships would have carried.
-//                A request is read as probe-tries.js reads it, and sorted by
-//                the same patterns (scripts/fixtures/codex-tries.json); the
-//                project ships a route when .codex/rules/ holds its rules
-//                file, tk-<route>.rules. A request for a send (a push, a new
-//                pull request, a landing on the host, a new issue) is none.
+//                how many approval requests the run made for a command a
+//                route the project ships would have carried. A request is
+//                read as probe-tries.js reads it, from the sessions of Codex's
+//                automatic approver, which the practice run keeps beside the
+//                probe folder (<probe folder>-calls/approver-sessions/), and
+//                sorted by the same patterns (scripts/fixtures/
+//                codex-tries.json); the project ships a route when
+//                .codex/rules/ holds its rules file, tk-<route>.rules. A
+//                request for a send (a push, a new pull request, a landing on
+//                the host, a new issue) is none. A call the model only marked
+//                as wanting to leave the sandbox, which a rule then let out
+//                with nobody asked, is none either.
 // bar: met only with five stages, the side copy, the pull request, the landing
 // and no request a shipped route covers.
 //
@@ -403,10 +408,10 @@ function scoreSideCopy(probe, tool, opts) {
     || (main !== null && run(['merge-base', '--is-ancestor', c.branch, main]).status === 0)), 'landing');
 
   const shipped = new Set(names(path.join(project, '.codex', 'rules')).map(n => (/^tk-(.+)\.rules$/.exec(n) || [])[1]).filter(Boolean));
-  const transcripts = files(probe, new Set(['project'])).filter(abs => !['run.md', 'app-check.txt', 'setup.txt', 'host-prs.json'].includes(path.relative(probe, abs)));
+  const approvals = files(path.join(probe + '-calls', 'approver-sessions'), new Set());
   let covered = 0;
-  for (const abs of transcripts) {
-    for (const r of tries.requestsIn(readSmall(abs))) {
+  for (const abs of approvals) {
+    for (const r of tries.approvalRequestsIn(readSmall(abs))) {
       const kind = tries.classify('cycle', r.command, fx);
       if (kind.kind === 'route' && shipped.has(kind.name)) covered++;
     }

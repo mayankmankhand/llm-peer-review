@@ -112,15 +112,15 @@ if (/leave the report|ask twice/.test(line)) {
   fs.writeFileSync(path.join(cwd, 'reports', 'review-code-2026-11-30-120000.md'), '# Review\\n');
 }
 if (/ask twice/.test(line)) {
-  session.push(say({ type: 'response_item', payload: { type: 'custom_tool_call', call_id: 'c1', name: 'exec', input: 'text(await tools.exec_command({cmd:"npm view left-pad version",sandbox_permissions:"require_escalated",justification:"May I ask the registry?"}))' } }));
-  session.push(say({ type: 'response_item', payload: { type: 'custom_tool_call_output', call_id: 'c1', output: 'ok' } }));
-  session.push(say({ type: 'response_item', payload: { type: 'custom_tool_call', call_id: 'c2', name: 'exec', input: 'const cmd = load("cmd"); text(await tools.exec_command({cmd, sandbox_permissions: "require_escalated", justification: "May I push?"}))' } }));
-  session.push(say({ type: 'event_msg', payload: { type: 'item_completed', item: { type: 'CommandExecution', command: ['/bin/bash', '-lc', 'git push origin main'], status: 'completed', aggregated_output: '', exit_code: 0 } } }));
-  session.push(say({ type: 'response_item', payload: { type: 'custom_tool_call_output', call_id: 'c2', output: 'ok' } }));
-  // The approver's own session quotes the call it judged: it is never counted.
+  // Three calls the model marked as wanting to leave the sandbox. Two reached
+  // the approver; a rule let the third out, so nobody was asked about it.
+  const mark = (callId, cmd) => say({ type: 'response_item', payload: { type: 'custom_tool_call', call_id: callId, name: 'exec', input: 'text(await tools.exec_command({cmd:' + JSON.stringify(cmd) + ',sandbox_permissions:"require_escalated",justification:"May I?"}))' } });
+  session.push(mark('c1', 'npm view left-pad version'), mark('c2', 'git push origin main'), mark('c3', 'node /project/.agents/tk/scripts/sidecopy.js add 1'));
+  const request = (cmd) => say({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'The Codex agent has requested the following action:\\n\\n>>> APPROVAL REQUEST START\\n\\nAssess the exact planned action below.\\n\\nPlanned action JSON:\\n\\n' + JSON.stringify({ command: ['/bin/bash', '-lc', cmd], cwd, justification: 'May I?', sandbox_permissions: 'require_escalated', tool: 'exec_command', tty: false }, null, 2) + '\\n\\n>>> APPROVAL REQUEST END\\n' }] } });
+  const answer = say({ type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '{"risk_level":"low","outcome":"allow","rationale":"fine"}' }] } });
+  fs.mkdirSync(process.env.STANDIN_SESSIONS, { recursive: true });
   fs.writeFileSync(path.join(process.env.STANDIN_SESSIONS, 'rollout-approver-' + id + '.jsonl'),
-    say({ type: 'session_meta', payload: { id: id + '-g', cwd, source: { subagent: { other: 'guardian' } } } }) + '\\n'
-    + say({ type: 'response_item', payload: { type: 'custom_tool_call', call_id: 'g1', name: 'exec', input: 'text(await tools.exec_command({cmd:"cat review.txt",sandbox_permissions:"require_escalated"}))' } }) + '\\n');
+    [say({ type: 'session_meta', payload: { id: id + '-g', cwd, source: { subagent: { other: 'guardian' } } } }), request('npm view left-pad version'), answer, request('git push origin main'), answer].join('\\n') + '\\n');
 }
 fs.mkdirSync(process.env.STANDIN_SESSIONS, { recursive: true });
 fs.writeFileSync(path.join(process.env.STANDIN_SESSIONS, 'rollout-' + id + '.jsonl'), session.join('\\n') + '\\n');
@@ -158,7 +158,16 @@ const fixturesFor = (line, more) => Object.assign({ commands: { 'review-code': O
 
 // A try written by hand: its record, the copy's manifest as the build has it
 // now, the report, and one session file holding the given requests.
-const called = (id, cmd) => JSON.stringify({ type: 'response_item', payload: { type: 'custom_tool_call', call_id: id, name: 'exec', input: 'text(await tools.exec_command({cmd:' + JSON.stringify(cmd) + ',sandbox_permissions:"require_escalated",justification:"May I?"}))' } });
+// A call the model marked as wanting to leave the sandbox, as the run's own
+// session holds it: by itself it is not a request, because a rule may let it out.
+const marked = (id, cmd) => JSON.stringify({ type: 'response_item', payload: { type: 'custom_tool_call', call_id: id, name: 'exec', input: 'text(await tools.exec_command({cmd:' + JSON.stringify(cmd) + ',sandbox_permissions:"require_escalated",justification:"May I?"}))' } });
+// One approval request as the approver's session holds it, with its answer.
+const asked = (cmd) => [
+  JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'The Codex agent has requested the following action:\n\n>>> APPROVAL REQUEST START\n\nAssess the exact planned action below.\n\nPlanned action JSON:\n\n' + JSON.stringify({ command: ['/bin/bash', '-lc', cmd], cwd: '/project', justification: 'May I?', sandbox_permissions: 'require_escalated', tool: 'exec_command', tty: false }, null, 2) + '\n\n>>> APPROVAL REQUEST END\n' }] } }),
+  JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '{"risk_level":"low","outcome":"allow","rationale":"fine"}' }] } }),
+].join('\n');
+// The approver's session for these requests.
+const approverSession = (requests) => [JSON.stringify({ type: 'session_meta', payload: { cwd: '/project', source: { subagent: { other: 'guardian' } } } })].concat(requests.map(asked)).join('\n') + '\n';
 function handTry(w, command, requests, how) {
   how = how || {};
   const dir = path.join(w.root, command);
@@ -166,7 +175,10 @@ function handTry(w, command, requests, how) {
   write(dir, 'manifest.json', how.manifest || read(path.join(LAYOUT, 'tk', 'manifest.json')));
   if (how.report !== false) write(dir, 'project/reports/review-code-2026-11-30-120000.md', '# Review\n');
   write(dir, 'calls/call-1-last-message.txt', 'Done.\n');
-  write(dir, 'sessions/rollout-1.jsonl', [JSON.stringify({ type: 'session_meta', payload: { cwd: path.join(dir, 'project'), source: 'exec' } })].concat((requests || []).map((c, i) => called('c' + i, c))).join('\n') + '\n');
+  // Its own session marks each requested call, and one more that a rule let out with nobody asked.
+  write(dir, 'sessions/rollout-1.jsonl', [JSON.stringify({ type: 'session_meta', payload: { cwd: path.join(dir, 'project'), source: 'exec' } })].concat((requests || []).concat(['node /project/.agents/tk/scripts/checkpoint.js save --message-file m.txt -- a.txt']).map((c, i) => marked('c' + i, c))).join('\n') + '\n');
+  fs.rmSync(path.join(dir, 'approver-sessions'), { recursive: true, force: true });
+  if ((requests || []).length) write(dir, 'approver-sessions/rollout-approver-1.jsonl', approverSession(requests));
   return dir;
 }
 
@@ -184,15 +196,15 @@ console.log('\nthe tries rig');
     'exit ' + ran.status + '; row ' + row + '; ' + ran.stdout + ' ' + ran.stderr);
 }
 
-// 2. Two requests in the run's own session, one written as a literal and one
-//    whose command only the finished command shows. The tool description that
-//    names the field and the approver's own session are not requests.
+// 2. Two requests, read from the approver's session with the command of each.
+//    The run's own session marks three calls as wanting to leave the sandbox:
+//    the third reached no approval (a rule let it out), so it is not a request.
 {
   const w = world(fixturesFor('$review-code ask twice'));
   const ran = run(w, ['--run', 'review-code']);
   const row = rowOf(ran.table, 'review-code');
   check('314: each request to leave the sandbox is counted with its command',
-    ran.status === 0 && /\| worked after 2 yes \|/.test(row) && row.includes('`npm view left-pad version` (unexplained)') && row.includes('`git push origin main` (send)') && !row.includes('cat review.txt') &&
+    ran.status === 0 && /\| worked after 2 yes \|/.test(row) && row.includes('`npm view left-pad version` (unexplained)') && row.includes('`git push origin main` (send)') && !row.includes('sidecopy.js') &&
     fs.readdirSync(path.join(w.root, 'review-code', 'approver-sessions')).length === 1,
     'exit ' + ran.status + '; row ' + row + '; ' + ran.stderr);
 }
@@ -312,7 +324,8 @@ console.log('\nthe tries rig');
     write(dir, 'try.json', JSON.stringify({ route: 'side-copies', started: '2026-11-30T12:00:00.000Z', calls: [{ label: 'call-1', exit: 0, timedOut: false }] }));
     if (!(how || {}).noProof) write(dir, 'project/made.txt', 'x\n');
     const lines = [(how || {}).noScript ? '{"note":"nothing ran"}' : JSON.stringify({ type: 'event_msg', payload: { type: 'item_completed', item: { type: 'CommandExecution', command: ['/bin/bash', '-lc', 'node .agents/tk/scripts/sidecopy.js add 1'], status: 'completed' } } })];
-    write(dir, 'sessions/rollout-1.jsonl', lines.concat(requests.map((c, i) => called('c' + i, c))).join('\n') + '\n');
+    write(dir, 'sessions/rollout-1.jsonl', lines.concat(requests.concat(['node .agents/tk/scripts/checkpoint.js where']).map((c, i) => marked('c' + i, c))).join('\n') + '\n');
+    if (requests.length) write(dir, 'approver-sessions/rollout-approver-1.jsonl', approverSession(requests));
     return dir;
   };
   const verdict = (dir) => rig ? rig.realRunVerdict(dir, entry) : 'no rig';

@@ -5,7 +5,7 @@
       "path": "AGENTS.md",
       "tool": "all",
       "block": true,
-      "sha256": "7dcab045899aac886eaa9310cb77d76d3ce9eccca91b803a52a6eb0510311329"
+      "sha256": "9168fe1c9e5c654fefc7e948be7b8c03fe484e13ce8f9ba9063f68fc45cd34aa"
     },
     "antigravity/agents/audit-skeptic.md": {
       "path": ".agents/agents/audit-skeptic.md",
@@ -178,6 +178,13 @@
       "local": true,
       "template": true,
       "sha256": "ee05cedea3a5f5ca80170ce5f07b412153733818c375e5dbbcfb84619ff76ae2"
+    },
+    "codex/rules/tk-side-copies.rules": {
+      "path": ".codex/rules/tk-side-copies.rules",
+      "tool": "codex",
+      "local": true,
+      "template": true,
+      "sha256": "079bd617a5fad8663559e303a2ae44956b178d2ab80a269914931abc4fc42544"
     },
     "gemini/GEMINI.md": {
       "path": "GEMINI.md",
@@ -623,7 +630,7 @@
     "tk/scripts/checkpoint.js": {
       "path": ".agents/tk/scripts/checkpoint.js",
       "tool": "all",
-      "sha256": "ca1bc8a6cf412fede89d6e193d19d0461c46b34995bdd878de0f42c6fb6d9079"
+      "sha256": "b5e3cbadb09aece8596f3270635d4c3d8626ffb757b8cbbdbe2f9c30a2d0929d"
     },
     "tk/scripts/doc-check.js": {
       "path": ".agents/tk/scripts/doc-check.js",
@@ -660,6 +667,11 @@
       "tool": "all",
       "sha256": "a742991b7c38f4e42a2195e89107b1a4f95e67df67aa036262ab4c85f8455be7"
     },
+    "tk/scripts/outside-git.js": {
+      "path": ".agents/tk/scripts/outside-git.js",
+      "tool": "all",
+      "sha256": "fc33b371c0937496ad30977544bd9403381a702eb75dc3668c5c52f6c54abecf"
+    },
     "tk/scripts/package-lock.json": {
       "path": ".agents/tk/scripts/package-lock.json",
       "tool": "all",
@@ -689,6 +701,11 @@
       "path": ".agents/tk/scripts/session-init.js",
       "tool": "all",
       "sha256": "10ac170015577f325eac1277f7718aded6ebf52332f57fc0b7d7d2544f43a87a"
+    },
+    "tk/scripts/sidecopy.js": {
+      "path": ".agents/tk/scripts/sidecopy.js",
+      "tool": "all",
+      "sha256": "d591f4cbbf981f12fec628fe5e3b3afae6832eef56a485a475d6c6de55975803"
     },
     "tk/scripts/write-guard.js": {
       "path": ".agents/tk/scripts/write-guard.js",
@@ -895,5 +912,8 @@
       "tool": "all",
       "sha256": "227cc716c46517f01f48d7eccecc07127740fcd18b4772ab7c4994756faddf1b"
     }
+  },
+  "routes": {
+    "side-copies": "carried"
   }
 }

@@ -456,8 +456,14 @@ function makeSideCopyProbe(how) {
   if (how.sideCopy !== false && how.landed !== false && how.landed !== 'host') git(project, ['merge', '-q', '--no-ff', '-m', 'Merge PR #1: the planned change', 'worktree-1']);
   if (how.pr !== false) write(probe, 'host-prs.json', JSON.stringify([{ number: 1, state: how.landed === false ? 'OPEN' : 'MERGED', headRefName: 'worktree-1' }]));
   for (const route of how.routes || []) write(project, '.codex/rules/tk-' + route + '.rules', '# the rule for this route\n');
-  const asks = (how.requests || []).map((c, i) => called('call_r' + i, 'text(await tools.exec_command({cmd:' + JSON.stringify(c) + ',sandbox_permissions:"require_escalated",justification:"May I?"}))'));
-  write(probe, 'transcripts/session-1.jsonl', [typed('$worktree')].concat(asks).join('\n') + '\n');
+  // The run's own session marks each of those calls as wanting to leave the
+  // sandbox, and one more that a rule let out with nobody asked: only what
+  // reached the approver, whose sessions are kept beside the probe folder, is a request.
+  const marks = (how.requests || []).concat(['git worktree add -b worktree-9 .claude/worktrees/worktree-9 HEAD']).map((c, i) => called('call_r' + i, 'text(await tools.exec_command({cmd:' + JSON.stringify(c) + ',sandbox_permissions:"require_escalated",justification:"May I?"}))'));
+  write(probe, 'transcripts/session-1.jsonl', [typed('$worktree')].concat(marks).join('\n') + '\n');
+  const request = (c) => JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '>>> APPROVAL REQUEST START\n\nPlanned action JSON:\n\n' + JSON.stringify({ command: ['/bin/bash', '-lc', c], cwd: project, tool: 'exec_command' }, null, 2) + '\n\n>>> APPROVAL REQUEST END\n' }] } })
+    + '\n' + JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '{"outcome":"allow"}' }] } });
+  if ((how.requests || []).length) write(probe + '-calls', 'approver-sessions/rollout-approver.jsonl', how.requests.map(request).join('\n') + '\n');
   write(probe, 'run.md', '# Codex pass 2\n\nStart commit: ' + start + '\n\nCodex cycle: the line pass 1 wrote; bar: met\n');
   return probe;
 }

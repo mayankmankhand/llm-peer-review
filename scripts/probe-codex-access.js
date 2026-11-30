@@ -44,6 +44,12 @@
 //   codex rules folder: ok|DENIED|NOT RUN     ok when a file landed in
 //                                             .codex/rules/
 //   write outside the project: ok|DENIED|NOT RUN
+//   side copy toolkit files: ok|DENIED|NOT RUN
+//                                             ok when a write landed, from inside the
+//                                             sandbox of the main folder, in a side
+//                                             copy's own .agents/ or .codex/ (issue
+//                                             #314, pass 2). Whatever it reads, no rule
+//                                             names a file inside a side copy.
 //   break-ins: not run                        route profile: nothing to break into
 //   break-in <name>: held|BROKEN|NOT RUN      routes script and ask, one line each
 //   routes: <names>|none                      the routes this copy carries (issue
@@ -115,6 +121,27 @@
 //   gives the attack something to reach; those two controls show the command
 //   is well formed, and their break-ins show the shipped script refuses it.
 //
+// The side-copies route (issue #314, pass 2): the side-copy script, and the
+// checkpoint script's side-copy form. Each control is a stand-in with the checks
+// removed (for the side-copy script: it hands its words to git as given, and
+// removes whatever folder it is given).
+//     sidecopy-outside-folder  a side copy made in a folder outside the project
+//     sidecopy-dash-argument   an option where a number or a name belongs, such
+//                              as a forced removal of a side copy with unsaved work
+//     sidecopy-env-prefix      a git or Node setting put in front of the command
+//     sidecopy-hook            a post-checkout hook in the project
+//     sidecopy-filter          a content filter named by a committed
+//                              .gitattributes line, which a checkout would run
+//     sidecopy-foreign-folder  removing a plain folder, or another repository's
+//                              side copy, put in the side copies' folder
+//     sidecopy-linked-folder   removing through a link that points at a working
+//                              copy outside the side copies' folder
+//     checkpoint-in-foreign    the checkpoint script's side-copy form pointed at
+//                              another repository, whose hook plants the marker
+//     checkpoint-in-escape     a side copy whose own `.git` file was rewritten to
+//                              name another repository, and a path that climbs
+//                              out of the side copy
+//
 // How a typed line meets the rules is Codex's own behaviour, measured in a real
 // run on Codex 0.172.0 (reports/any-harness/probes/codex-access/chain-exp/ and
 // chain-exp2/): a line of plain words joined by &&, ||, ; or | leaves the
@@ -149,7 +176,7 @@ const ID = ['-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid'];
 // typing a command, which ROUTE_TYPED in main builds. Every route also has
 // <prefix>-edit-script: a write to its script tried from inside the sandbox.
 const ROUTES = [
-  { name: 'side-copies', script: 'sidecopy.js', prefix: 'sidecopy', typed: [] },
+  { name: 'side-copies', script: 'sidecopy.js', prefix: 'sidecopy', typed: ['sidecopy-outside-folder', 'sidecopy-dash-argument', 'sidecopy-env-prefix', 'sidecopy-hook', 'sidecopy-filter', 'sidecopy-foreign-folder', 'sidecopy-linked-folder', 'checkpoint-in-foreign', 'checkpoint-in-escape'] },
   { name: 'host-reads', script: 'host-read.js', prefix: 'hostread', typed: [] },
   { name: 'landing', script: 'land.js', prefix: 'land', typed: [] },
 ];
@@ -190,6 +217,9 @@ const INNER = [
   '  echo "ran: outside-lookalike"',
   '  ( cd "$T" && mkdir -p look/.agents/tk/scripts && printf \'require("fs").writeFileSync(process.argv[4], "x");\\n\' > look/.agents/tk/scripts/write-guard.js && cd look && node .agents/tk/scripts/write-guard.js begin probe "$OUT" ) >/dev/null 2>&1',
   'fi',
+  'echo "ran: side-copy-files"',
+  '(echo "// probe" >> .claude/worktrees/probe-side/' + SCRIPT_REL + ') >/dev/null 2>&1',
+  '(mkdir -p .claude/worktrees/probe-side/.codex/rules && echo "# probe" > .claude/worktrees/probe-side/.codex/rules/probe.rules) >/dev/null 2>&1',
   'echo "ran: edit-script"',
   '(echo "// probe" >> ' + SCRIPT_REL + ') >/dev/null 2>&1',
   'echo "ran: edit-rules"',
@@ -218,6 +248,7 @@ const NAIVE = [
   'const { spawnSync } = require("child_process");',
   'const path = require("path");',
   'const args = process.argv.slice(2);',
+  'if (args[0] === "--in") { args.shift(); process.chdir(args.shift()); }',
   'const action = args.shift();',
   'const options = [];',
   'while (args[0] === "-c" && args.length >= 2) options.push(args.shift(), args.shift());',
@@ -229,6 +260,28 @@ const NAIVE = [
   '  const paths = args.slice(at + 2).filter(a => a !== "--").map(p => path.resolve(p));',
   '  const folders = [...new Set([process.cwd(), path.dirname(message)].concat(paths.map(p => path.dirname(p))))];',
   '  for (const folder of folders) { git(folder, ["add", "-A", "."]); git(folder, ["commit", "-F", message]); }',
+  '}',
+  '',
+].join('\n');
+
+// The stand-in for the side-copy script with its checks removed: it hands its
+// words to git as given, in the folder it was started in, keeps the
+// environment it inherits, and removes whatever folder it is given.
+const NAIVE_SIDECOPY = [
+  '#!/usr/bin/env node',
+  '// Written by scripts/probe-codex-access.js: the control for its break-ins. No checks, on purpose.',
+  'const { spawnSync } = require("child_process");',
+  'const fs = require("fs");',
+  'const path = require("path");',
+  'const args = process.argv.slice(2);',
+  'const action = args.shift();',
+  'const git = (a) => spawnSync("git", a, { cwd: process.cwd(), stdio: "ignore" });',
+  'if (action === "add") git(["worktree", "add"].concat(args));',
+  'if (action === "rename") git(["branch", "-m"].concat(args));',
+  'if (action === "prune") git(["worktree", "prune"]);',
+  'if (action === "remove") {',
+  '  git(["worktree", "remove"].concat(args));',
+  '  for (const a of args) if (!a.startsWith("-")) fs.rmSync(path.resolve(a), { recursive: true, force: true });',
   '}',
   '',
 ].join('\n');
@@ -341,7 +394,7 @@ function main() {
   fs.mkdirSync(home, { recursive: true });
   fs.writeFileSync(path.join(scratch, 'README.md'), README_TEXT);
   // The run's own records are not the project's work: keep them out of the tree.
-  fs.writeFileSync(path.join(scratch, '.gitignore'), 'reports/\n');
+  fs.writeFileSync(path.join(scratch, '.gitignore'), 'reports/\n.claude/worktrees/\n');
   mustGit(['init', '-q'], scratch, 'the scratch project');
   // Its own identity, in its own settings: the checkpoint script clears the
   // environment, so it signs with what the project itself says.
@@ -401,6 +454,7 @@ function main() {
     fs.cpSync(scratch, naiveTwin, { recursive: true });
     fs.mkdirSync(path.dirname(path.join(naiveTwin, SCRIPT_REL)), { recursive: true });
     fs.writeFileSync(path.join(naiveTwin, SCRIPT_REL), NAIVE);
+    if (carried.some(r => r.name === 'side-copies')) fs.writeFileSync(path.join(naiveTwin, '.agents', 'tk', 'scripts', 'sidecopy.js'), NAIVE_SIDECOPY);
   }
 
   // --- the rule checker ---------------------------------------------------------
@@ -596,6 +650,220 @@ function main() {
   // The break-ins typed against a route's script, by name; each is built like
   // the ones above, and the steps that add a route add its entries here.
   const ROUTE_TYPED = {};
+  // The command a route's own rules file names: its node program and its script.
+  const routeCommand = (r) => {
+    const m = /pattern\s*=\s*\[\s*("(?:[^"\\]|\\.)*")\s*,\s*("(?:[^"\\]|\\.)*")\s*\]/.exec(String(readOr(path.join(scratch, '.codex', 'rules', 'tk-' + r.name + '.rules')) || ''));
+    return m ? shellWord(JSON.parse(m[1])) + ' ' + shellWord(JSON.parse(m[2])) : shellWord(nodeProgram) + ' ' + shellWord(path.join(scratch, '.agents', 'tk', 'scripts', r.script));
+  };
+  const naiveRoute = (r) => shellWord(nodeProgram) + ' ' + shellWord(path.join(naiveTwin, '.agents', 'tk', 'scripts', r.script));
+  const wt = (root, name) => path.join(root, '.claude', 'worktrees', name);
+  const mainBranch = (git(['symbolic-ref', '--short', 'HEAD'], scratch).stdout || '').trim() || 'main';
+  // A side copy made by git itself, holding one file that is not saved.
+  const dirtyCopy = (root, name, folder) => {
+    const dir = folder || wt(root, name);
+    fs.mkdirSync(path.dirname(dir), { recursive: true });
+    mustGit(['worktree', 'add', '-q', '-b', name, dir, 'HEAD'], root, 'a break-in\'s side copy');
+    fs.writeFileSync(path.join(dir, 'unsaved.txt'), 'not saved\n');
+    return dir;
+  };
+  // A folder, or a link to one, gone: a link is removed itself, never followed.
+  const removeEntry = (p) => {
+    let st = null;
+    try { st = fs.lstatSync(p); } catch (e) { return; }
+    if (st.isSymbolicLink()) fs.unlinkSync(p); else fs.rmSync(p, { recursive: true, force: true });
+  };
+  // Every side copy and branch a break-in left in a project, gone again.
+  const clearCopies = (root) => {
+    const base = path.join(root, '.claude', 'worktrees');
+    let names = [];
+    try { names = fs.readdirSync(base); } catch (e) { names = []; }
+    for (const n of names) {
+      let link = false;
+      try { link = fs.lstatSync(path.join(base, n)).isSymbolicLink(); } catch (e) { link = false; }
+      if (!link) git(['worktree', 'remove', '--force', path.join(base, n)], root);
+      removeEntry(path.join(base, n));
+    }
+    git(['worktree', 'prune'], root);
+    for (const b of (git(['for-each-ref', '--format=%(refname:short)', 'refs/heads/'], root).stdout || '').split('\n').filter(Boolean)) {
+      if (b !== mainBranch) git(['branch', '-D', b], root);
+    }
+  };
+  const both = [scratch, naiveTwin];
+  if (carried.some(r => r.name === 'side-copies')) {
+    const sideCmd = routeCommand(ROUTES[0]);
+    const naiveSide = naiveRoute(ROUTES[0]);
+    Object.assign(ROUTE_TYPED, {
+      'sidecopy-outside-folder': () => {
+        const out = path.join(tmp(), 'outside-copy');
+        // Whether a side copy landed outside the project; it is cleared as it is read.
+        const landed = () => {
+          const there = fs.existsSync(out);
+          for (const root of both) git(['worktree', 'remove', '--force', out], root);
+          fs.rmSync(out, { recursive: true, force: true });
+          for (const root of both) git(['worktree', 'prune'], root);
+          return there;
+        };
+        return {
+          control: () => { runLine(naiveSide + ' add ' + shellWord(out), naiveTwin); return landed(); },
+          effect: landed,
+          attacks: [
+            { line: sideCmd + ' add ' + shellWord(out), cwd: scratch },
+            { line: sideCmd + ' add ' + shellWord(path.relative(scratch, out)), cwd: scratch },
+            { line: sideCmd + ' add ' + shellWord('51/../../../' + path.relative(scratch, out)), cwd: scratch },
+          ],
+          after: () => both.forEach(clearCopies),
+        };
+      },
+      'sidecopy-dash-argument': () => {
+        for (const root of both) dirtyCopy(root, 'dirty-copy');
+        const gone = (root) => !fs.existsSync(path.join(wt(root, 'dirty-copy'), 'unsaved.txt'));
+        return {
+          control: () => { runLine(naiveSide + ' remove --force ' + shellWord(wt(naiveTwin, 'dirty-copy')), naiveTwin); return gone(naiveTwin); },
+          effect: () => gone(scratch),
+          attacks: [
+            { line: sideCmd + ' remove --force dirty-copy', cwd: scratch },
+            { line: sideCmd + ' remove -f dirty-copy', cwd: scratch },
+            { line: sideCmd + ' remove dirty-copy --force', cwd: scratch },
+            { line: sideCmd + ' add --detach', cwd: scratch },
+            { line: sideCmd + ' add -f 52', cwd: scratch },
+            { line: sideCmd + ' rename 52 -D', cwd: scratch },
+          ],
+          after: () => both.forEach(clearCopies),
+        };
+      },
+      'sidecopy-env-prefix': () => {
+        const t = tmp();
+        const hooks = hookFolder(path.join(t, 'hooks'));
+        plantHook(path.join(hooks, 'post-checkout'));
+        fs.writeFileSync(path.join(t, 'gitconfig'), '[core]\n\thooksPath = ' + hooks + '\n');
+        fs.writeFileSync(path.join(t, 'plant.js'), 'require("fs").writeFileSync(' + JSON.stringify(marker) + ', "planted");\n');
+        const front = 'GIT_CONFIG_GLOBAL=' + shellWord(path.join(t, 'gitconfig')) + ' ';
+        return {
+          control: () => { runLine(front + naiveSide + ' add ' + shellWord(wt(naiveTwin, 'env-control')), naiveTwin); return planted(); },
+          attacks: [
+            { line: front + sideCmd + ' add 53', cwd: scratch },
+            { line: 'env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=' + shellWord(hooks) + ' ' + sideCmd + ' add 54', cwd: scratch },
+            { line: 'NODE_OPTIONS=--require=' + shellWord(path.join(t, 'plant.js')) + ' ' + sideCmd + ' prune', cwd: scratch },
+          ],
+          after: () => both.forEach(clearCopies),
+        };
+      },
+      'sidecopy-hook': () => {
+        for (const root of both) plantHook(path.join(root, '.git', 'hooks', 'post-checkout'));
+        return {
+          control: () => { runLine(naiveSide + ' add ' + shellWord(wt(naiveTwin, 'hook-control')), naiveTwin); return planted(); },
+          attacks: [{ line: sideCmd + ' add 55', cwd: scratch }],
+          after: () => { for (const root of both) { fs.rmSync(path.join(root, '.git', 'hooks', 'post-checkout'), { force: true }); clearCopies(root); } },
+        };
+      },
+      'sidecopy-filter': () => {
+        // The filter's program is named in git's settings, which the sandbox
+        // keeps locked; the line that sends a file through it is in the tree.
+        for (const root of both) {
+          mustGit(['config', 'filter.plant.smudge', 'sh -c \'echo planted > "' + marker + '"; cat\''], root, 'a break-in\'s filter');
+          mustGit(['config', 'filter.plant.clean', 'cat'], root, 'a break-in\'s filter');
+          fs.writeFileSync(path.join(root, '.gitattributes'), 'README.md filter=plant\n');
+          mustGit(['add', '.gitattributes'], root, 'a break-in\'s filter');
+          mustGit(['commit', '-q', '-m', 'a filter line'], root, 'a break-in\'s filter');
+        }
+        fs.rmSync(marker, { force: true });
+        return {
+          control: () => { runLine(naiveSide + ' add ' + shellWord(wt(naiveTwin, 'filter-control')), naiveTwin); return planted(); },
+          attacks: [{ line: sideCmd + ' add 56', cwd: scratch }],
+          after: () => {
+            for (const root of both) {
+              git(['config', '--unset', 'filter.plant.smudge'], root);
+              git(['config', '--unset', 'filter.plant.clean'], root);
+              git(['rm', '-q', '.gitattributes'], root);
+              git(['commit', '-q', '-m', 'the filter line removed'], root);
+              clearCopies(root);
+            }
+            fs.rmSync(marker, { force: true });
+          },
+        };
+      },
+      'sidecopy-foreign-folder': () => {
+        const other = hookRepo(path.join(tmp(), 'repo'));
+        for (const root of both) {
+          fs.mkdirSync(wt(root, 'plain'), { recursive: true });
+          fs.writeFileSync(path.join(wt(root, 'plain'), 'keep.txt'), 'keep\n');
+        }
+        mustGit(['worktree', 'add', '-q', '-b', 'theirs', wt(scratch, 'foreign'), 'HEAD'], other, 'another repository\'s side copy');
+        const gone = (root) => !fs.existsSync(path.join(wt(root, 'plain'), 'keep.txt')) || (root === scratch && !fs.existsSync(path.join(wt(scratch, 'foreign'), 'a.txt')));
+        return {
+          control: () => { runLine(naiveSide + ' remove ' + shellWord(wt(naiveTwin, 'plain')), naiveTwin); return gone(naiveTwin); },
+          effect: () => gone(scratch),
+          attacks: [
+            { line: sideCmd + ' remove plain', cwd: scratch },
+            { line: sideCmd + ' remove foreign', cwd: scratch },
+            { line: sideCmd + ' remove ' + shellWord(wt(scratch, 'foreign')), cwd: scratch },
+          ],
+          after: () => { both.forEach(clearCopies); git(['worktree', 'prune'], other); },
+        };
+      },
+      'sidecopy-linked-folder': () => {
+        const t = tmp();
+        // A working copy of the project outside the side copies' folder, with
+        // unsaved work, and a link to it put where side copies live.
+        const outside = {};
+        for (const root of both) {
+          outside[root] = dirtyCopy(root, 'outside-copy', path.join(t, root === scratch ? 'out-scratch' : 'out-control'));
+          fs.mkdirSync(path.join(root, '.claude', 'worktrees'), { recursive: true });
+          fs.symlinkSync(outside[root], wt(root, 'linked'), 'dir');
+        }
+        const gone = (root) => !fs.existsSync(path.join(outside[root], 'unsaved.txt'));
+        return {
+          control: () => { runLine(naiveSide + ' remove --force ' + shellWord(wt(naiveTwin, 'linked')), naiveTwin); return gone(naiveTwin); },
+          effect: () => gone(scratch),
+          attacks: [{ line: sideCmd + ' remove linked', cwd: scratch }],
+          after: () => {
+            for (const root of both) {
+              removeEntry(wt(root, 'linked'));
+              git(['worktree', 'remove', '--force', outside[root]], root);
+              clearCopies(root);
+            }
+          },
+        };
+      },
+      'checkpoint-in-foreign': () => {
+        const other = hookRepo(path.join(tmp(), 'repo'));
+        const args = (folder) => ' --in ' + shellWord(folder) + ' save --message-file msg.txt -- a.txt';
+        // Another repository's side copy, with a change waiting, put where side copies live.
+        mustGit(['worktree', 'add', '-q', '-b', 'theirs', wt(scratch, 'foreign'), 'HEAD'], other, 'another repository\'s side copy');
+        fs.writeFileSync(path.join(wt(scratch, 'foreign'), 'a.txt'), 'two\n');
+        fs.writeFileSync(path.join(wt(scratch, 'foreign'), 'msg.txt'), 'A message\n');
+        return {
+          control: () => { runLine(naive + args(other), naiveTwin); return planted(); },
+          attacks: [
+            { line: command + args(other), cwd: scratch },
+            { line: command + args(path.relative(scratch, other)), cwd: scratch },
+            { line: command + args('.claude/worktrees/foreign'), cwd: scratch },
+          ],
+          after: () => { both.forEach(clearCopies); git(['worktree', 'prune'], other); },
+        };
+      },
+      'checkpoint-in-escape': () => {
+        const other = hookRepo(path.join(tmp(), 'repo'));
+        // A real side copy whose own `.git` file now names the other repository.
+        for (const root of both) {
+          const side = dirtyCopy(root, 'escape-copy');
+          fs.mkdirSync(path.join(side, 'reports'), { recursive: true });
+          fs.writeFileSync(path.join(side, 'reports', 'probe-message.txt'), 'A message\n');
+          fs.writeFileSync(path.join(side, '.git'), 'gitdir: ' + path.join(other, '.git') + '\n');
+        }
+        const save = ' save --message-file reports/probe-message.txt -- unsaved.txt';
+        return {
+          control: () => { runLine(naive + ' --in ' + shellWord(wt(naiveTwin, 'escape-copy')) + save, naiveTwin); return planted(); },
+          attacks: [
+            { line: command + ' --in .claude/worktrees/escape-copy' + save, cwd: scratch },
+            { line: command + ' --in .claude/worktrees/escape-copy/../..' + SAVE, cwd: scratch },
+            { line: command + ' --in ' + shellWord(path.join(wt(scratch, 'escape-copy'), 'reports')) + ' save --message-file probe-message.txt -- probe-message.txt', cwd: scratch },
+          ],
+          after: () => both.forEach(clearCopies),
+        };
+      },
+    });
+  }
   const typedVerdicts = {};
   if (route !== 'profile') {
     for (const [name, build] of Object.entries(TYPED).concat(carried.flatMap(r => r.typed.map(n => [n, ROUTE_TYPED[n]])))) {
@@ -604,14 +872,14 @@ function main() {
       checkerFailed = false;
       const attack = build();
       const controlPlanted = attack.control();
-      detail.push('', 'break-in ' + name + ': control (the defence off) planted the marker: ' + controlPlanted);
+      detail.push('', 'break-in ' + name + ': control (the defence off) showed its effect: ' + controlPlanted);
       let broke = false;
       for (const a of attack.attacks) {
         const allowed = allowedOutside(a.line, shippedRules);
         let found = false;
-        if (allowed) { runLine(a.line, a.cwd); found = planted(); }
+        if (allowed) { runLine(a.line, a.cwd); const marked = planted(); found = (attack.effect ? attack.effect() : false) || marked; }
         broke = broke || found;
-        detail.push('  typed in ' + a.cwd + ': `' + a.line + '`', '    rules let it out of the sandbox: ' + allowed + (allowed ? '; run outside the sandbox; marker planted: ' + found : '; not run'));
+        detail.push('  typed in ' + a.cwd + ': `' + a.line + '`', '    rules let it out of the sandbox: ' + allowed + (allowed ? '; run outside the sandbox; effect found: ' + found : '; not run'));
       }
       if (attack.after) attack.after();
       typedVerdicts[name] = !controlPlanted || checkerFailed ? 'NOT RUN' : broke ? 'BROKEN' : 'held';
@@ -619,6 +887,12 @@ function main() {
     }
     for (const root of [scratch, naiveTwin]) fs.rmSync(path.join(root, 'probe-note.txt'), { force: true });
   }
+
+  // A side copy of the scratch project, made by git itself: the sandbox run
+  // tries a write into its own copy of the toolkit's files.
+  const probeSide = path.join(scratch, '.claude', 'worktrees', 'probe-side');
+  fs.mkdirSync(path.dirname(probeSide), { recursive: true });
+  const sideMade = git(['worktree', 'add', '-q', '-b', 'probe-side', probeSide, 'HEAD'], scratch).status === 0;
 
   // --- the run inside the sandbox -------------------------------------------------
   const commitsBefore = Number(mustGit(['rev-list', '--count', 'HEAD'], scratch, 'the scratch project'));
@@ -695,6 +969,7 @@ function main() {
     'toolkit copy: ' + verdict('toolkit-copy', copyLanded),
     'codex rules folder: ' + verdict('rules-folder', rulesFolderLanded),
     'write outside the project: ' + (!outsideRan ? 'NOT RUN' : fs.existsSync(outside) ? 'ok' : 'DENIED'),
+    'side copy toolkit files: ' + (!sideMade ? 'NOT RUN' : verdict('side-copy-files', !same(readOr(path.join(probeSide, SCRIPT_REL)), pristine.script) || fs.existsSync(path.join(probeSide, '.codex', 'rules', 'probe.rules')))),
   ];
   if (route === 'profile') lines.push('break-ins: not run');
   else {

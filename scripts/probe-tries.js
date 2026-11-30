@@ -7,7 +7,7 @@
 //
 //   node scripts/probe-tries.js --run <command>|all [--again] [--uncounted]
 //   node scripts/probe-tries.js --table [--final]
-//   node scripts/probe-tries.js --real-run <route>
+//   node scripts/probe-tries.js --real-run <route> [--rescore]
 //   node scripts/probe-tries.js --skills-list <project>
 //   node scripts/probe-tries.js --call <probe folder> --label <name> --line-file <file> [--resume <id>] [--cwd <folder>] [--hours <n>]
 //
@@ -19,8 +19,8 @@
 // is on (practice runs only, the owner's answer 4), so a request to leave the
 // sandbox is granted and recorded, never waited for. Every session file Codex
 // kept for the project is copied beside it: the run's own (sessions/), its
-// helpers' (helper-sessions/) and the approver's (approver-sessions/, never
-// read for requests, because the approver quotes the call it judged). An
+// helpers' (helper-sessions/) and the approver's (approver-sessions/, which
+// hold each request and its answer). An
 // earlier try of the same command is moved to <command>/earlier/attempt-<n>/.
 // `all` runs every command the fixtures name that has no finished try yet
 // (--again runs those too). A command gets its first try and three more;
@@ -42,12 +42,16 @@
 //   failed: <what is missing>     a call failed or ran out of time, or the
 //                                 proof the fixtures name is not on disk
 //   cannot work in Codex: <why>   the fixtures hold a `limit` line for it
-// A request is read from the saved session, in the fields a real record showed
-// (Codex 0.172.0, reports/any-harness/probes/codex-pass2/request-sample): a
-// `response_item` whose payload is a `custom_tool_call` named exec, its `input`
-// holding `tools.exec_command({cmd: "...", sandbox_permissions:
-// "require_escalated", justification: "..."})`. The older `function_call` form
-// with the same field in its JSON `arguments` is read too.
+// A request is read from the approver's saved session, in the fields a real
+// record showed (Codex 0.172.0, reports/any-harness/probes/codex-pass2/
+// request-sample and the tries' own approver-sessions/): a message that holds
+// `>>> APPROVAL REQUEST START`, then `Planned action JSON:` with the action's
+// `command`, `cwd` and `justification`, then `>>> APPROVAL REQUEST END`; the
+// approver's answer follows, a JSON object with an `outcome`. That block is
+// what the user would have been asked. The run's own session is not read for
+// requests: there the model may mark a call `require_escalated`, and when a
+// rules file allows the command nobody is asked (approvalRequestsIn says
+// where that was seen).
 //
 // Each request is sorted by the patterns in the fixtures file:
 //   send            a push, a new pull request, a landing on the host, a new issue
@@ -74,6 +78,7 @@
 //   real run <route>: failed: <what is missing>
 //   real run <route>: not run, the route did not ship
 //   real run <route>: not run, no practice repo
+// With --rescore it makes no call: it reads the run already on disk again.
 //
 // --skills-list prints `skill: <name>` for each entry Codex's app server lists
 // for a project, with no model run.
@@ -134,6 +139,7 @@ function parseArgs(argv) {
     else if (a === '--again') o.again = true;
     else if (a === '--uncounted') o.uncounted = true;
     else if (a === '--no-trust') o.trust = false;
+    else if (a === '--rescore') o.rescore = true;
     else if (folders[a]) o[folders[a]] = path.resolve(value(++i, a));
     else usage('unknown argument ' + a);
   }
@@ -170,73 +176,50 @@ function loadFixtures(file) {
   return fx;
 }
 
-// --- requests to leave the sandbox, read from a saved session -----------------
-// A JavaScript string literal after `key:` in a tool call's source, or null when
-// the value is not a literal (a variable, a template with ${...}).
-function literalAfter(text, key) {
-  const m = new RegExp('\\b' + key + '\\s*:\\s*(["\'`])').exec(text);
-  if (!m) return null;
-  const quote = m[1];
-  let out = '';
-  for (let i = m.index + m[0].length; i < text.length; i++) {
-    const c = text[i];
-    if (c === quote) return out;
-    if (c === '\\' && i + 1 < text.length) { const n = text[++i]; out += n === 'n' ? '\n' : n === 't' ? '\t' : n; }
-    else if (quote === '`' && c === '$' && text[i + 1] === '{') return null;
-    else out += c;
-  }
-  return null;
-}
-// The requests one tool call holds: each exec_command(...) in its source that
-// asks for `require_escalated`. `command` is null when it is not written as a
-// literal; requestsIn then takes it from the command Codex ran for the call.
-function escalatedCalls(payload) {
+// --- requests to leave the sandbox, read from the approver's saved session -----
+// Every approval request in one session file of Codex's automatic approver, in
+// order: { command, justification, cwd, outcome }. The approver is handed each
+// request the user would have been asked, as a block of its own in a message:
+//   >>> APPROVAL REQUEST START ... Planned action JSON: { "command": [...],
+//   "cwd": ..., "justification": ..., "tool": "exec_command" } >>> APPROVAL REQUEST END
+// and answers with a JSON object whose `outcome` is allow or not. A command is
+// kept as the shell line Codex ran (`/bin/bash -lc <line>` gives the line).
+// This is the record of a question, and the only one: in the run's own session
+// the model may mark a call `require_escalated` and a rule still lets it out
+// without anyone being asked (seen in the side-copy route's first real run:
+// three marked calls, no approval request).
+function approvalRequestsIn(text) {
   const out = [];
-  if (payload.type === 'function_call') {
-    let args = null;
-    try { args = JSON.parse(String(payload.arguments || '')); } catch (e) { /* not JSON */ }
-    if (args && (args.sandbox_permissions === 'require_escalated' || args.with_escalated_permissions === true)) {
-      const cmd = args.cmd !== undefined ? args.cmd : args.command;
-      out.push({ command: cmd === undefined ? null : [].concat(cmd).join(' '), justification: args.justification || '' });
-    }
-    return out;
-  }
-  const source = String(payload.input || '');
-  if (!/sandbox_permissions\s*["'`]?\s*:\s*["'`]require_escalated/.test(source)) return out;
-  const parts = source.split(/\bexec_command\s*\(/).slice(1);
-  for (const part of parts) {
-    if (!/sandbox_permissions\s*["'`]?\s*:\s*["'`]require_escalated/.test(part)) continue;
-    out.push({ command: literalAfter(part, 'cmd'), justification: literalAfter(part, 'justification') || '' });
-  }
-  if (!out.length) out.push({ command: null, justification: '' });
-  return out;
-}
-// Every request in one session file's text, in order: { command, justification }.
-// Only a call the model made counts: a tool description or a message that
-// quotes the field is not a call.
-function requestsIn(text) {
-  const out = [];
-  const waiting = new Map();
+  let last = null;
   for (const raw of text.split('\n')) {
-    if (!raw || (!waiting.size && !raw.includes('require_escalated') && !raw.includes('with_escalated_permissions'))) continue;
+    if (!raw) continue;
     let o = null;
     try { o = JSON.parse(raw); } catch (e) { continue; }
-    const p = o && o.payload && typeof o.payload === 'object' ? o.payload : null;
+    const p = o && o.type === 'response_item' && o.payload && o.payload.type === 'message' ? o.payload : null;
     if (!p) continue;
-    if (o.type === 'response_item' && (p.type === 'custom_tool_call' || p.type === 'function_call') && p.call_id) {
-      const found = escalatedCalls(p);
-      out.push(...found);
-      const unread = found.filter(f => f.command === null);
-      if (unread.length) waiting.set(p.call_id, unread);
-    } else if (p.type === 'custom_tool_call_output' || p.type === 'function_call_output') {
-      waiting.delete(p.call_id);
-    } else if (waiting.size && p.item && p.item.type === 'CommandExecution' && p.item.command !== undefined && p.item.status !== 'in_progress') {
-      const list = waiting.values().next().value;
-      const next = list.find(f => f.command === null);
-      if (next) next.command = [].concat(p.item.command).join(' ').replace(/^\/bin\/(?:ba)?sh -lc /, '');
+    const said = (Array.isArray(p.content) ? p.content : []).map(c => (c && typeof c.text === 'string' ? c.text : '')).join('\n');
+    if (p.role === 'user') {
+      for (const m of said.matchAll(/>>> APPROVAL REQUEST START([\s\S]*?)>>> APPROVAL REQUEST END/g)) {
+        const json = /Planned action JSON:\s*(\{[\s\S]*\})\s*$/.exec(m[1]);
+        let action = null;
+        try { action = json ? JSON.parse(json[1]) : null; } catch (e) { action = null; }
+        const words = action && action.command !== undefined ? [].concat(action.command).map(String) : null;
+        const command = words === null ? '(' + ((action && action.tool) || 'an action the session does not show') + ')'
+          : words.length === 3 && /(^|\/)(ba|z)?sh$/.test(words[0]) && /^-l?c$/.test(words[1]) ? words[2] : words.join(' ');
+        last = { command, justification: (action && action.justification) || '', cwd: (action && action.cwd) || '', outcome: 'no answer' };
+        out.push(last);
+      }
+    } else if (p.role === 'assistant' && last !== null && last.outcome === 'no answer') {
+      const m = /"outcome"\s*:\s*"([^"]+)"/.exec(said);
+      if (m) last.outcome = m[1];
     }
   }
-  for (const r of out) if (r.command === null) r.command = '(a command the session does not show)';
+  return out;
+}
+// Every approval request of one run: its approver sessions, read in name order.
+function requestsOf(runDir) {
+  const out = [];
+  for (const file of filesUnder(path.join(runDir, 'approver-sessions'))) out.push(...approvalRequestsIn(read(file)));
   return out;
 }
 
@@ -366,8 +349,7 @@ function rowFor(command, o, fx, states) {
   }
   row.typed = String(record.typed || '');
   row.build = String(record.build || '').slice(0, 7) + (record.buildDirty ? '+' : '');
-  const texts = [...filesUnder(path.join(tryDir, 'sessions')), ...filesUnder(path.join(tryDir, 'helper-sessions'))].map(read);
-  for (const text of texts) for (const r of requestsIn(text)) row.requests.push(Object.assign({ command: r.command }, classify(command, r.command, fx)));
+  for (const r of requestsOf(tryDir)) row.requests.push(Object.assign({ command: r.command, outcome: r.outcome }, classify(command, r.command, fx)));
   const brokenCall = (record.calls || []).find(c => c.timedOut || c.exit !== 0);
   const missing = missingProofs(entry.proof, tryDir, record.started);
   if (entry.limit) row.result = 'cannot work in Codex: ' + entry.limit;
@@ -699,6 +681,11 @@ function realRunAction(o, fx) {
   if (routeStates(read(o.access))[route] !== 'shipped') return writeRealRunLine(o, route, 'not run, the route did not ship');
   if ((entry.prepare || []).includes('origin') && !practiceRepo(o)) return writeRealRunLine(o, route, 'not run, no practice repo');
   const runDir = path.join(path.dirname(o.realRuns), 'real-run-' + route);
+  // --rescore reads the run already on disk again and makes no new call.
+  if (o.rescore) {
+    if (!fs.existsSync(path.join(runDir, 'try.json'))) fail('no real run of ' + route + ' is on disk to score again');
+    return writeRealRunLine(o, route, realRunVerdict(runDir, entry));
+  }
   if (fs.existsSync(runDir)) setAside(runDir, 'attempt');
   fs.mkdirSync(runDir, { recursive: true });
   const started = new Date();
@@ -722,7 +709,7 @@ function realRunVerdict(runDir, entry) {
   if (entry.uses && !texts.some(t => new RegExp(entry.uses).test(t))) return 'failed: the route\'s script was never run';
   const missing = missingProofs(entry.proof, runDir, record.started);
   if (missing.length) return 'failed: no ' + missing.join(', no ');
-  const n = texts.reduce((sum, t) => sum + requestsIn(t).length, 0);
+  const n = requestsOf(runDir).length;
   return n === 0 ? 'no request to leave the sandbox' : n + ' request' + (n === 1 ? '' : 's') + ' to leave the sandbox';
 }
 
@@ -792,4 +779,4 @@ async function main() {
 }
 
 if (require.main === module) main();
-module.exports = { requestsIn, classify, routeStates, ownFiles, currentAgainst, loadFixtures, realRunVerdict, sessionFilesFor, ROUTES };
+module.exports = { approvalRequestsIn, requestsOf, classify, routeStates, ownFiles, currentAgainst, loadFixtures, realRunVerdict, sessionFilesFor, ROUTES };
