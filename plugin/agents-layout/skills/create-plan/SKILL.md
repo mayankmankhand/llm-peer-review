@@ -272,10 +272,7 @@ Present the plan and stop. Plan approval is the cycle's one human gate, so **`/e
 
 This is the loop's one deliberate non-chaining handoff. It is written down precisely because chaining is the norm everywhere else: an unstated exception drifts into a chain.
 
-Close by telling the user the plan is ready, in the form its Models line asks for:
-
-- **best:** saying "go" runs `/execute` in this session.
-- **fit or cheap:** the plan is built on Opus. When this session already runs on Opus, saying "go" runs `/execute` here. Otherwise give the steps: start a new session, run `/model opus`, then `/execute`; the plan file carries everything the build needs, and a model switch inside this conversation would re-read all of it uncached, which costs more than the fresh start.
+Close by telling the user the plan is ready: saying "go" runs `/execute` in this session.
 
 ## HTML Output Rules
 

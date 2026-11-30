@@ -5,7 +5,7 @@
       "path": "AGENTS.md",
       "tool": "all",
       "block": true,
-      "sha256": "f9c14ff7c998b794fb7f6218b7049b2c23bb71b722801a70591873e1a6661756"
+      "sha256": "3a5535d3694cec88809315846f2a6f2dfbcc03288bff8ac68ff9f1d6baec8447"
     },
     "antigravity/agents/audit-skeptic.md": {
       "path": ".agents/agents/audit-skeptic.md",
@@ -293,7 +293,7 @@
     "skills/create-plan/SKILL.md": {
       "path": ".agents/skills/create-plan/SKILL.md",
       "tool": "all",
-      "sha256": "1cacb7a1999da69741662d63399b08718916a82136bfc75f0cbfd4a4f44aa153"
+      "sha256": "fbdf6f8ac1f7a1347e501a871dace091c298cc8ccc057ec86d31b34fe07543bd"
     },
     "skills/design-rules/SKILL.md": {
       "path": ".agents/skills/design-rules/SKILL.md",
@@ -313,12 +313,12 @@
     "skills/execute/SKILL.md": {
       "path": ".agents/skills/execute/SKILL.md",
       "tool": "all",
-      "sha256": "89876f92eb3a0d7eb99e24e831b17866a04b84445e670f1ee6261098083a2038"
+      "sha256": "ae5f7092ed0ce99532314d7a4a33475c7696bcb22c60b55b180ae373c69468dc"
     },
     "skills/explore/SKILL.md": {
       "path": ".agents/skills/explore/SKILL.md",
       "tool": "all",
-      "sha256": "2b33a2a84825081d6364edc81fc32aeb2e0ab9417176924a17056bd0e53fcac9"
+      "sha256": "547d6bbb38a7e20de1a26752a5b6e2f637d296feba61283252f9a578a5e8aab0"
     },
     "skills/html-viewing/SKILL.md": {
       "path": ".agents/skills/html-viewing/SKILL.md",
@@ -748,7 +748,7 @@
     "tk/skills/shared/model-routing.md": {
       "path": ".agents/tk/skills/shared/model-routing.md",
       "tool": "all",
-      "sha256": "baf8d09eb67280594777a388bd04eab520c754dbabf4e33afe36276a241ddf54"
+      "sha256": "9626f520a5dd43a25831ad3f8e80d748e6689766ce914aaa385b319767b55810"
     },
     "tk/skills/shared/reading-budget.md": {
       "path": ".agents/tk/skills/shared/reading-budget.md",
@@ -808,7 +808,7 @@
     "tk/skills/shared/toolkit-reference.md": {
       "path": ".agents/tk/skills/shared/toolkit-reference.md",
       "tool": "all",
-      "sha256": "f63177df543762cc967484e7ff9af7520f720f245870046f146f6ae83d02aa9f"
+      "sha256": "b4d68a7a005549d8e248afb08ffa74873595a045df85794685453d6ba1976acb"
     },
     "tk/version.json": {
       "path": ".agents/tk/version.json",

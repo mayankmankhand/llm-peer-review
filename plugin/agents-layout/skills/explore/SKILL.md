@@ -37,14 +37,11 @@ Don't try to guess silently. Always ask, but pre-fill your best guess so it's a 
    - A bare number on its own (e.g. just `88`) -> ask "Is that an issue number?" before fetching, since a bare number can mean other things
 3. Ask the user with this exact wording, substituting your guess in the first brackets:
    > Scoping or vision? [scoping]
-   > Models: best, fit or cheap? [fit] (best: the review helpers on your session model, the map helper on Sonnet as tested. fit: the tested settings. cheap: Sonnet for the review and map helpers, cheaper, but in testing it missed a bug the others caught. Fit and cheap build on Opus; judges always run on the session's own model.)
 
-   The second line is the cycle's model mode ("Model modes" in `.agents/tk/skills/shared/model-routing.md`). Leave it out when the arguments already carry a `mode:<m>` word, and use that mode.
 4. Interpret the answer:
    - Empty input or just enter -> proceed with the bracketed guess
    - Anything that clearly maps to scoping or vision (the word itself, single letters `s`/`v`, or common synonyms like "narrow it down" / "big picture") -> use that mode
    - Truly ambiguous input -> proceed with the bracketed guess but acknowledge it out loud: "Couldn't tell from that, so I'm going with scoping. Say 'switch to vision mode' anytime."
-   - **Models:** empty -> fit; `best`, `fit` or `cheap` (or `b`, `f`, `c`) -> that mode; anything else -> fit, said out loud. The answer holds for the whole cycle: it goes into the closing summary, and `/create-plan` writes it into the plan.
 
 Once the mode is picked, announce it briefly and tell the user how to switch. Example:
 > "Going with **vision mode**. Say 'switch to scoping mode' anytime if you'd rather narrow down."
@@ -205,7 +202,6 @@ If they say skip, present a vision-mode closing summary:
 - **Key decisions made** - premises challenged, ideas scrapped or kept (these become Critical Decisions in the plan)
 - **Design direction** - when the design step fired: load level, design system (state and where), direction name, brief, seed, the two unpicked directions' names and seeds, divergence allowed. `/create-plan` copies this line into its UI/UX Design section.
 - **Reaches** - the three items M14 names (other installs; other sessions and unreleased work; what the user gets back), each answered or written `none - <reason>`; this is the summary's `## Reaches` section, and an item the conversation did not settle is asked now, since the gate fails on it
-- **Models** - the Models answer (best, fit or cheap); `/create-plan` writes it as the plan's Models line
 - **Open questions** - anything still unresolved, one bullet per question, or `- none`
 - **ASCII diagram** - if the direction involves flows or multi-step processes, include a lightweight diagram (see Phase 2 for style guidance)
 - **HTML option comparison (when 2+ options are being compared).** The gate: the exploration surfaced **two or more distinct, named directions the user is actively deciding between**, each with at least one tradeoff or consideration. It does NOT fire for a single recommendation, a set you have already narrowed to one, or open discussion with no competing options. When fewer than 2 options are on the table, skip this entirely. When it fires, work through these steps:
@@ -252,7 +248,6 @@ Give the user a brief summary of what you found:
 - Any technical concerns or trade-offs
 - Design direction, when the design step fired (load level, design system, direction name, brief, seed, the two unpicked directions' names and seeds, divergence allowed)
 - Reaches: the three items M14 names (other installs; other sessions and unreleased work; what the user gets back), each answered or written `none - <reason>`; an item the conversation did not settle is asked now, since the gate fails on it
-- Models: the Models answer (best, fit or cheap)
 - Remaining questions (if any)
 
 **Chain check (M14).** Write the summary above to `reports/explore/<stamp>-<slug>.md` in the shape M14 gives (`.agents/tk/skills/shared/hitl-stages.md`; **Remaining questions** above is its open-questions section, and the mode is the sticky one from Mode Detection, since a vision-mode run that accepted Phase 2 arrives here too), then run `node .agents/tk/scripts/session-init.js --chain explore --summary <that file>` (M16). M14 holds every condition and the not-passing behavior; do not restate them here. An unanswered question is the cheapest thing to fix at this point and the most expensive to fix after a plan is built on it. On `pass`, announce the handoff in one line ("Exploration is settled, so I'm moving on to `/create-plan` by myself. Say \"no chaining\" to stop here.") and invoke `/create-plan` through the Skill tool, naming the summary file.

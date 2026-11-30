@@ -543,6 +543,72 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   check('314: the rules block describes a batch', Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
 }
 
+// 24. Models outside Claude Code (issue #314). Codex is never asked "best, fit
+// or cheap", and the copy names no Claude model: every stage and every helper
+// runs on the model the session uses. The question, its answer handling and
+// the summary's Models rows are gone from the explore skill, the model check
+// from the build skill, and the plan skill closes with "say go" alone. The
+// sections written for Claude Code's models (the manual's Model Modes, and the
+// model table's tiers, modes and tested choices) keep their headings, so every
+// pointer at them still lands, and hold one note in place of their text. The
+// rules block says the same in the two texts the owner approved. Literals.
+{
+  const TEXT_9 = 'Models in this tool: every stage and every helper runs on the model this session uses. Claude Code\'s model modes (best, fit, cheap) and its tested model choices are left out of this copy.';
+  const TEXT_7 = '- **Models.** Never ask "Models: best, fit or cheap?" here, and skip every step that picks a Claude model: every stage and every helper runs on the model this session uses, a helper at the thinking level its helper file names. Where a plan needs a `**Models:**` line, write `fit` and do not act on it. A plan is ready when the user says go, in this session.';
+  const TEXT_8_ENDS = 'does not apply: every helper runs on the model this session uses.';
+  const block = L('AGENTS.md');
+  const explore = L('skills/explore/SKILL.md');
+  const read = promptRels().filter(r => r === 'AGENTS.md' || r.startsWith('skills/') || r.startsWith('tk/skills/') || r.startsWith('codex/'));
+
+  const asking = read.filter(r => r !== 'AGENTS.md' && /Models: best, fit or cheap\?/.test(L(r)));
+  const question = {
+    noQuestion: asking.length === 0 && !/^\s*> Models:/m.test(explore),
+    stillAsksTheMode: /^ {3}> Scoping or vision\? \[scoping\]$/m.test(explore),
+    // The rule for reading the answer and the summary's two Models rows. (Two lines about the map still say
+    // "the Models answer" where they name the index command's mode word; the rules block covers them.)
+    noAnswerRule: !explore.includes('**Models:** empty -> fit') && !/^- \*\*Models\*\* - the Models answer|^- Models: the Models answer/m.test(explore),
+    rulesBlock: block.split('\n').includes(TEXT_7),
+    before: block.indexOf(TEXT_7) !== -1 && block.indexOf(TEXT_7) < block.indexOf('- **Words written for Claude Code.**'),
+  };
+  check('314: the copy asks no Models question', Object.values(question).every(Boolean), why(JSON.stringify(question) + ' ' + asking.join(', ')));
+
+  const named = [];
+  for (const r of read) L(r).split('\n').forEach((line, i) => { if (/\b(Opus|Sonnet|Haiku|Fable)\b/.test(line)) named.push(r + ':' + (i + 1)); });
+  const names = {
+    none: named.length === 0,
+    modelCheckGone: !L('skills/execute/SKILL.md').includes('**Model check:**'),
+    text8: block.includes(TEXT_8_ENDS) && !block.includes('each helper runs on the model its helper file names'),
+    ignoresLowerCase: block.includes('(`opus`, `sonnet`, `haiku`, `fable`, `session`)'),
+  };
+  check('314: the copy names no Claude model', Object.values(names).every(Boolean), why(JSON.stringify(names) + ' ' + named.length + ' line(s): ' + named.slice(0, 6).join(', ')));
+
+  const plan = L('skills/create-plan/SKILL.md');
+  const closing = {
+    sayGo: plan.includes('Close by telling the user the plan is ready: saying "go" runs `/execute` in this session.'),
+    noModes: !/fit or cheap:\*\*|\*\*best:\*\*|in the form its Models line asks for/.test(plan),
+    stillStops: plan.includes('Present the plan and stop.'),
+  };
+  check('314: the copy\'s plan stage closes with say go', Object.values(closing).every(Boolean), why(JSON.stringify(closing)));
+
+  // The model table: every heading the source has is still a heading here, the
+  // rules other files point at are whole, and the three sections cut hold the
+  // note and nothing else.
+  const table = L('tk/skills/shared/model-routing.md');
+  const manual = L('tk/skills/shared/toolkit-reference.md');
+  const HEADINGS = ['# Model Routing (subagent pins)', '## The rule', '## The roster', '## Model modes', '## Guardrails', '## Fallback', '## Tested and revoked', '## Decision models, tested'];
+  const KEPT = ['**Pin down, inherit up, never pin the judges or the code-writers.**', '| Agent | Model | Effort | Tools | Used by |', '| `audit-skeptic` | inherit | high | Read, Grep, Glob |',
+    '1. **Structured output contracts.**', '2. **Bounded re-dispatch.**', '3. **A/B receipt before a new pin ships.**', '4. **Rollback is one line.**', 'If a named agent type from the roster is unavailable'];
+  const section = (t, heading) => { const lines = t.split('\n'); const at = lines.indexOf(heading); if (at === -1) return null; let end = at + 1; while (end < lines.length && !/^#{1,6} /.test(lines[end])) end++; return lines.slice(at + 1, end).join('\n').trim(); };
+  const kept = {
+    headings: table.split('\n').filter(l => /^#{1,2} /.test(l)).join('|') === HEADINGS.join('|'),
+    rules: KEPT.every(k => table.includes(k)),
+    cutHoldTheNote: ['## Model modes', '## Tested and revoked', '## Decision models, tested'].every(h => section(table, h) === TEXT_9),
+    tiersGone: !table.includes('Why these tiers') && table.split('\n').filter(l => l === TEXT_9).length === 4,
+    manual: section(manual, '### Model Modes') === TEXT_9 && manual.includes('### Subagent Strategy') && manual.includes('## Git Workflow'),
+  };
+  check('314: the copy\'s model table keeps the rules other files point at', Object.values(kept).every(Boolean), why(JSON.stringify(kept)));
+}
+
 // Every rewrite the layout could not settle is listed by the build, never shipped silently.
 check('287: the live layout builds with nothing unresolved', !loadError && live.unresolved.length === 0, why(live.unresolved.slice(0, 4).join(' | ')));
 
