@@ -524,6 +524,29 @@ function makeSideCopy(root, name) {
     off.join(' | ') + ' / untouched ' + untouched + ' / ' + show(tampered));
 }
 
+// Issue #318: the side-copy form holds the side copy in git's own folder while
+// it undoes a checkpoint there, so a link swapped in at the side copy's name
+// gets nowhere. A stand-in git (scripts/standin-git.js) records every call and,
+// at the revert, swaps the name for a link to an outside folder, as a program
+// left running inside the sandbox could. The case first requires the
+// stand-in's record, so a script that never started it cannot pass.
+{
+  const { standinGit } = require('./standin-git.js');
+  const root = makeProject();
+  const side = makeSideCopy(root);
+  write(side, 'a.txt', 'a changed in the side copy\n');
+  write(side, 'reports/message.txt', 'Change a in the side copy\n');
+  const saved = run(root, ['--in', '.claude/worktrees/worktree-1', 'save', '--message-file', 'reports/message.txt', '--', 'a.txt']);
+  const outside = tmpDir('checkpoint-outside-');
+  const s = standinGit({ trigger: 'revert', target: side, outside });
+  const r = run(root, ['--in', '.claude/worktrees/worktree-1', 'undo', head(side)], { env: s.env(BASE_ENV) });
+  const held = path.join(root, '.git', 'tk-held', 'worktree-1');
+  check('318: undo in a side copy writes nothing outside when the side copy is swapped for a link before git runs',
+    saved.status === 0 && s.calls().length > 0 && s.swapped() && fs.readdirSync(outside).length === 0 &&
+    (r.status === 0 || (r.status === 2 && /held/.test(r.stderr) && fs.existsSync(held))),
+    show(saved) + ' / ' + show(r) + ' / outside holds ' + JSON.stringify(fs.readdirSync(outside)));
+}
+
 console.log('');
 if (failures.length === 0) { console.log(passed + ' checks passed.\n'); process.exit(0); }
 console.log(failures.length + ' FAILED, ' + passed + ' passed:');

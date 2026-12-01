@@ -54,6 +54,12 @@
 //   * A side copy is one git itself lists under .claude/worktrees/, reached
 //     through no linked folder, and git acts on it by its own records, never
 //     through the `.git` file inside it.
+//   * While an action works in a side copy, makes one or removes one, the copy
+//     sits inside git's own folder (.git/tk-held/<name>), which the sandbox
+//     cannot write, and goes back to its place after (issue #318): a link a
+//     program left running inside the sandbox swaps in at the name gets
+//     nothing, and the copy stays held, with the run refused, when something
+//     new sits in its place.
 //   * No hook runs: refused when the project has a hook a merge, a commit or a
 //     checkout would run, or keeps its hooks in a folder named by
 //     core.hooksPath; and git is started with hooks switched off as well.
@@ -260,28 +266,36 @@ function main() {
     const tip = commitOf(detached ? 'refs/remotes/origin/' + main : 'refs/heads/' + branch);
     if (tip === null) refuse('no commit for ' + args[2] + ' in this project');
     k.holdBase(true);
+    // Made at the holding place inside git's own folder and moved into place
+    // after (issue #318), so a link put at the name meanwhile gets nothing.
+    const held = k.holdNew(gitDir, 'merge-' + args[1]);
     let there = null;
     try { there = fs.lstatSync(folder); } catch (e) { there = null; }
     if (there !== null) refuse('.claude/worktrees/merge-' + args[1] + ' is already there');
     k.refuseTreeDrivers(gitDir, tip, false, 'make this side copy');
-    const made = git(['worktree', 'add', '-q'].concat(detached ? ['--detach', folder, tip] : [folder, branch]));
+    const made = git(['worktree', 'add', '-q'].concat(detached ? ['--detach', held.held, tip] : [held.held, branch]));
     if (made.status !== 0) gitFailed('git did not make the temporary side copy', made);
     // The mark goes into git's own records of the side copy, where the sandbox
     // cannot write: drop-temp removes only a side copy that carries it.
-    const copy = k.sideCopy(gitDir, 'merge-' + args[1]);
-    fs.writeFileSync(path.join(copy.admin, TEMP_MARK), 'made by land.js temp-copy\n');
+    const admin = held.admin();
+    if (admin === null) gitFailed('git made the temporary side copy but keeps no record of it', made);
+    fs.writeFileSync(path.join(admin, TEMP_MARK), 'made by land.js temp-copy\n');
+    held.settle();
     console.log('temporary side copy made: ' + folder + (detached ? ' at origin/' + main : ' on branch ' + branch));
     process.exit(0);
   }
   if (action === 'drop-temp') {
     if (args.length !== 2 || !FOLDER_NAME.test(args[1])) refuse('drop-temp takes the label temp-copy was given: ' + USAGE);
-    const copy = k.sideCopy(gitDir, 'merge-' + args[1]);
-    if (!fs.existsSync(path.join(copy.admin, TEMP_MARK))) refuse('.claude/worktrees/merge-' + args[1] + ' was not made by this script\'s temp-copy, so it is left alone');
+    const found = k.sideCopy(gitDir, 'merge-' + args[1]);
+    if (!fs.existsSync(path.join(found.admin, TEMP_MARK))) refuse('.claude/worktrees/merge-' + args[1] + ' was not made by this script\'s temp-copy, so it is left alone');
+    // Held inside git's own folder while git removes it (issue #318).
+    const copy = k.hold(gitDir, found);
     // Forced, as the landing skill says for a side copy the run itself made:
     // a dependency install or a copied settings file may have left changes.
     const r = git(['worktree', 'remove', '--force', copy.folder]);
     if (r.status !== 0) gitFailed('git did not remove the temporary side copy', r);
-    console.log('temporary side copy removed: ' + copy.folder);
+    copy.settle();
+    console.log('temporary side copy removed: ' + copy.place);
     process.exit(0);
   }
 
@@ -345,7 +359,10 @@ function main() {
   }
 
   // --- the actions inside a side copy ---------------------------------------------
-  const copy = k.sideCopy(gitDir, sideName(args[1]));
+  // Held inside git's own folder from here on (issue #318): every git call
+  // below acts on it there, where a link swapped in at its name cannot reach,
+  // and it goes back to its place when the action ends.
+  const copy = k.hold(gitDir, k.sideCopy(gitDir, sideName(args[1])));
   const inCopy = (a, more) => git(copy.there.concat(a), more, copy.folder);
   if (copy.branch === null && action !== 'abort-merge') refuse('.claude/worktrees/' + copy.name + ' is on no branch, so there is nothing to bring up to date');
   k.refuseFolderDrivers(copy.there, copy.folder, 'do this step of the landing');
@@ -364,10 +381,13 @@ function main() {
     if (merged.status !== 0) {
       const stuck = out(inCopy(['diff', '--name-only', '--diff-filter=U'])).split('\n').filter(Boolean);
       if (!merging(copy) || !stuck.length) gitFailed('git did not merge ' + main + ' into ' + copy.branch + ', so nothing was changed', merged);
+      copy.settle();
       console.log('merge stopped on conflicts: ' + stuck.join(', '));
       process.exit(0);
     }
-    console.log('merged ' + main + ' into ' + copy.branch + ': ' + out(inCopy(['rev-parse', 'HEAD'])));
+    const now = out(inCopy(['rev-parse', 'HEAD']));
+    copy.settle();
+    console.log('merged ' + main + ' into ' + copy.branch + ': ' + now);
     process.exit(0);
   }
   if (action === 'abort-merge') {
@@ -375,6 +395,7 @@ function main() {
     if (!merging(copy)) refuse('no merge is stopped in this side copy');
     const r = inCopy(['merge', '--abort']);
     if (r.status !== 0) gitFailed('git could not give the merge up', r);
+    copy.settle();
     console.log('merge given up');
     process.exit(0);
   }
@@ -395,6 +416,7 @@ function main() {
       ? inCopy(['checkout', 'refs/heads/' + main, '--', file], { GIT_LITERAL_PATHSPECS: '1' })
       : inCopy(['checkout', '--' + args[2], '--', file], { GIT_LITERAL_PATHSPECS: '1' });
     if (r.status !== 0) gitFailed('git did not take that side of ' + file, r);
+    copy.settle();
     console.log('kept ' + (args[2] === 'main' ? main + '\'s file' : args[2]) + ' of ' + file);
     process.exit(0);
   }
@@ -411,7 +433,9 @@ function main() {
   if (stuck.length) refuse('these files still hold a conflict, so the merge is still stopped: ' + stuck.join(', '));
   const done = inCopy(['commit', '-q', '--no-edit']);
   if (done.status !== 0) gitFailed('git did not finish the merge', done);
-  console.log('merge finished: ' + out(inCopy(['rev-parse', 'HEAD'])));
+  const finished = out(inCopy(['rev-parse', 'HEAD']));
+  copy.settle();
+  console.log('merge finished: ' + finished);
   process.exit(0);
 }
 

@@ -49,6 +49,11 @@
 //     takes only a folder git itself lists as this repository's side copy.
 //     Git is told where that side copy's records are; the `.git` file inside
 //     the side copy, which the agent can rewrite, is never trusted.
+//   * While it makes or removes a side copy, the copy sits inside git's own
+//     folder (.git/tk-held/<name>), which the sandbox cannot write, and moves
+//     to its place only after (issue #318): a link a program left running
+//     inside the sandbox swaps in at the name gets nothing, and the copy stays
+//     held, with the run refused, when something new sits in its place.
 //   * Its child programs get the cleaned environment the checkpoint script
 //     builds, and git is started by its full path.
 //   * No hook runs: it refuses when the project has a hook git would run while
@@ -129,6 +134,9 @@ function main() {
     const name = 'worktree-' + args[1];
     k.holdBase(true);
     const folder = path.join(k.base, name);
+    // Made at the holding place inside git's own folder and moved into place
+    // after (issue #318), so a link put at the name meanwhile gets nothing.
+    const held = k.holdNew(gitDir, name);
     let there = null;
     try { there = fs.lstatSync(folder); } catch (e) { there = null; }
     if (there !== null) refuse('.claude/worktrees/' + name + ' is already there: pick the next number');
@@ -138,9 +146,10 @@ function main() {
     const head = out(headAnswer);
     // Checking the commit's files out would run any content filter they name.
     k.refuseTreeDrivers(gitDir, head, false, 'make this side copy');
-    const made = git(['worktree', 'add', '-q', '-b', name, folder, head]);
+    const made = git(['worktree', 'add', '-q', '-b', name, held.held, head]);
     if (made.status !== 0) gitFailed('git did not make the side copy', made);
     const cut = git(['config', 'branch.' + name + '.tkCut', head]);
+    held.settle();
     console.log('side copy made: ' + folder + ' on branch ' + name + ', cut from ' + head + (cut.status === 0 ? '' : ' (the cut point was not recorded: the landing finds it another way)'));
     process.exit(0);
   }
@@ -173,7 +182,9 @@ function main() {
 
   // action === 'remove'
   if (args.length !== 2 || !FOLDER_NAME.test(args[1])) refuse('remove takes one side copy\'s folder name, with no slash: ' + USAGE);
-  const copy = k.sideCopy(gitDir, args[1]);
+  // Held inside git's own folder from here on (issue #318): git reads and
+  // removes it there, where a link swapped in at its name cannot reach.
+  const copy = k.hold(gitDir, k.sideCopy(gitDir, args[1]));
   // Reading the side copy's state rereads its files: no filter may run.
   k.refuseFolderDrivers(copy.there, copy.folder, 'remove this side copy');
   const status = git(copy.there.concat(['status', '--porcelain']), null, copy.folder);
@@ -181,7 +192,8 @@ function main() {
   if (out(status) !== '') refuse('.claude/worktrees/' + args[1] + ' holds unsaved work (' + out(status).split('\n').length + ' changed or new file(s)): save it as a checkpoint first, or ask the user');
   const removed = git(['worktree', 'remove', copy.folder]);
   if (removed.status !== 0) gitFailed('git did not remove the side copy', removed);
-  console.log('side copy removed: ' + copy.folder + (copy.branch ? ' (its branch ' + copy.branch + ' is kept)' : ''));
+  copy.settle();
+  console.log('side copy removed: ' + copy.place + (copy.branch ? ' (its branch ' + copy.branch + ' is kept)' : ''));
   process.exit(0);
 }
 

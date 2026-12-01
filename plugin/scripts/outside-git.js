@@ -17,7 +17,10 @@
 //     content filter or a merge driver of the project's own, when a folder is
 //     reached through a link, and when a side copy is not one git itself lists;
 //   * a side copy addressed by git's own records of it, so the `.git` file
-//     inside the side copy, which the agent can rewrite, is never trusted.
+//     inside the side copy, which the agent can rewrite, is never trusted;
+//   * a side copy held inside git's own folder while a script writes or
+//     deletes its files (issue #318), so a link swapped in at its name, by a
+//     program the agent left running, gets nowhere.
 // Dependency-free beyond the checkpoint script beside it.
 
 const { spawnSync } = require('child_process');
@@ -139,28 +142,185 @@ function kit(script, filename) {
       branch: (/^branch refs\/heads\/(.+)$/m.exec(block) || [])[1] || null,
     })).filter(w => w.dir !== null);
   }
+  // The folder of git's own that holds the records of the side copy at
+  // `folder`, found by its `gitdir` pointer (which git, and the holding below,
+  // keep in git's folder, where the sandbox cannot write), never by the `.git`
+  // file inside the copy. Null when there is none.
+  function adminFor(gitDir, folder) {
+    let ids = [];
+    try { ids = fs.readdirSync(path.join(gitDir, 'worktrees')); } catch (e) { ids = []; }
+    for (const id of ids) {
+      let pointer = '';
+      try { pointer = fs.readFileSync(path.join(gitDir, 'worktrees', id, 'gitdir'), 'utf8').trim(); } catch (e) { continue; }
+      const at = path.dirname(pointer);
+      if (at === folder || realOrNull(at) === folder) return path.join(gitDir, 'worktrees', id);
+    }
+    return null;
+  }
   // The side copy at .claude/worktrees/<name>, as git lists it: its folder, its
   // branch and head, the folder of git's own that holds its records (`admin`),
-  // and `there`, the two words that make git act on it by those records.
+  // `there`, the two words that make git act on it by those records, and `st`,
+  // the folder as this lookup saw it (holding checks the move against it).
   // Refused when the folder is a link, or is not this repository's side copy.
+  // A copy an earlier run left held is put back first (see the holding below).
   function sideCopy(gitDir, name) {
     if (!holdBase(false)) refuse('this project has no side copy ' + name);
+    restoreHeld(gitDir, name);
     const folder = path.join(base, name);
     let st = null;
     try { st = fs.lstatSync(folder); } catch (e) { st = null; }
     if (st === null || !st.isDirectory()) refuse('.claude/worktrees/' + name + ' is not a folder of this project (a linked folder is refused)');
     const entry = listed().find(w => realOrNull(w.dir) === folder);
     if (!entry) refuse('.claude/worktrees/' + name + ' is not a side copy of this repository, so it is left alone');
-    let admin = null;
-    let ids = [];
-    try { ids = fs.readdirSync(path.join(gitDir, 'worktrees')); } catch (e) { ids = []; }
-    for (const id of ids) {
-      let pointer = '';
-      try { pointer = fs.readFileSync(path.join(gitDir, 'worktrees', id, 'gitdir'), 'utf8').trim(); } catch (e) { continue; }
-      if (realOrNull(path.dirname(pointer)) === folder) admin = path.join(gitDir, 'worktrees', id);
-    }
+    const admin = adminFor(gitDir, folder);
     if (admin === null) refuse('git holds no records for .claude/worktrees/' + name);
-    return { name, folder, branch: entry.branch, head: entry.head, admin, there: ['--git-dir=' + admin, '--work-tree=' + folder] };
+    return { name, folder, place: folder, st, branch: entry.branch, head: entry.head, admin, there: ['--git-dir=' + admin, '--work-tree=' + folder] };
+  }
+
+  // --- holding a side copy (issue #318) -----------------------------------------
+  // Codex can start a second command while this one runs (measured on 0.172.0),
+  // so a program inside the sandbox could swap a side copy's folder for a link
+  // between the lookup above and git's use of the name, and git would write or
+  // delete wherever the link points. So while a script writes or deletes a side
+  // copy's files, the copy sits at .git/tk-held/<name>, inside git's own folder,
+  // which the sandbox cannot write: it is moved there (a move never follows a
+  // link), the move is checked against the very folder the lookup saw, and
+  // nothing can swap it while it is there. Git's record of where the copy lives
+  // (<admin>/gitdir) follows it, so git's own commands, a `git worktree prune`
+  // typed meanwhile included, find it where it is. An owner file beside it
+  // names the process that holds it: a second script refuses with "busy", and a
+  // run that finds a copy whose holder has ended puts it back first. When this
+  // process ends, by any path, the copy goes back to its place; when something
+  // new sits there, it stays held and the run is refused with the place named.
+  function heldOf(gitDir, name) {
+    const dir = path.join(gitDir, 'tk-held');
+    return { name, dir, held: path.join(dir, name), owner: path.join(dir, name + '.owner'), place: path.join(base, name) };
+  }
+  const pointAt = (admin, folder) => fs.writeFileSync(path.join(admin, 'gitdir'), path.join(folder, '.git') + '\n');
+  const dropOwner = (h) => { try { fs.rmSync(h.owner, { force: true }); } catch (e) { /* gone already */ } };
+  const busy = (name) => '.claude/worktrees/' + name + ' is busy: another of the toolkit\'s scripts is working on it right now. Wait for that command to end, then run this one again';
+  const cannotMove = (name, why) => '.claude/worktrees/' + name + ' could not be moved into git\'s folder while this script works on it (' + why + ')' +
+    (process.platform === 'win32' ? ': on Windows, close any editor window or terminal that sits in the side copy, then run this again' : ': ask the user');
+  // Whether the process an owner file names is still running.
+  function holderRunning(owner) {
+    let pid = null;
+    try { pid = JSON.parse(fs.readFileSync(owner, 'utf8')).pid; } catch (e) { pid = null; }
+    if (!Number.isInteger(pid) || pid <= 0) return false;
+    try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+  }
+  // Run `fn` from inside .claude/worktrees itself, after checking it is the
+  // plain folder holdBase sees (same device and inode, at its real place). Each
+  // move between there and the holding folder names the side copy relative to
+  // it, so a link swapped in for .claude or .claude/worktrees afterwards
+  // changes nothing: the name is looked up in the folder this process is in,
+  // wherever that folder now is, and the sandbox can only have moved it to a
+  // place the sandbox can write anyway. Throws when the folder is not as
+  // checked; the working folder is the project's again afterwards.
+  function fromBase(fn) {
+    holdBase(true);
+    const seen = fs.lstatSync(base);
+    process.chdir(base);
+    try {
+      const here = fs.statSync('.');
+      if (here.dev !== seen.dev || here.ino !== seen.ino || realOrNull('.') !== base) throw Object.assign(new Error('.claude/worktrees changed while it was being read'), { code: 'EMOVED' });
+      return fn();
+    } finally {
+      process.chdir(root);
+    }
+  }
+  // Moves a held copy back to its place and points git's record at it. Returns
+  // null when done or when there is nothing to move (git removed the copy), or
+  // the reason the copy stays held.
+  function release(gitDir, name) {
+    const h = heldOf(gitDir, name);
+    let st = null;
+    try { st = fs.lstatSync(h.held); } catch (e) { st = null; }
+    let why = null;
+    if (st !== null) {
+      const admin = adminFor(gitDir, h.held);
+      try {
+        fromBase(() => fs.renameSync(h.held, name));
+        if (admin) pointAt(admin, h.place);
+      } catch (e) {
+        why = '.claude/worktrees/' + name + ' could not be put back (' + (e.code || e.message) + '): something new sits in its place, so the side copy stays held, unchanged, at .git/tk-held/' + name + ': ask the user';
+      }
+    }
+    dropOwner(h);
+    return why;
+  }
+  // Puts the copy back when this process ends, by any path, unless `settle`,
+  // which the caller runs before it reports success, did so already.
+  function settleOnExit(gitDir, name) {
+    let settled = false;
+    const settle = (atExit) => {
+      if (settled) return;
+      settled = true;
+      const why = release(gitDir, name);
+      if (why === null) return;
+      if (!atExit) refuse(why);
+      console.error(script + ': refused: ' + why);
+      process.exitCode = 2;
+    };
+    process.on('exit', () => settle(true));
+    return () => settle(false);
+  }
+  // This process's claim on the holding place for `name`: the folder made, and
+  // the owner file written only when none is there.
+  function claim(h) {
+    try { fs.mkdirSync(h.dir, { recursive: true }); } catch (e) { refuse(cannotMove(h.name, e.code + ' at .git/tk-held')); }
+    let st = null;
+    try { st = fs.lstatSync(h.dir); } catch (e) { st = null; }
+    if (st === null || !st.isDirectory()) refuse(cannotMove(h.name, '.git/tk-held is not a folder'));
+    try { fs.writeFileSync(h.owner, JSON.stringify({ pid: process.pid }) + '\n', { flag: 'wx' }); } catch (e) { refuse(e.code === 'EEXIST' ? busy(h.name) : cannotMove(h.name, e.code)); }
+  }
+  // A side copy an earlier run left held: refused while that run is still
+  // going, put back when it has ended and the place is free.
+  function restoreHeld(gitDir, name) {
+    const h = heldOf(gitDir, name);
+    let st = null;
+    try { st = fs.lstatSync(h.held); } catch (e) { return; }
+    if (holderRunning(h.owner)) refuse(busy(name));
+    if (!st.isDirectory()) refuse('.git/tk-held/' + name + ' is not a folder, so .claude/worktrees/' + name + ' is left alone: ask the user');
+    let free = false;
+    try { fromBase(() => { try { fs.lstatSync(name); } catch (e) { free = e.code === 'ENOENT'; } }); } catch (e) { free = false; }
+    if (!free) refuse('.claude/worktrees/' + name + ' was left held at .git/tk-held/' + name + ' by a run that stopped, and something new sits in its place, so it is left there: ask the user');
+    const why = release(gitDir, name);
+    if (why !== null) refuse(why);
+  }
+  // Holds the side copy `copy` (from sideCopy) until this process ends or the
+  // returned copy's `settle` runs. The returned copy is the same with its
+  // folder and git words at the holding place; `place` stays its own.
+  function hold(gitDir, copy) {
+    const h = heldOf(gitDir, copy.name);
+    claim(h);
+    let moved = null;
+    try {
+      fromBase(() => {
+        fs.renameSync(copy.name, h.held);
+        try { moved = fs.lstatSync(h.held); } catch (e) { moved = null; }
+      });
+    } catch (e) {
+      dropOwner(h);
+      refuse(cannotMove(copy.name, e.code || e.message));
+    }
+    if (moved === null || !moved.isDirectory() || moved.dev !== copy.st.dev || moved.ino !== copy.st.ino) {
+      try { fromBase(() => fs.renameSync(h.held, copy.name)); } catch (e) { /* named below */ }
+      dropOwner(h);
+      refuse('.claude/worktrees/' + copy.name + ' changed while it was being moved into git\'s folder, so it was put back and left alone: ask the user');
+    }
+    pointAt(copy.admin, h.held);
+    const settle = settleOnExit(gitDir, copy.name);
+    return Object.assign({}, copy, { folder: h.held, there: ['--git-dir=' + copy.admin, '--work-tree=' + h.held], settle });
+  }
+  // The holding place for a side copy about to be made: the caller makes it at
+  // `held`, and it moves to `place` when this process ends or `settle` runs.
+  // A copy an earlier run left held under that name is put back first.
+  function holdNew(gitDir, name) {
+    restoreHeld(gitDir, name);
+    const h = heldOf(gitDir, name);
+    claim(h);
+    const settle = settleOnExit(gitDir, name);
+    return Object.assign({}, h, { settle, admin: () => adminFor(gitDir, h.held) });
   }
 
   // Refused when git would run a program of the project's own choosing on a
@@ -287,13 +447,17 @@ function kit(script, filename) {
     const real = realOrNull(holder);
     if (real === null || !inside(holderRoot, real)) refuse(what + ' is outside ' + place + ', through a linked folder: ' + given);
     const resolved = path.join(real, path.relative(holder, abs));
-    if (gitDirs.concat([path.join(holderRoot, '.git')]).some(g => inside(g, resolved))) refuse(what + ' is inside git\'s own folder: ' + given);
+    // A side copy held inside git's own folder (see the holding above) is
+    // itself inside that folder: its own files are not git's, and the checks
+    // above already keep every path inside the copy.
+    const guarded = gitDirs.filter(g => !inside(g, holderRoot)).concat([path.join(holderRoot, '.git')]);
+    if (guarded.some(g => inside(g, resolved))) refuse(what + ' is inside git\'s own folder: ' + given);
     const rel = path.relative(holderRoot, resolved).split(path.sep).join('/');
     if (rel === '' || rel.startsWith('-')) refuse(what + ' may not start with a dash: ' + given);
     return rel;
   }
 
-  return { root, self, scriptsDir, ENV, refuse, gitFailed, git, ask, out, start, ruleWords, typed, mainFolder, repoFolder, refuseHooks, base, holdBase, listed, sideCopy, refuseTreeDrivers, changedPaths, refuseWorkDrivers, refuseFolderDrivers, lockedChanges, few, heldPath, originForFetch, NO_PROGRAM_TRANSPORT };
+  return { root, self, scriptsDir, ENV, refuse, gitFailed, git, ask, out, start, ruleWords, typed, mainFolder, repoFolder, refuseHooks, base, holdBase, listed, adminFor, sideCopy, hold, holdNew, refuseTreeDrivers, changedPaths, refuseWorkDrivers, refuseFolderDrivers, lockedChanges, few, heldPath, originForFetch, NO_PROGRAM_TRANSPORT };
 }
 
 module.exports = { kit };

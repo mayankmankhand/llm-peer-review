@@ -438,6 +438,57 @@ console.log('\nthe landing script');
     refused(run(root, ['paint'])), show(none) + ' / ' + show(printed).slice(0, 200));
 }
 
+// Issue #318: the script holds a side copy in git's own folder while it works
+// on it, so a link swapped in at the side copy's name gets nowhere. A stand-in
+// git (scripts/standin-git.js) records every call and, at the call that
+// writes, swaps the name for a link to an outside folder, as a program left
+// running inside the sandbox could. Each case first requires the stand-in's
+// record, so a script that never started it cannot pass.
+const { standinGit } = require('./standin-git.js');
+const heldAt = (root, name) => path.join(root, '.git', 'tk-held', name);
+// Done (a merge stopped on conflicts included), or refused with the side copy
+// named as held: either way, nothing outside.
+const doneOrHeld = (r, root, name) => r.status === 0 || (refused(r, /held/) && fs.existsSync(heldAt(root, name)));
+{
+  const tries = [
+    ['merge-main', { mainMoves: true }, null, ['merge-main', 'worktree-1'], 'merge'],
+    ['take', { mainMoves: 'conflict' }, ['merge-main', 'worktree-1'], ['take', 'worktree-1', 'ours', 'a.txt'], 'checkout'],
+    ['abort-merge', { mainMoves: 'conflict' }, ['merge-main', 'worktree-1'], ['abort-merge', 'worktree-1'], 'merge --abort'],
+  ].map(([label, how, first, args, trigger]) => {
+    const { root, side } = makeProject(how);
+    const ready = first ? run(root, first) : null;
+    const outside = tmpDir('land-outside-');
+    const s = standinGit({ trigger, target: side, outside });
+    const r = run(root, args, { env: s.env(BASE_ENV) });
+    const ok = s.calls().length > 0 && s.swapped() && fs.readdirSync(outside).length === 0 && doneOrHeld(r, root, 'worktree-1');
+    return { label, ok, detail: label + ': ' + (ready ? 'first ' + show(ready) + ', ' : '') + show(r) + ', outside holds ' + JSON.stringify(fs.readdirSync(outside)) + ', swapped ' + s.swapped() };
+  });
+  check('318: merge-main, take and abort-merge write nothing outside when the side copy is swapped for a link before git runs',
+    tries.every(t => t.ok), tries.filter(t => !t.ok).map(t => t.detail).join(' | '));
+}
+{
+  const { root } = makeProject();
+  git(root, ['branch', 'spare']);
+  const outside = tmpDir('land-outside-');
+  const s = standinGit({ trigger: 'worktree add', target: path.join(root, '.claude', 'worktrees', 'merge-7'), outside });
+  const r = run(root, ['temp-copy', '7', 'spare'], { env: s.env(BASE_ENV) });
+  check('318: temp-copy writes nothing outside when the new folder is swapped for a link before git runs',
+    s.calls().length > 0 && s.swapped() && fs.readdirSync(outside).length === 0 && doneOrHeld(r, root, 'merge-7'),
+    show(r) + ' / outside holds ' + JSON.stringify(fs.readdirSync(outside)));
+}
+{
+  const { root } = makeProject();
+  git(root, ['branch', 'spare']);
+  const made = run(root, ['temp-copy', '7', 'spare']);
+  const folder = path.join(root, '.claude', 'worktrees', 'merge-7');
+  const s = standinGit({});
+  const r = run(root, ['drop-temp', '7'], { env: s.env(BASE_ENV) });
+  const named = s.calls().filter(c => c.cwd === folder || c.words.includes(folder));
+  check('318: drop-temp hands git only the held folder',
+    made.status === 0 && s.calls().length > 0 && r.status === 0 && named.length === 0 && !fs.existsSync(folder) && !fs.existsSync(heldAt(root, 'merge-7')),
+    show(made) + ' / ' + show(r) + ' / ' + named.map(c => c.cwd + ' : ' + c.words).join(' | '));
+}
+
 console.log('');
 if (failures.length === 0) { console.log(passed + ' checks passed.\n'); process.exit(0); }
 console.log(failures.length + ' FAILED, ' + passed + ' passed:');

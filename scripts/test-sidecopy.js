@@ -258,6 +258,76 @@ console.log('\nthe side-copy script');
     show(pruned) + ' / listed before ' + listedBefore + ', after ' + listedAfter);
 }
 
+// 9. Issue #318: the script holds a side copy in git's own folder while it
+//    works on it, so a link swapped in at the side copy's name gets nowhere. A
+//    stand-in git (scripts/standin-git.js) records every call and, at the call
+//    that writes, swaps the name for a link to an outside folder, as a program
+//    left running inside the sandbox could. Each case first requires the
+//    stand-in's record, so a script that never started it cannot pass.
+const { standinGit } = require('./standin-git.js');
+const heldAt = (root, name) => path.join(root, '.git', 'tk-held', name);
+// Done, or refused with the side copy named as held: either way, nothing outside.
+const doneOrHeld = (r, root, name) => r.status === 0 || (refused(r, /held/) && fs.existsSync(heldAt(root, name)));
+{
+  const root = makeProject();
+  const outside = tmpDir('sidecopy-outside-');
+  const s = standinGit({ trigger: 'worktree add', target: path.join(root, '.claude', 'worktrees', 'worktree-1'), outside });
+  const r = run(root, ['add', '1'], { env: s.env(BASE_ENV) });
+  check('318: add writes nothing outside when the new folder is swapped for a link before git runs',
+    s.calls().length > 0 && s.swapped() && fs.readdirSync(outside).length === 0 && doneOrHeld(r, root, 'worktree-1'),
+    show(r) + ' / outside holds ' + JSON.stringify(fs.readdirSync(outside)) + ' / ' + s.calls().length + ' git calls');
+}
+{
+  const root = makeProject();
+  run(root, ['add', '1']);
+  const folder = path.join(root, '.claude', 'worktrees', 'worktree-1');
+  const s = standinGit({});
+  const r = run(root, ['remove', 'worktree-1'], { env: s.env(BASE_ENV) });
+  const named = s.calls().filter(c => c.cwd === folder || c.words.includes(folder));
+  check('318: remove hands git only the held folder',
+    s.calls().length > 0 && r.status === 0 && named.length === 0 && !fs.existsSync(folder) && !fs.existsSync(heldAt(root, 'worktree-1')) && sideCopies(root) === 0,
+    show(r) + ' / ' + named.map(c => c.cwd + ' : ' + c.words).join(' | '));
+}
+// A side copy another run is holding: its owner file names a process that is
+// still running (this suite's own), so the copy is left exactly where it is.
+{
+  const root = makeProject();
+  run(root, ['add', '1']);
+  const folder = path.join(root, '.claude', 'worktrees', 'worktree-1');
+  fs.mkdirSync(path.join(root, '.git', 'tk-held'), { recursive: true });
+  fs.renameSync(folder, heldAt(root, 'worktree-1'));
+  fs.writeFileSync(heldAt(root, 'worktree-1') + '.owner', JSON.stringify({ pid: process.pid }) + '\n');
+  const r = run(root, ['remove', 'worktree-1']);
+  check('318: a second script leaves alone a side copy that a running script holds',
+    refused(r, /busy/) && fs.existsSync(path.join(heldAt(root, 'worktree-1'), 'a.txt')) && !fs.existsSync(folder), show(r));
+}
+// A run that stopped while it held a side copy: its process is gone, so the
+// next run puts the copy back first, then does its own work.
+{
+  const root = makeProject();
+  run(root, ['add', '1']);
+  const folder = path.join(root, '.claude', 'worktrees', 'worktree-1');
+  fs.mkdirSync(path.join(root, '.git', 'tk-held'), { recursive: true });
+  fs.renameSync(folder, heldAt(root, 'worktree-1'));
+  const gone = spawnSync(process.execPath, ['-e', '']).pid;
+  fs.writeFileSync(heldAt(root, 'worktree-1') + '.owner', JSON.stringify({ pid: gone }) + '\n');
+  const r = run(root, ['rename', '1', 'worktree-318-held']);
+  check('318: a side copy left held by a stopped run is put back by the next run',
+    r.status === 0 && exists(folder, 'a.txt') && !fs.existsSync(heldAt(root, 'worktree-1')) && !fs.existsSync(heldAt(root, 'worktree-1') + '.owner') &&
+    git(folder, ['rev-parse', '--abbrev-ref', 'HEAD']).out === 'worktree-318-held' && sideCopies(root) === 1, show(r));
+}
+// The holding folder cannot be made (a file sits where it goes), as when a
+// program on Windows has the side copy open: the side copy stays where it is.
+{
+  const root = makeProject();
+  run(root, ['add', '1']);
+  fs.rmSync(path.join(root, '.git', 'tk-held'), { recursive: true, force: true });
+  write(root, '.git/tk-held', 'in the way\n');
+  const r = run(root, ['remove', 'worktree-1']);
+  check('318: a side copy that cannot be moved is left in place and the action refuses',
+    refused(r, /could not be moved/) && exists(root, '.claude/worktrees/worktree-1/a.txt') && sideCopies(root) === 1, show(r));
+}
+
 console.log('');
 if (failures.length === 0) { console.log(passed + ' checks passed.\n'); process.exit(0); }
 console.log(failures.length + ' FAILED, ' + passed + ' passed:');

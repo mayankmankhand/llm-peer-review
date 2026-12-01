@@ -222,6 +222,9 @@ function main() {
   k.refuseHooks(COMMIT_HOOKS, 'save this checkpoint');
 
   gitDirs = [gitDir];
+  // The side copy an undo writes in, held inside git's own folder until the
+  // undo ends (issue #318); null for a save, which writes only git's folder.
+  let heldCopy = null;
   if (sideFolder !== null) {
     // Only a folder git itself lists as this repository's side copy, directly
     // under .claude/worktrees/ and reached through no link. From here on git
@@ -229,7 +232,11 @@ function main() {
     // copy, which the agent can rewrite, is never trusted.
     const name = path.relative(path.join(root, '.claude', 'worktrees'), path.resolve(root, sideFolder));
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/.test(name)) refuse('--in takes a side copy of this project, a folder directly under .claude/worktrees/: ' + sideFolder);
-    const copy = k.sideCopy(gitDir, name);
+    let copy = k.sideCopy(gitDir, name);
+    // An undo writes the side copy's files, so the copy is held inside git's
+    // own folder while it runs, where a link swapped in at its name cannot
+    // reach. A save only reads them, and the sandbox can read the whole disk.
+    if (action === 'undo') copy = heldCopy = k.hold(gitDir, copy);
     work = copy.folder;
     there = copy.there;
     gitDirs = [gitDir, copy.admin];
@@ -330,7 +337,9 @@ function main() {
     git(['revert', '--abort']);
     gitFailed('git could not undo ' + given + ' cleanly, so nothing was changed (a later checkpoint changed the same lines, or files in the tree are in the way); ask the user', revert);
   }
-  console.log('checkpoint undone: ' + commit + ' by ' + out(git(['rev-parse', 'HEAD'])));
+  const by = out(git(['rev-parse', 'HEAD']));
+  if (heldCopy !== null) heldCopy.settle();
+  console.log('checkpoint undone: ' + commit + ' by ' + by);
   process.exit(0);
 }
 
