@@ -727,7 +727,7 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
       && t.includes('Every other call on the network still asks. This is for Codex only.'),
     // Measured in the sandbox: `merge-check.js --pr <n>` cannot reach the host there, and `--pr-body <file>` works.
     savedPr: t.includes('Where a skill runs `merge-check.js` with `--pr <n>`, run `pr <n>` first, save what it prints to a file, and pass `--pr-body <file>` in place of `--pr <n>`')
-      && t.includes('In place of `merge-check.js --wait`, run `pr <n>` again until it shows the pull request can merge at the pushed head.'),
+      && t.includes('In place of `merge-check.js --wait`, run `pr <n>` again, a few seconds apart for at most ninety seconds, until it shows the pull request can merge at the pushed head. Stop at once when it shows the pull request is no longer open, and when the ninety seconds pass, tell the user it is not ready.'),
   } : {
     withheld: state === 'withheld',
     noScript: !has('tk/scripts/host-read.js') && !has(rulesRel),
