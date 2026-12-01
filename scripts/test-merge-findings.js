@@ -1807,6 +1807,38 @@ console.log('\n11. --verify writes the recheck rows, the verify shards and the l
     rCut.stderr.slice(0, 200) + ' moved: ' + cutMoved + ', fixed: ' + cutFixed + ', row: ' + JSON.stringify((readJson(path.join(outCut, 'recheck-1.json')) || [])[0] || {}).slice(0, 200));
 }
 
+// Issue #319: a finding whose "missing" proof failed goes on to the double-check
+// labelled, with the lines its check found, read from the runner's
+// results.json row (absence: true, found), so the skeptic first judges whether
+// that text is about the claim. A finding whose proof passed carries no label.
+{
+  const missing = { severity: 'warn', specialist: 'code', file: { relPath: 'docs/a.md', line: 3 }, what: 'Should fix. The guide never says what happens to the cut point when a branch is renamed.',
+    fix: 'One sentence. Five minutes, or leave the gap.', key: 'docs/a.md:cut-point-on-rename', receipt: { check: "grep -n 'renames' docs/a.md", expect: { noMatch: 'renames.*branch' } } };
+  const plain = { severity: 'warn', specialist: 'code', file: { relPath: 'docs/b.md', line: 1 }, what: 'Should fix. The other guide repeats its heading.',
+    fix: 'Drop it. One minute, or keep the echo.', key: 'docs/b.md:heading-repeats', receipt: { check: 'sed -n 1p docs/b.md', expect: { match: 'heading' } } };
+  const file = jsonl([missing, plain]);
+  const receipts = path.join(sandbox, 'receipts-319');
+  fs.mkdirSync(receipts);
+  const foundLine = '3:When a reviewer renames a file, git shows a delete and an add, and the branch keeps its name.';
+  fs.writeFileSync(path.join(receipts, 'code-1.txt'), foundLine + '\nexit 0\n');
+  fs.writeFileSync(path.join(receipts, 'code-2.txt'), '# heading\nexit 0\n');
+  fs.writeFileSync(path.join(receipts, 'results.json'), JSON.stringify({ checks: [
+    { id: 'code-1', verdict: 'fail', exit: 0, absence: true, found: [foundLine] },
+    { id: 'code-2', verdict: 'pass', exit: 0 }] }) + '\n');
+  const out = path.join(sandbox, 'shards-319');
+  fs.mkdirSync(out);
+  const r = run(['--shards', file, '--receipts', receipts, '--out', out]);
+  let text = '';
+  try { text = fs.readdirSync(out).map((f) => fs.readFileSync(path.join(out, f), 'utf8')).join('\n'); } catch (e) { text = ''; }
+  // Each finding's section, found by its own words.
+  const sectionWith = (words) => (text.split(/^===== R\d+ =====$/m).find((s) => s.includes(words)) || '').split(/^===== end R\d+ =====$/m)[0];
+  const labelled = sectionWith('cut point');
+  const unlabelled = sectionWith('repeats its heading');
+  check('319: a shard labels a finding whose missing proof found text, with the lines it found',
+    r.status === 0 && /found by a check that looks for nothing/.test(labelled) && labelled.includes('Found: ' + foundLine) && unlabelled !== '' && !/found by a check that looks for nothing/.test(unlabelled),
+    r.stderr + ' / labelled: ' + labelled.slice(0, 300) + ' / unlabelled: ' + unlabelled.slice(0, 200));
+}
+
 fs.rmSync(sandbox, { recursive: true, force: true });
 console.log('');
 if (failures.length === 0) { console.log(passed + ' checks passed.\n'); process.exit(0); }

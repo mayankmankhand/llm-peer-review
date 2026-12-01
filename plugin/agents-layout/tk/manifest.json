@@ -689,7 +689,7 @@
     "tk/scripts/merge-findings.js": {
       "path": ".agents/tk/scripts/merge-findings.js",
       "tool": "all",
-      "sha256": "5e19226bbf1baf7379caf4bb46dd94a1a316faa1d545d7cc3edc90e17098df28"
+      "sha256": "ab846ba17796f2d4b1979bde59679494bb8fb2f2b6f979488c6a70a1472940d1"
     },
     "tk/scripts/open-artifact.sh": {
       "path": ".agents/tk/scripts/open-artifact.sh",

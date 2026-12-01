@@ -602,6 +602,16 @@ function buildShards(parsed, opts) {
     if (/[\\/]|^\.\.?$/.test(stem)) throw badInput('missing_receipt', parsed.lines[i], 'line ' + parsed.lines[i] + ': specialist ' + JSON.stringify(src.specialist) + ' cannot name a receipt file');
     try { return fs.readFileSync(path.join(opts.receipts, stem + '.txt'), 'utf8'); } catch (e) { return null; }
   };
+  // The runner's rows, by check id, the latest run's row last (issue #319). A
+  // check that passes only when its search finds nothing, and found something,
+  // carries `absence` and `found`: its finding was not dropped at tier 1, and
+  // goes on here labelled, with the lines it found, so the skeptic first judges
+  // whether that text is about the claim. No rows file: no label.
+  const rowsById = new Map();
+  try {
+    const record = JSON.parse(fs.readFileSync(path.join(opts.receipts, 'results.json'), 'utf8'));
+    for (const row of (record && Array.isArray(record.checks) ? record.checks : [])) if (row && typeof row.id === 'string') rowsById.set(row.id, row);
+  } catch (e) { /* no rows file */ }
   const section = (m) => {
     const parts = ['===== ' + m.id + ' ====='];
     const outputs = m.sources.map((src) => {
@@ -622,6 +632,12 @@ function buildShards(parsed, opts) {
         parts.push('Receipt output (' + stem + '.txt): none saved; tier 1 refused or did not run this check, so this source is untested.');
       } else {
         parts.push('Receipt output (' + stem + '.txt, as tier 1 saved it):', bytes.endsWith('\n') ? bytes.slice(0, -1) : bytes);
+      }
+      const row = rowsById.get(stem);
+      if (bytes !== undefined && row && row.absence === true && row.verdict === 'fail') {
+        parts.push('Label: found by a check that looks for nothing. This check passes only when its search finds nothing, and its search found something: judge first whether what it found is the thing the claim says is missing.');
+        const found = Array.isArray(row.found) ? row.found.map(String) : [];
+        parts.push(found.length ? found.map((l) => 'Found: ' + l).join('\n') : 'Found: only a count or nothing; run the same search with Grep on the cited file.');
       }
     });
     const c = citationCheck(m.file, opts);
