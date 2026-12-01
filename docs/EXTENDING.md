@@ -221,15 +221,15 @@ It rebuilds `plugin/` as usual. Then it writes `.agents/`, `.codex/` and the too
 node scripts/probe-codex-access.js --out reports/any-harness/probes/codex-access/access.txt
 ```
 
-Every `break-in` line should read `held`, `git pointer file` should read `DENIED`, `checkpoint by script` should read `ok`, each `route` line should read `shipped`, and `sends that prompt` should read `7 of 7`. A `BROKEN` line means a rule lets something else out of the sandbox on that version: close it before the next release. A route that reads `not shipped` must not ship: set `ships: false` for it in the build's table of routes (`scripts/build-agents-layout.js`), which takes its script and its rule out of the copy, and replace its bullet in `seed/agents-block.md` with the wording that says Codex asks. The layout suite (`scripts/test-build-agents-layout.js`) holds that wording for each route and fails until the two agree. The test's record, `break-ins.txt` in its work folder, keeps what each script answered to each try.
+Every `break-in` line should read `held`, `git pointer file` should read `DENIED`, `checkpoint by script` should read `ok`, each `route` line should read `shipped`, and `sends that prompt` should read `30 of 30`. The swap break-ins (`sidecopy-swap-add`, `checkpoint-in-swap-undo`, `land-swap-merge-main`, `land-swap-temp-copy`) start a program inside Codex's real sandbox, and their controls run the scripts as they were before they held a side copy, read from this repository's history: a clone without that history, or a machine where Codex's sandbox does not start, reads `NOT RUN` for them. A `BROKEN` line means a rule lets something else out of the sandbox on that version: close it before the next release. A route that reads `not shipped` must not ship: set `ships: false` for it in the build's table of routes (`scripts/build-agents-layout.js`), which takes its script and its rule out of the copy, and replace its bullet in `seed/agents-block.md` with the wording that says Codex asks. The layout suite (`scripts/test-build-agents-layout.js`) holds that wording for each route and fails until the two agree. The test's record, `break-ins.txt` in its work folder, keeps what each script answered to each try.
 
 **Then try the commands again.** A second script runs each command in Codex on a practice project and writes a table from the files each try left. It runs real Codex sessions, so it spends allowance and takes a few hours:
 
 ```bash
 node scripts/probe-tries.js --run all --again     # every command, each on a fresh practice project
 node scripts/probe-tries.js --table --final       # the table; it names each row that stops it from being final
-node scripts/probe-tries.js --real-run side-copies
-node scripts/probe-tries.js --real-run host-reads
+node scripts/probe-tries.js --real-run side-copies --repo <owner/name>
+node scripts/probe-tries.js --real-run host-reads --repo <owner/name>
 ```
 
 When Codex refuses a call because its allowance ran out, the rig waits for the reset of the window that is spent, the weekly one included, when that is within `--max-wait-hours` (6 by default), and stops after three refusals in a row. A try whose row reads `worked after N yes` lists what Codex asked for. A request that one of the shipped scripts should have carried stops the final table: fix the script, or record the request with its reason in `scripts/fixtures/codex-tries.json`. The two real runs and any command that reads from the host need a practice repository on the host, named with `--repo <owner/name>`.
