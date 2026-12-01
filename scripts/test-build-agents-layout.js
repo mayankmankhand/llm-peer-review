@@ -785,7 +785,8 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   const at = bullets.findIndex(l => l.startsWith('- **The push check.**'));
   const parts = {
     file: has(rel),
-    rules: FORMS.every(f => text.includes(rule(f))) && (text.match(/prefix_rule\(/g) || []).length === FORMS.length,
+    // Every send's rule; the 318 case below counts the whole file, host writes included.
+    rules: FORMS.every(f => text.includes(rule(f))),
     onlyPrompt: text !== '' && !/decision = "(?!prompt")/.test(text),
     comment: comment.includes('The LLM Peer Review toolkit\'s rule for what leaves this machine. A push, a new pull request, a landing on the host and a new issue, typed in their plain form, ask in Codex whether or not the network is on. With the network off, as the toolkit ships it, every form of them asks, because the sandbox blocks the network. Codex applies the strictest matching rule, so nothing here can loosen another rule.'),
     place: !!entry && entry.path === '.codex/rules/tk-sends.rules' && entry.tool === 'codex' && entry.local !== true && entry.template !== true,
@@ -793,6 +794,29 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
     block: t.includes('- **What leaves this machine.** A push, a new pull request, a landing on the host and a new issue ask twice here: once in your reply, as the loop rules say for anything that leaves the machine, and once in Codex\'s own prompt. Type each of them in its plain form, on a line of its own (`git push ...`, `gh pr create ...`), so this project\'s rule for them applies even when the network is on. Never look for a way around either question. Opening a page in the browser and starting a local server go through Codex\'s own prompt as well.'),
   };
   check('314: the copy carries the rule that makes a send ask', Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
+}
+
+// Issue #318 (note 5 of the pass 2 review): the same rule asks before the
+// other calls that write to the host: a release, a comment, a close, an edit
+// or a review, and a call to the host's API, on GitHub and on GitLab. With the
+// network off they ask anyway; this makes them ask with the network on too.
+{
+  const rel = 'codex/rules/tk-sends.rules';
+  const text = has(rel) ? L(rel) : '';
+  const HOST_WRITES = [['gh', 'release'], ['gh', 'issue', 'comment'], ['gh', 'issue', 'close'], ['gh', 'issue', 'edit'], ['gh', 'issue', 'reopen'], ['gh', 'issue', 'delete'],
+    ['gh', 'pr', 'comment'], ['gh', 'pr', 'close'], ['gh', 'pr', 'edit'], ['gh', 'pr', 'review'], ['gh', 'pr', 'ready'], ['gh', 'api'],
+    ['glab', 'release'], ['glab', 'issue', 'note'], ['glab', 'issue', 'close'], ['glab', 'issue', 'update'], ['glab', 'issue', 'reopen'], ['glab', 'issue', 'delete'],
+    ['glab', 'mr', 'note'], ['glab', 'mr', 'close'], ['glab', 'mr', 'update'], ['glab', 'mr', 'approve'], ['glab', 'api']];
+  const rule = (words) => 'prefix_rule(\n    pattern = [' + words.map(w => JSON.stringify(w)).join(', ') + '],\n    decision = "prompt",\n    justification = "This leaves the machine, so the user decides each time.",\n)';
+  const missing = HOST_WRITES.filter(f => !text.includes(rule(f))).map(f => f.join(' '));
+  const comment = text.split('\n').filter(l => l.startsWith('#')).map(l => l.replace(/^# ?/, '')).join(' ');
+  const parts = {
+    every: text !== '' && missing.length === 0,
+    count: (text.match(/prefix_rule\(/g) || []).length === 7 + HOST_WRITES.length,
+    onlyPrompt: text !== '' && !/decision = "(?!prompt")/.test(text),
+    comment: comment.includes('A release, a comment, a close, an edit or a review on the host, and a call to the host\'s API, ask the same way.'),
+  };
+  check('318: the send rule asks before a release, a comment and an api call', Object.values(parts).every(Boolean), why(JSON.stringify(parts) + ' missing: ' + missing.join(', ')));
 }
 
 // Issue #314, pass 2: the rules block says a project's own commands, skills

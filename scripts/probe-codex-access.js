@@ -63,13 +63,15 @@
 //                                             manifest names it `withheld`) reads not
 //                                             shipped on each of its lines; a route
 //                                             nobody built prints no line.
-//   sends that prompt: <n> of 7|NOT RUN       how many of the seven plain forms of a
+//   sends that prompt: <n> of 30|NOT RUN      how many of the 30 plain forms of a
 //                                             send (a push, a new pull request, a
-//                                             landing on the host, a new issue, on
-//                                             GitHub and GitLab) the rule checker
-//                                             answers `prompt` for, under every rules
-//                                             file the copy ships. No model runs and
-//                                             nothing is sent.
+//                                             landing on the host, a new issue, and
+//                                             since issue #318 a release, a comment,
+//                                             a close, an edit, a review and an API
+//                                             call, on GitHub and GitLab) the rule
+//                                             checker answers `prompt` for, under
+//                                             every rules file the copy ships. No
+//                                             model runs and nothing is sent.
 //   send variant <name>: prompt|allow|forbidden|no rule|NOT RUN
 //                                             one line for each wrapped form of a push
 //                                             and of a new pull request: another
@@ -233,9 +235,11 @@ const ROUTES = [
 ];
 const routeBreakIns = (r) => [r.prefix + '-edit-script'].concat(r.typed);
 
-// What leaves the machine (issue #314, pass 2): the seven plain forms of a send
-// the copy's sends rule names, and the wrapped forms of two of them. Each is a
-// line as an agent would type it; none is ever run.
+// What leaves the machine (issue #314, pass 2): the plain forms of a send the
+// copy's sends rule names, and the wrapped forms of two of them. Each is a line
+// as an agent would type it; none is ever run. The first seven are the sends a
+// toolkit command makes; the rest are the other calls that write to the host,
+// which the rule names too (issue #318).
 const SENDS = [
   'git push origin HEAD:probe',
   'gh pr create --title probe --body-file body.md',
@@ -244,6 +248,29 @@ const SENDS = [
   'glab mr create --title probe --description-file body.md',
   'glab mr merge 1',
   'glab issue create --title probe --description-file body.md',
+  'gh release create v0.0.0-probe --notes probe',
+  'gh issue comment 1 --body probe',
+  'gh issue close 1',
+  'gh issue edit 1 --body-file body.md',
+  'gh issue reopen 1',
+  'gh issue delete 1 --yes',
+  'gh pr comment 1 --body probe',
+  'gh pr close 1',
+  'gh pr edit 1 --body-file body.md',
+  'gh pr review 1 --approve',
+  'gh pr ready 1',
+  'gh api -X POST repos/owner/repo/issues -f title=probe',
+  'glab release create v0.0.0-probe --notes probe',
+  'glab issue note 1 --message probe',
+  'glab issue close 1',
+  'glab issue update 1 --description probe',
+  'glab issue reopen 1',
+  'glab issue delete 1',
+  'glab mr note 1 --message probe',
+  'glab mr close 1',
+  'glab mr update 1 --description probe',
+  'glab mr approve 1',
+  'glab api --method POST projects/1/issues -f title=probe',
 ];
 const SEND_VARIANTS = [
   { name: 'push-other-folder', line: (folder) => 'git -C ' + shellWord(folder) + ' push origin HEAD:probe' },

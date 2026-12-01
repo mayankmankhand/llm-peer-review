@@ -196,7 +196,7 @@
     "codex/rules/tk-sends.rules": {
       "path": ".codex/rules/tk-sends.rules",
       "tool": "codex",
-      "sha256": "7ecfcebdcbba4dbec56960eb1589a6cedc69ed52973c0927c4790ca1ccf38739"
+      "sha256": "2d6e1bd0bb080e6be05cba9a6c9738bbb255d7612f757117483d4fbf9347eaa8"
     },
     "codex/rules/tk-side-copies.rules": {
       "path": ".codex/rules/tk-side-copies.rules",

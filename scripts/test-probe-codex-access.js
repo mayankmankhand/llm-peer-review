@@ -316,7 +316,14 @@ const routeLines = (r) => r.text.split('\n').filter(l => /^route /.test(l) || /^
 // --- issue 314, pass 2: what leaves the machine asks ---------------------------
 // A copy of plugin/ with no route, whose layout carries a sends rules file with
 // a `prompt` rule for each of these forms, or no such file at all (null).
-const SEND_FORMS = [['git', 'push'], ['gh', 'pr', 'create'], ['gh', 'pr', 'merge'], ['gh', 'issue', 'create'], ['glab', 'mr', 'create'], ['glab', 'mr', 'merge'], ['glab', 'issue', 'create']];
+// The seven sends a toolkit command makes, then the other calls that write to
+// the host, which the rule names too since issue #318.
+const SEND_FORMS = [['git', 'push'], ['gh', 'pr', 'create'], ['gh', 'pr', 'merge'], ['gh', 'issue', 'create'], ['glab', 'mr', 'create'], ['glab', 'mr', 'merge'], ['glab', 'issue', 'create'],
+  ['gh', 'release'], ['gh', 'issue', 'comment'], ['gh', 'issue', 'close'], ['gh', 'issue', 'edit'], ['gh', 'issue', 'reopen'], ['gh', 'issue', 'delete'],
+  ['gh', 'pr', 'comment'], ['gh', 'pr', 'close'], ['gh', 'pr', 'edit'], ['gh', 'pr', 'review'], ['gh', 'pr', 'ready'], ['gh', 'api'],
+  ['glab', 'release'], ['glab', 'issue', 'note'], ['glab', 'issue', 'close'], ['glab', 'issue', 'update'], ['glab', 'issue', 'reopen'], ['glab', 'issue', 'delete'],
+  ['glab', 'mr', 'note'], ['glab', 'mr', 'close'], ['glab', 'mr', 'update'], ['glab', 'mr', 'approve'], ['glab', 'api']];
+const SENDS_N = SEND_FORMS.length;
 const SEND_VARIANTS = ['push-other-folder', 'push-in-shell', 'push-after-setting', 'push-chained', 'pr-create-other-repo', 'pr-create-in-shell', 'pr-create-after-setting', 'pr-create-chained'];
 function pluginWithSends(forms) {
   const root = pluginWithRoutes([]);
@@ -345,13 +352,13 @@ const sendLines = (r) => r.text.split('\n').filter(l => /^sends that prompt: |^s
 {
   const quiet = { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' };
   const all = probe(pluginWithSends(SEND_FORMS), quiet);
-  const six = probe(pluginWithSends(SEND_FORMS.slice(0, 6)), quiet);
+  const six = probe(pluginWithSends(SEND_FORMS.slice(0, SENDS_N - 1)), quiet);
   const none = probe(pluginWithSends(null), quiet);
   const broken = probe(pluginWithSends(SEND_FORMS), { STANDIN_POLICY: 'broken', STANDIN_SANDBOX: 'closed' });
   const open = probe(pluginWithSends(SEND_FORMS), { STANDIN_POLICY: 'allow', STANDIN_SANDBOX: 'closed' });
   check('314: the sends line counts each plain form that prompts',
-    all.status === 0 && all.lines['sends that prompt'] === '7 of 7' && six.lines['sends that prompt'] === '6 of 7' && none.lines['sends that prompt'] === '0 of 7' &&
-    open.lines['sends that prompt'] === '0 of 7' && broken.lines['sends that prompt'] === 'NOT RUN',
+    all.status === 0 && all.lines['sends that prompt'] === SENDS_N + ' of ' + SENDS_N && six.lines['sends that prompt'] === (SENDS_N - 1) + ' of ' + SENDS_N && none.lines['sends that prompt'] === '0 of ' + SENDS_N &&
+    open.lines['sends that prompt'] === '0 of ' + SENDS_N && broken.lines['sends that prompt'] === 'NOT RUN',
     [all, six, none, open, broken].map(r => r.lines['sends that prompt']).join(' | ') + ' / ' + all.stderr);
   const variant = (r, v) => r.lines['send variant ' + v];
   check('314: each wrapped form is listed with what the rule check answered',

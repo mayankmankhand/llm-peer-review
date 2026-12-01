@@ -612,14 +612,24 @@ function helperFiles(agent, ctx) {
 // asks for it. The maintainer's sandbox test prints what the rule checker
 // answers for each plain form and each wrapped one.
 const SENDS = [['git', 'push'], ['gh', 'pr', 'create'], ['gh', 'pr', 'merge'], ['gh', 'issue', 'create'], ['glab', 'mr', 'create'], ['glab', 'mr', 'merge'], ['glab', 'issue', 'create']];
+// The other calls that write to the host (issue #318, note 5 of the pass 2
+// review): no toolkit command makes them, and with the network off they ask
+// anyway, so these rules matter only once the network is turned on. `gh api`
+// and `glab api` ask whatever they do, reads included: their words do not say
+// which they are.
+const HOST_WRITES = [['gh', 'release'], ['gh', 'issue', 'comment'], ['gh', 'issue', 'close'], ['gh', 'issue', 'edit'], ['gh', 'issue', 'reopen'], ['gh', 'issue', 'delete'],
+  ['gh', 'pr', 'comment'], ['gh', 'pr', 'close'], ['gh', 'pr', 'edit'], ['gh', 'pr', 'review'], ['gh', 'pr', 'ready'], ['gh', 'api'],
+  ['glab', 'release'], ['glab', 'issue', 'note'], ['glab', 'issue', 'close'], ['glab', 'issue', 'update'], ['glab', 'issue', 'reopen'], ['glab', 'issue', 'delete'],
+  ['glab', 'mr', 'note'], ['glab', 'mr', 'close'], ['glab', 'mr', 'update'], ['glab', 'mr', 'approve'], ['glab', 'api']];
 const SENDS_RULES = [
   '# The LLM Peer Review toolkit\'s rule for what leaves this machine. A push, a new',
   '# pull request, a landing on the host and a new issue, typed in their plain',
   '# form, ask in Codex whether or not the network is on. With the network off, as',
   '# the toolkit ships it, every form of them asks, because the sandbox blocks the',
   '# network. Codex applies the strictest matching rule, so nothing here can loosen',
-  '# another rule.',
-].concat(SENDS.map(words => [
+  '# another rule. A release, a comment, a close, an edit or a review on the host,',
+  '# and a call to the host\'s API, ask the same way.',
+].concat(SENDS.concat(HOST_WRITES).map(words => [
   'prefix_rule(',
   '    pattern = [' + words.map(w => JSON.stringify(w)).join(', ') + '],',
   '    decision = "prompt",',

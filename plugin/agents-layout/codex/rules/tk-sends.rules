@@ -3,7 +3,8 @@
 # form, ask in Codex whether or not the network is on. With the network off, as
 # the toolkit ships it, every form of them asks, because the sandbox blocks the
 # network. Codex applies the strictest matching rule, so nothing here can loosen
-# another rule.
+# another rule. A release, a comment, a close, an edit or a review on the host,
+# and a call to the host's API, ask the same way.
 prefix_rule(
     pattern = ["git", "push"],
     decision = "prompt",
@@ -36,6 +37,121 @@ prefix_rule(
 )
 prefix_rule(
     pattern = ["glab", "issue", "create"],
+    decision = "prompt",
+    justification = "This leaves the machine, so the user decides each time.",
+)
+prefix_rule(
+    pattern = ["gh", "release"],
+    decision = "prompt",
+    justification = "This leaves the machine, so the user decides each time.",
+)
+prefix_rule(
+    pattern = ["gh", "issue", "comment"],
+    decision = "prompt",
+    justification = "This leaves the machine, so the user decides each time.",
+)
+prefix_rule(
+    pattern = ["gh", "issue", "close"],
+    decision = "prompt",
+    justification = "This leaves the machine, so the user decides each time.",
+)
+prefix_rule(
+    pattern = ["gh", "issue", "edit"],
+    decision = "prompt",
+    justification = "This leaves the machine, so the user decides each time.",
+)
+prefix_rule(
+    pattern = ["gh", "issue", "reopen"],
+    decision = "prompt",
+    justification = "This leaves the machine, so the user decides each time.",
+)
+prefix_rule(
+    pattern = ["gh", "issue", "delete"],
+    decision = "prompt",
+    justification = "This leaves the machine, so the user decides each time.",
+)
+prefix_rule(
+    pattern = ["gh", "pr", "comment"],
+    decision = "prompt",
+    justification = "This leaves the machine, so the user decides each time.",
+)
+prefix_rule(
+    pattern = ["gh", "pr", "close"],
+    decision = "prompt",
+    justification = "This leaves the machine, so the user decides each time.",
+)
+prefix_rule(
+    pattern = ["gh", "pr", "edit"],
+    decision = "prompt",
+    justification = "This leaves the machine, so the user decides each time.",
+)
+prefix_rule(
+    pattern = ["gh", "pr", "review"],
+    decision = "prompt",
+    justification = "This leaves the machine, so the user decides each time.",
+)
+prefix_rule(
+    pattern = ["gh", "pr", "ready"],
+    decision = "prompt",
+    justification = "This leaves the machine, so the user decides each time.",
+)
+prefix_rule(
+    pattern = ["gh", "api"],
+    decision = "prompt",
+    justification = "This leaves the machine, so the user decides each time.",
+)
+prefix_rule(
+    pattern = ["glab", "release"],
+    decision = "prompt",
+    justification = "This leaves the machine, so the user decides each time.",
+)
+prefix_rule(
+    pattern = ["glab", "issue", "note"],
+    decision = "prompt",
+    justification = "This leaves the machine, so the user decides each time.",
+)
+prefix_rule(
+    pattern = ["glab", "issue", "close"],
+    decision = "prompt",
+    justification = "This leaves the machine, so the user decides each time.",
+)
+prefix_rule(
+    pattern = ["glab", "issue", "update"],
+    decision = "prompt",
+    justification = "This leaves the machine, so the user decides each time.",
+)
+prefix_rule(
+    pattern = ["glab", "issue", "reopen"],
+    decision = "prompt",
+    justification = "This leaves the machine, so the user decides each time.",
+)
+prefix_rule(
+    pattern = ["glab", "issue", "delete"],
+    decision = "prompt",
+    justification = "This leaves the machine, so the user decides each time.",
+)
+prefix_rule(
+    pattern = ["glab", "mr", "note"],
+    decision = "prompt",
+    justification = "This leaves the machine, so the user decides each time.",
+)
+prefix_rule(
+    pattern = ["glab", "mr", "close"],
+    decision = "prompt",
+    justification = "This leaves the machine, so the user decides each time.",
+)
+prefix_rule(
+    pattern = ["glab", "mr", "update"],
+    decision = "prompt",
+    justification = "This leaves the machine, so the user decides each time.",
+)
+prefix_rule(
+    pattern = ["glab", "mr", "approve"],
+    decision = "prompt",
+    justification = "This leaves the machine, so the user decides each time.",
+)
+prefix_rule(
+    pattern = ["glab", "api"],
     decision = "prompt",
     justification = "This leaves the machine, so the user decides each time.",
 )
