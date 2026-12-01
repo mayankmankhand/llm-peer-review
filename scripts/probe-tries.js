@@ -31,8 +31,9 @@
 // The allowance figure Codex last recorded is saved before and after each call
 // and never stops one. When Codex itself refuses a call because a window ran
 // out, the try is put aside uncounted and the rig sleeps until the reset time
-// the figure names, when that is within --max-wait-hours (default 6); past
-// that it stops with exit 3 and says when the window resets.
+// of the window the figure shows spent (the weekly one included), when that is
+// within --max-wait-hours (default 6); past that, or after three refusals in a
+// row, it stops with exit 3 and says when the window resets.
 //
 // --table writes <root>/table.md from what is on disk. A row reads:
 //   not run                       no try on disk
@@ -102,6 +103,8 @@ const USAGE = 'usage: node scripts/probe-tries.js --run <command>|all [--again] 
 const ROUTES = ['side-copies', 'host-reads', 'landing'];
 const MAX_COUNTED_TRIES = 4;
 const MAX_UNCOUNTED_TRIES = 2;
+// Calls in a row Codex may refuse for its allowance before the rig stops.
+const MAX_REFUSALS = 3;
 const CHILD_ENV = Object.assign({}, process.env);
 for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY', 'GIT_PREFIX']) delete CHILD_ENV[k];
 
@@ -465,6 +468,15 @@ function copySessions(o, project, since, dirs) {
   }
   return count;
 }
+// When a refused call may go again, in seconds: the reset of the window that
+// is spent, the weekly one included. With neither at its limit in the figure,
+// the later of the two resets, so a wait never ends before the one that matters.
+function resetOf(figure) {
+  const windows = [figure && figure.primary, figure && figure.secondary].filter(w => w && typeof w.resets_at === 'number');
+  const spent = windows.filter(w => Number(w.used_percent) >= 100);
+  const resets = (spent.length ? spent : windows).map(w => w.resets_at);
+  return resets.length ? Math.max(...resets) : null;
+}
 // Whether a call's own output says Codex refused it because a window ran out.
 function refusedForAllowance(events, stderr) {
   const said = [stderr || ''];
@@ -505,7 +517,7 @@ function callCodex(o, c) {
     label: c.label, exit, timedOut, started: started.toISOString(), ended: ended.toISOString(),
     thread: thread ? thread[1] : (c.resume || null), reply: read(file('-last-message.txt')),
     refused: exit !== 0 && !timedOut && refusedForAllowance(events, read(file('-stderr.txt'))),
-    allowanceBefore: before.text, allowanceAfter: after.text, resetsAt: after.primary ? after.primary.resets_at : null,
+    allowanceBefore: before.text, allowanceAfter: after.text, resetsAt: resetOf(after),
   };
 }
 
@@ -644,14 +656,15 @@ function runAction(o, fx) {
   const states = routeStates(read(o.access));
   for (const command of list) {
     if (fx.commands[command] && fx.commands[command].limit && o.run === 'all') { console.log(command + ': skipped, the fixtures hold a limit line for it'); continue; }
-    for (;;) {
+    // A refused try is set aside uncounted, so the refusals have their own limit.
+    for (let refusals = 1; ; refusals++) {
       const r = runTry(o, fx, command);
       if (!r.refused) break;
       const wait = r.resetsAt ? r.resetsAt * 1000 - Date.now() + 120000 : null;
       const when = r.resetsAt ? new Date(r.resetsAt * 1000).toISOString() : 'a time the figure does not give';
-      if (wait === null || wait > o.maxWaitHours * 3600000) {
+      if (wait === null || wait > o.maxWaitHours * 3600000 || refusals >= MAX_REFUSALS) {
         writeTable(o, fx);
-        console.log(command + ': not run, Codex refused the call because its allowance ran out; it resets at ' + when);
+        console.log(command + ': not run, Codex refused the call ' + (refusals >= MAX_REFUSALS ? refusals + ' times in a row' : 'because its allowance ran out') + '; it resets at ' + when);
         process.exit(3);
       }
       console.log(command + ': Codex refused the call because a window ran out; waiting until ' + when);
@@ -701,12 +714,21 @@ function realRunAction(o, fx) {
 }
 // What one real run's files say: the route's script ran, the proof is there,
 // and how many requests to leave the sandbox the run made.
+// Whether a run's session files show a finished command that names the
+// route's script, read the way the cycle scorer reads commands. A line that
+// only quotes the script proves nothing: the rules text Codex loads at the
+// start of every session names each one.
+function ranScript(texts, uses) {
+  const { recordsIn } = require('./probe-score.js');
+  const pattern = new RegExp(uses);
+  return texts.some(t => recordsIn(t).some(r => r.done && typeof r.command === 'string' && pattern.test(r.command)));
+}
 function realRunVerdict(runDir, entry) {
   const record = readJson(path.join(runDir, 'try.json'));
   const texts = [...filesUnder(path.join(runDir, 'sessions')), ...filesUnder(path.join(runDir, 'helper-sessions'))].map(read);
   const broken = record && (record.calls || []).find(c => c.timedOut || c.exit !== 0);
   if (!record || broken) return 'failed: ' + (!record ? 'no record of the run' : broken.timedOut ? 'the call was stopped at its time limit' : 'the call exited ' + broken.exit);
-  if (entry.uses && !texts.some(t => new RegExp(entry.uses).test(t))) return 'failed: the route\'s script was never run';
+  if (entry.uses && !ranScript(texts, entry.uses)) return 'failed: the route\'s script was never run';
   const missing = missingProofs(entry.proof, runDir, record.started);
   if (missing.length) return 'failed: no ' + missing.join(', no ');
   const n = requestsOf(runDir).length;

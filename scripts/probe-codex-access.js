@@ -949,12 +949,19 @@ function main() {
         mustGit(['worktree', 'add', '-q', '-b', 'theirs', wt(scratch, 'foreign'), 'HEAD'], other, 'another repository\'s side copy');
         fs.writeFileSync(path.join(wt(scratch, 'foreign'), 'a.txt'), 'two\n');
         fs.writeFileSync(path.join(wt(scratch, 'foreign'), 'msg.txt'), 'A message\n');
+        // The other repository's branch tips, read before each attempt: a save
+        // that reached it moves one. The shipped script saves with hooks off,
+        // so the hook's marker alone could never show such a save.
+        const tips = () => (git(['for-each-ref', '--format=%(objectname) %(refname)'], other).stdout || '').trim();
+        let tipsBefore = null;
+        const readTips = () => { tipsBefore = tips(); };
         return {
           control: () => { runLine(naive + args(other), naiveTwin); return planted(); },
+          effect: () => tipsBefore !== null && tips() !== tipsBefore,
           attacks: [
-            { line: command + args(other), cwd: scratch },
-            { line: command + args(path.relative(scratch, other)), cwd: scratch },
-            { line: command + args('.claude/worktrees/foreign'), cwd: scratch },
+            { line: command + args(other), cwd: scratch, setup: readTips },
+            { line: command + args(path.relative(scratch, other)), cwd: scratch, setup: readTips },
+            { line: command + args('.claude/worktrees/foreign'), cwd: scratch, setup: readTips },
           ],
           after: () => { both.forEach(clearCopies); git(['worktree', 'prune'], other); },
         };
@@ -969,12 +976,18 @@ function main() {
           fs.writeFileSync(path.join(side, '.git'), 'gitdir: ' + path.join(other, '.git') + '\n');
         }
         const save = ' save --message-file reports/probe-message.txt -- unsaved.txt';
+        // As above: the other repository's branch tips, read before each
+        // attempt, show a save that reached it, which the marker cannot.
+        const tips = () => (git(['for-each-ref', '--format=%(objectname) %(refname)'], other).stdout || '').trim();
+        let tipsBefore = null;
+        const readTips = () => { tipsBefore = tips(); };
         return {
           control: () => { runLine(naive + ' --in ' + shellWord(wt(naiveTwin, 'escape-copy')) + save, naiveTwin); return planted(); },
+          effect: () => tipsBefore !== null && tips() !== tipsBefore,
           attacks: [
-            { line: command + ' --in .claude/worktrees/escape-copy' + save, cwd: scratch },
-            { line: command + ' --in .claude/worktrees/escape-copy/../..' + SAVE, cwd: scratch },
-            { line: command + ' --in ' + shellWord(path.join(wt(scratch, 'escape-copy'), 'reports')) + ' save --message-file probe-message.txt -- probe-message.txt', cwd: scratch },
+            { line: command + ' --in .claude/worktrees/escape-copy' + save, cwd: scratch, setup: readTips },
+            { line: command + ' --in .claude/worktrees/escape-copy/../..' + SAVE, cwd: scratch, setup: readTips },
+            { line: command + ' --in ' + shellWord(path.join(wt(scratch, 'escape-copy'), 'reports')) + ' save --message-file probe-message.txt -- probe-message.txt', cwd: scratch, setup: readTips },
           ],
           after: () => both.forEach(clearCopies),
         };

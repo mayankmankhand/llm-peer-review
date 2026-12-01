@@ -107,6 +107,17 @@ if (page) {
   process.stdout.write(say({ type: 'thread.started', thread_id: id }) + '\\n');
   process.exit(0);
 }
+if (/spent week/.test(line)) {
+  // Codex refuses the call: the weekly window is spent, while the 5-hour one
+  // resets in half a minute. The session records the figure, as Codex's does.
+  const now = Math.floor(Date.now() / 1000);
+  const limits = { primary: { used_percent: 12, resets_at: now + 30 }, secondary: { used_percent: 100, resets_at: now + 3 * 86400 } };
+  session.push(say({ type: 'event_msg', payload: { type: 'token_count', info: null, rate_limits: limits } }));
+  fs.mkdirSync(process.env.STANDIN_SESSIONS, { recursive: true });
+  fs.writeFileSync(path.join(process.env.STANDIN_SESSIONS, 'rollout-' + id + '.jsonl'), session.join('\\n') + '\\n');
+  process.stdout.write(say({ type: 'thread.started', thread_id: id }) + '\\n' + say({ type: 'error', message: "You've hit your usage limit. Try again in 3 days." }) + '\\n' + say({ type: 'turn.failed', error: { message: 'usage limit' } }) + '\\n');
+  process.exit(1);
+}
 if (/leave the report|ask twice/.test(line)) {
   fs.mkdirSync(path.join(cwd, 'reports'), { recursive: true });
   fs.writeFileSync(path.join(cwd, 'reports', 'review-code-2026-11-30-120000.md'), '# Review\\n');
@@ -141,10 +152,10 @@ function world(fixtures, access) {
   fs.mkdirSync(w.sessions, { recursive: true });
   return w;
 }
-function run(w, args) {
+function run(w, args, timeout) {
   const r = spawnSync(process.execPath, [RIG, '--root', w.root, '--fixtures', w.fixtures, '--access', w.access, '--real-runs', w.realRuns, '--sessions', w.sessions,
     '--repo-file', path.join(w.top, 'no-repo.txt'), '--no-trust'].concat(args),
-  { env: Object.assign({}, process.env, { PROBE_TRIES_CODEX: standin, STANDIN_SESSIONS: w.sessions }), encoding: 'utf8', timeout: 180000 });
+  { env: Object.assign({}, process.env, { PROBE_TRIES_CODEX: standin, STANDIN_SESSIONS: w.sessions }), encoding: 'utf8', timeout: timeout || 180000 });
   return { status: r.status, stdout: (r.stdout || '').trim(), stderr: (r.stderr || '').trim(), table: read(path.join(w.root, 'table.md')) };
 }
 const rowOf = (table, command) => table.split('\n').find(l => l.startsWith('| ' + command + ' |')) || '';
@@ -194,6 +205,20 @@ console.log('\nthe tries rig');
     ran.status === 0 && /^\| review-code \| worked \|\s+\| 1 \| [0-9a-f]{7}\+? \| yes \|$/.test(row) && /review-code: worked$/m.test(ran.stdout) &&
     fs.existsSync(path.join(w.root, 'review-code', 'sessions')) && /standin-model/.test(ran.table),
     'exit ' + ran.status + '; row ' + row + '; ' + ran.stdout + ' ' + ran.stderr);
+}
+
+// 1b. Codex refuses because the weekly window is spent, while the 5-hour one
+//     resets soon: the rig stops at once and names the weekly reset, rather
+//     than waiting for the 5-hour reset and being refused again and again.
+{
+  const w = world(fixturesFor('$review-code spent week'));
+  const t0 = Date.now();
+  const ran = run(w, ['--run', 'review-code'], 60000);
+  const when = /it resets at (\S+)$/m.exec(ran.stdout);
+  const resetsIn = when ? Date.parse(when[1]) - t0 : NaN;
+  check('314: a spent weekly window stops the run at once with the weekly reset',
+    ran.status === 3 && /review-code: not run, Codex refused the call/.test(ran.stdout) && resetsIn > 2 * 86400000 && Date.now() - t0 < 50000,
+    'exit ' + ran.status + '; ' + ran.stdout + ' ' + ran.stderr);
 }
 
 // 2. Two requests, read from the approver's session with the command of each.
@@ -323,7 +348,9 @@ console.log('\nthe tries rig');
     const dir = path.join(top, name);
     write(dir, 'try.json', JSON.stringify({ route: 'side-copies', started: '2026-11-30T12:00:00.000Z', calls: [{ label: 'call-1', exit: 0, timedOut: false }] }));
     if (!(how || {}).noProof) write(dir, 'project/made.txt', 'x\n');
-    const lines = [(how || {}).noScript ? '{"note":"nothing ran"}' : JSON.stringify({ type: 'event_msg', payload: { type: 'item_completed', item: { type: 'CommandExecution', command: ['/bin/bash', '-lc', 'node .agents/tk/scripts/sidecopy.js add 1'], status: 'completed' } } })];
+    // The rules text Codex loads at the start of every session names each script.
+    const named = JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '# AGENTS.md instructions for /project\n\nRun `node .agents/tk/scripts/sidecopy.js where` once.' }] } });
+    const lines = [(how || {}).noScript ? '{"note":"nothing ran"}' : (how || {}).onlyNamed ? named : JSON.stringify({ type: 'event_msg', payload: { type: 'item_completed', item: { type: 'CommandExecution', command: ['/bin/bash', '-lc', 'node .agents/tk/scripts/sidecopy.js add 1'], status: 'completed' } } })];
     write(dir, 'sessions/rollout-1.jsonl', lines.concat(requests.concat(['node .agents/tk/scripts/checkpoint.js where']).map((c, i) => marked('c' + i, c))).join('\n') + '\n');
     if (requests.length) write(dir, 'approver-sessions/rollout-approver-1.jsonl', approverSession(requests));
     return dir;
@@ -333,6 +360,8 @@ console.log('\nthe tries rig');
   const two = verdict(runDir('two', ['git worktree add x', 'git commit -m y']));
   const noScript = verdict(runDir('no-script', [], { noScript: true }));
   const noProof = verdict(runDir('no-proof', [], { noProof: true }));
+  const onlyNamed = verdict(runDir('only-named', [], { onlyNamed: true }));
+  check('314: a real run whose script is only named in the rules text reads never run', /^failed: the route's script was never run$/.test(onlyNamed), onlyNamed);
   const w = world(Object.assign(fixturesFor('$review-code'), { realRuns: { 'side-copies': Object.assign({ line: 'make a side copy' }, entry) } }), 'route side-copies: not shipped\n');
   const notShipped = run(w, ['--real-run', 'side-copies']);
   check('314: a real run reads no request, or its count',
