@@ -190,6 +190,23 @@ console.log('\nthe side-copy script');
     show(dirty) + ' / ' + show(changed) + ' / ' + show(forced) + ' / ' + show(clean));
 }
 
+// 6b. remove reads the side copy's state, which rereads its kept files: a
+//     filter named by an attributes file never saved in git is refused there,
+//     and never runs.
+{
+  const root = makeProject();
+  run(root, ['add', '1']);
+  const side = path.join(root, '.claude', 'worktrees', 'worktree-1');
+  const marker = path.join(tmpDir('sidecopy-marker-'), 'ran.txt');
+  git(root, ['config', 'filter.plant.clean', 'sh -c \'echo ran > "' + marker + '"; cat\'']);
+  write(side, '.gitattributes', 'a.txt filter=plant\n');
+  const old = new Date('2020-01-01T00:00:00Z');
+  fs.utimesSync(path.join(side, 'a.txt'), old, old);
+  const removed = run(root, ['remove', 'worktree-1']);
+  check('314: remove refuses a side copy whose kept file an unsaved attributes file passes through a filter',
+    refused(removed, /content filter/) && !fs.existsSync(marker) && fs.existsSync(side), show(removed));
+}
+
 // 7. remove: only a folder git itself lists as this repository's side copy.
 {
   const root = makeProject();
@@ -228,8 +245,17 @@ console.log('\nthe side-copy script');
     none.status === 3 && /No Codex rule names this script/.test(none.stdout) && printed.status === 0 && printed.stdout.includes('  /usr/bin/node ' + script + ' add <n>') &&
     printed.stdout.includes(script + ' rename <n> <branch>') && printed.stdout.includes(script + ' remove <name>') && /--in <the side copy's folder>/.test(printed.stdout) &&
     moved.status === 3 && refused(junk), show(none) + ' / ' + show(printed).slice(0, 200) + ' / ' + show(moved) + ' / ' + show(junk));
+  // A side copy whose folder was deleted by hand leaves a record behind: prune
+  // clears that record, and a live side copy stays listed with its folder.
+  run(root, ['add', '2']);
+  run(root, ['add', '3']);
+  fs.rmSync(path.join(root, '.claude', 'worktrees', 'worktree-3'), { recursive: true, force: true });
+  const listedBefore = sideCopies(root);
   const pruned = run(root, ['prune']);
-  check('314: prune clears the records and nothing else', pruned.status === 0 && pruned.stdout === 'side copies pruned', show(pruned));
+  const listedAfter = sideCopies(root);
+  check('314: prune clears the records and nothing else',
+    pruned.status === 0 && pruned.stdout === 'side copies pruned' && listedBefore === 2 && listedAfter === 1 && fs.existsSync(path.join(root, '.claude', 'worktrees', 'worktree-2', 'a.txt')),
+    show(pruned) + ' / listed before ' + listedBefore + ', after ' + listedAfter);
 }
 
 console.log('');

@@ -214,19 +214,12 @@ function main() {
   if (action !== 'save' && action !== 'undo') refuse(USAGE);
 
   // --- the repository, and the hooks it would run ---------------------------------
-  const top = ask(['rev-parse', '--show-toplevel']);
-  if (top.status !== 0 || realOrNull(out(top)) !== root) refuse('the folder this copy sits in is not the top folder of a git repository');
-  const gitDirAnswer = ask(['rev-parse', '--absolute-git-dir']);
-  const gitDir = gitDirAnswer.status === 0 ? realOrNull(out(gitDirAnswer)) : null;
-  if (gitDir === null) refuse('git\'s own folder could not be found');
-  // `git config --get` exits 0 when the key is set anywhere, 1 when it is not.
-  const hooksPath = ask(['config', '--get', 'core.hooksPath']);
-  if (hooksPath.status !== 1) refuse('this project keeps its git hooks in a folder named by core.hooksPath, and a hook would run outside Codex\'s sandbox: ask the user to save this checkpoint');
-  const hooksAnswer = ask(['rev-parse', '--git-path', 'hooks']);
-  if (hooksAnswer.status !== 0) refuse('git\'s hooks folder could not be found');
-  const hooksDir = path.resolve(root, out(hooksAnswer));
-  const activeHook = COMMIT_HOOKS.find(name => fs.existsSync(path.join(hooksDir, name)));
-  if (activeHook) refuse('this project has a ' + activeHook + ' hook, which would run outside Codex\'s sandbox: ask the user to save this checkpoint');
+  // The shared module's checks, the same ones the other three scripts make. It
+  // is loaded here, not at the top, because it loads this file back for four
+  // helpers, which are set before main runs.
+  const k = require('./outside-git.js').kit('checkpoint.js', __filename);
+  const gitDir = k.repoFolder();
+  k.refuseHooks(COMMIT_HOOKS, 'save this checkpoint');
 
   gitDirs = [gitDir];
   if (sideFolder !== null) {
@@ -236,42 +229,24 @@ function main() {
     // copy, which the agent can rewrite, is never trusted.
     const name = path.relative(path.join(root, '.claude', 'worktrees'), path.resolve(root, sideFolder));
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/.test(name)) refuse('--in takes a side copy of this project, a folder directly under .claude/worktrees/: ' + sideFolder);
-    const copy = require('./outside-git.js').kit('checkpoint.js', __filename).sideCopy(gitDir, name);
+    const copy = k.sideCopy(gitDir, name);
     work = copy.folder;
     there = copy.there;
     gitDirs = [gitDir, copy.admin];
   }
   const place = sideFolder === null ? 'the project' : 'the side copy';
 
-  // A path as the user wrote it, held to the project: its name from the top
-  // folder, with forward slashes. Refused when it starts with a dash, leaves
-  // the project (by its own text, or through a linked folder on the way), or
-  // points into git's own folder.
-  function projectPath(given, what) {
-    if (typeof given !== 'string' || given === '') refuse(what + ' is missing: ' + USAGE);
-    if (given.startsWith('-')) refuse(what + ' may not start with a dash: ' + given);
-    if (given.includes('\0')) refuse(what + ' is not a name');
-    const abs = path.resolve(work, given);
-    if (abs === work) refuse(what + ' names the whole of ' + place + ': name the files or folders instead');
-    if (!inside(work, abs)) refuse(what + ' is outside ' + place + ': ' + given);
-    // The folder that holds it, as the disk resolves it; a folder that does not
-    // exist yet (a deleted file's) is judged by the nearest one that does.
-    let holder = path.dirname(abs);
-    while (!fs.existsSync(holder) && holder !== work && inside(work, holder)) holder = path.dirname(holder);
-    const real = realOrNull(holder);
-    if (real === null || !inside(work, real)) refuse(what + ' is outside ' + place + ', through a linked folder: ' + given);
-    const resolved = path.join(real, path.relative(holder, abs));
-    if (gitDirs.some(g => inside(g, resolved)) || inside(path.join(work, '.git'), resolved)) refuse(what + ' is inside git\'s own folder: ' + given);
-    const rel = path.relative(work, resolved).split(path.sep).join('/');
-    if (rel === '' || rel.startsWith('-')) refuse(what + ' may not start with a dash: ' + given);
-    return rel;
-  }
+  // A path as the user wrote it, held to the project or the side copy, by the
+  // shared module's check: its name from that folder's top, with forward
+  // slashes. Refused when it starts with a dash, leaves the folder (by its own
+  // text, or through a linked folder on the way), or points into git's own folder.
+  const projectPath = (given, what) => k.heldPath(work, gitDirs, given, what);
   // Refused when git would run a program of the project's own choosing on one
   // of these files: a content filter, or a merge driver that is not built in.
   // Asked a hundred files at a time, so a long list never outgrows one command.
-  function refuseDrivers(files) {
+  function refuseDrivers(files, attrs) {
     for (let at = 0; at < files.length; at += 100) {
-      const r = git(['check-attr', '-z', 'filter', 'merge', '--'].concat(files.slice(at, at + 100)));
+      const r = git(['check-attr', '-z'].concat(attrs || ['filter', 'merge'], ['--'], files.slice(at, at + 100)));
       if (r.status !== 0) gitFailed('git could not read the attributes of the paths, so nothing was saved', r);
       const parts = (r.stdout || '').split('\0');
       for (let i = 0; i + 2 < parts.length; i += 3) {
@@ -282,6 +257,16 @@ function main() {
         }
       }
     }
+  }
+
+  // Every file git keeps in this folder, for its content filter only: a commit
+  // or a revert rereads any kept file whose time changed (the agent can touch
+  // one) and passes it through that filter, so a filter named by an attributes
+  // file never saved in git is refused before either runs. Listing reads nothing.
+  function refuseFolderFilters() {
+    const kept = git(['ls-files', '-z']);
+    if (kept.status !== 0) gitFailed('git could not list the files it keeps, so nothing was changed', kept);
+    refuseDrivers((kept.stdout || '').split('\0').filter(Boolean), ['filter']);
   }
 
   if (action === 'save') {
@@ -302,6 +287,7 @@ function main() {
     const covered = git(['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--'].concat(paths));
     if (covered.status !== 0) gitFailed('git could not list the paths, so nothing was saved', covered);
     refuseDrivers((covered.stdout || '').split('\0').filter(Boolean));
+    refuseFolderFilters();
     const add = git(['add', '-A', '--'].concat(paths));
     if (add.status !== 0) {
       // Nothing half staged: the paths go back to what the last checkpoint holds.
@@ -328,7 +314,16 @@ function main() {
   if (git(['merge-base', '--is-ancestor', commit, 'HEAD']).status !== 0) refuse('commit ' + given + ' is not on this branch');
   const changed = git(['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', '--root', commit]);
   if (changed.status !== 0) gitFailed('git could not read commit ' + given, changed);
-  refuseDrivers((changed.stdout || '').split('\0').filter(Boolean));
+  const names = (changed.stdout || '').split('\0').filter(Boolean);
+  // In the main folder, the files under .agents/ and .codex/ are the toolkit's
+  // scripts and Codex's rules, which the rules trust: undoing a change to one
+  // would put an older script or rule back in its place.
+  const locked = sideFolder === null ? names.filter(p => /^\.(agents|codex)\//.test(p)) : [];
+  if (locked.length) {
+    refuse('commit ' + given + ' changed the toolkit\'s own files in .agents/ or .codex/ (' + locked.slice(0, 3).join(', ') + (locked.length > 3 ? ' and ' + (locked.length - 3) + ' more' : '') + '), which Codex\'s rules trust, so it is not undone from here: ask the user to undo it');
+  }
+  refuseDrivers(names);
+  refuseFolderFilters();
   const revert = git(['revert', '--no-edit', commit]);
   if (revert.status !== 0) {
     // A stopped revert is cleared here: the agent cannot clear it itself.

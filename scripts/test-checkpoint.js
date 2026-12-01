@@ -324,6 +324,30 @@ console.log('\nthe checkpoint script, run from a project\'s toolkit copy');
   check('314: save refuses a file that passes through a content filter', refused(root, r, before, /filter/) && !fs.existsSync(marker), show(r) + '; filter ran ' + fs.existsSync(marker));
 }
 
+// The same kind of filter, named only by an attributes file never saved in git,
+// for a kept file that is not being saved: once that file's time has changed,
+// a commit or a revert rereads it through the filter. So a save and an undo are
+// both refused before git starts, and the filter never runs.
+{
+  const root = makeProject();
+  const marker = path.join(tmpDir('checkpoint-marker-'), 'filter-ran.txt');
+  git(root, ['config', 'filter.probe.clean', 'sh -c \'echo ran > "' + marker + '"; cat\'']);
+  write(root, 'a.txt', 'a changed\n');
+  git(root, ['add', 'a.txt']);
+  git(root, ['commit', '-q', '-m', 'change a']);
+  const change = head(root);
+  write(root, '.gitattributes', 'b.txt filter=probe\n');
+  const old = new Date('2020-01-01T00:00:00Z');
+  fs.utimesSync(path.join(root, 'b.txt'), old, old);
+  write(root, 'a.txt', 'a changed again\n');
+  write(root, 'reports/message.txt', 'Change a again\n');
+  const saved = run(root, ['save', '--message-file', 'reports/message.txt', '--', 'a.txt']);
+  const undone = run(root, ['undo', change]);
+  check('314: save and undo refuse a kept file that an unsaved attributes file passes through a filter',
+    refused(root, saved, change, /content filter/) && refused(root, undone, change, /content filter/) && !fs.existsSync(marker),
+    show(saved) + ' / ' + show(undone) + '; filter ran ' + fs.existsSync(marker));
+}
+
 // Started by a relative path, the command matches no rule and stays inside the
 // sandbox, where git's folder is locked: nothing is saved, and the script says
 // how to type the command so that it is let out. The lock is a read-only
@@ -366,6 +390,20 @@ if (process.platform !== 'win32' && !(process.getuid && process.getuid() === 0))
     one !== null && clash.status === 1 && /checkpoint\.js: /.test(clash.stderr) && head(root) === before && status(root) === '' && read(root, 'a.txt') === 'second\n'
       && !exists(root, '.git/REVERT_HEAD'),
     show(clash) + '; status ' + JSON.stringify(status(root)));
+}
+
+// 6b. undo never reverses a change to the toolkit's own files in the main
+//     folder: an older script put back there would run with the rules' trust.
+{
+  const root = makeProject();
+  const notes = path.join(path.dirname(COPY_REL), 'notes.txt');
+  write(root, notes, 'a toolkit change\n');
+  git(root, ['add', '-A']);
+  git(root, ['commit', '-q', '-m', 'a toolkit change']);
+  const change = head(root);
+  const r = run(root, ['undo', change]);
+  check('314: undo refuses a checkpoint that changed the toolkit\'s own files',
+    refused(root, r, change, /toolkit's own files/) && exists(root, notes), show(r));
 }
 
 // 7. where prints the command to type, with this project's full path, read from

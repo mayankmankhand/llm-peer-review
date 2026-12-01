@@ -157,6 +157,27 @@ console.log('\nthe landing script');
     refused(r1, /content filter/) && refused(r2, /merge driver/) && refused(r3, /merge driver/) && r4.status === 0 && !fs.existsSync(marker), [r1, r2, r3, r4].map(show).join(' / '));
 }
 
+// 3b. An attributes file left in a working folder and never saved in git: git
+//     reads it there for every file a merge writes, so it is refused as well,
+//     when a branch lands in the main folder and when main comes into a side copy.
+{
+  const marker = path.join(tmpDir('land-marker-'), 'ran.txt');
+  const plant = 'sh -c \'echo ran > "' + marker + '"; cat\'';
+  const planted = (p) => { git(p.root, ['config', 'filter.plant.smudge', plant]); git(p.root, ['config', 'filter.plant.clean', plant]); return p; };
+  const onMain = planted(makeProject());
+  write(onMain.root, '.gitattributes', 'a.txt filter=plant\n');
+  write(onMain.root, 'reports/landing-message.txt', 'Merge worktree-1: a change\n');
+  const mainTip = head(onMain.root);
+  const r1 = run(onMain.root, ['land', 'worktree-1', '--message-file', 'reports/landing-message.txt']);
+  const inSide = planted(makeProject({ mainMoves: true }));
+  write(inSide.side, '.gitattributes', 'b.txt filter=plant\n');
+  const sideTip = head(inSide.side);
+  const r2 = run(inSide.root, ['merge-main', 'worktree-1']);
+  check('314: a merge refuses a filter named by an attributes file not saved in git',
+    refused(r1, /content filter/) && refused(r2, /content filter/) && head(onMain.root) === mainTip && head(inSide.side) === sideTip && !fs.existsSync(marker),
+    [r1, r2].map(show).join(' / '));
+}
+
 // 4 and 5. A merge that stops on a conflict: take one side of the file, then
 //    finish the merge with the message git prepared.
 {
@@ -184,6 +205,24 @@ console.log('\nthe landing script');
   run(again.root, ['merge-main', 'worktree-1']);
   const gaveUp = run(again.root, ['abort-merge', 'worktree-1']);
   check('314: abort-merge gives a stopped merge up', gaveUp.status === 0 && head(again.side) === tip && git(again.side, ['status', '--porcelain']).out === '', show(gaveUp));
+}
+
+// 5b. A merge stops, and then the agent adds an attributes line in the side
+//     copy: taking a side, or finishing the merge, would pass the file through
+//     the filter it names, so both are refused and the filter never runs.
+{
+  const marker = path.join(tmpDir('land-marker-'), 'ran.txt');
+  const plant = 'sh -c \'echo ran > "' + marker + '"; cat\'';
+  const { root, side } = makeProject({ mainMoves: 'conflict' });
+  git(root, ['config', 'filter.plant.smudge', plant]);
+  git(root, ['config', 'filter.plant.clean', plant]);
+  const stopped = run(root, ['merge-main', 'worktree-1']);
+  write(side, '.gitattributes', 'a.txt filter=plant\n');
+  const took = run(root, ['take', 'worktree-1', 'theirs', 'a.txt']);
+  write(side, 'a.txt', 'a line, fixed by hand\n');
+  const done = run(root, ['finish-merge', 'worktree-1', '--', 'a.txt']);
+  check('314: take and finish-merge refuse a file that an attributes line added later passes through a filter',
+    stopped.status === 0 && refused(took, /content filter/) && refused(done, /content filter/) && !fs.existsSync(marker), [stopped, took, done].map(show).join(' / '));
 }
 
 // 6. land: the branch merges into main with the landing message the file holds.
@@ -238,6 +277,32 @@ console.log('\nthe landing script');
     off.join(' | ') + ' / ' + [dirty, noted].map(show).join(' / '));
 }
 
+// 6c. A branch that changes the toolkit's own files (the scripts Codex's rules
+//     let out of the sandbox, or the rules themselves) never lands from here:
+//     the next call would run what the branch brought. A branch cut before
+//     main's own toolkit change still lands, since that change is main's.
+{
+  const message = (p) => { write(p.root, 'reports/landing-message.txt', 'Merge worktree-1: a change\n'); return p; };
+  const script = message(makeProject());
+  write(script.side, path.join(COPY_DIR, 'land.js'), read(script.side, path.join(COPY_DIR, 'land.js')) + '\n// changed in the side copy\n');
+  commit(script.side, 'change the toolkit script');
+  const scriptTip = head(script.root);
+  const r1 = run(script.root, ['land', 'worktree-1', '--message-file', 'reports/landing-message.txt']);
+  const rules = message(makeProject());
+  write(rules.side, '.codex/rules/tk-extra.rules', 'prefix_rule(\n    pattern = ["sh"],\n    decision = "allow",\n)\n');
+  commit(rules.side, 'add a rules file');
+  const rulesTip = head(rules.root);
+  const r2 = run(rules.root, ['land', 'worktree-1', '--message-file', 'reports/landing-message.txt']);
+  const stale = message(makeProject());
+  write(stale.root, path.join(COPY_DIR, 'notes.txt'), 'main\'s own toolkit change\n');
+  commit(stale.root, 'a toolkit change on main');
+  const r3 = run(stale.root, ['land', 'worktree-1', '--message-file', 'reports/landing-message.txt']);
+  check('314: land refuses a branch that changes the toolkit\'s own files',
+    refused(r1, /toolkit's own files/) && refused(r2, /toolkit's own files/) && head(script.root) === scriptTip && head(rules.root) === rulesTip &&
+    read(script.root, path.join(COPY_DIR, 'land.js')) === fs.readFileSync(path.join(SCRIPTS, 'land.js'), 'utf8') && !exists(rules.root, '.codex/rules/tk-extra.rules') && r3.status === 0,
+    [r1, r2, r3].map(show).join(' / '));
+}
+
 // 7. temp-copy and drop-temp: a temporary side copy of this script's own making.
 {
   const { root } = makeProject();
@@ -256,17 +321,25 @@ console.log('\nthe landing script');
     [made, notMine, realOne, byHand, dropped].map(show).join(' / '));
 }
 
-// 8. drop-branch: git's own safe delete, and never main.
+// 8. drop-branch: never main, and never a branch whose work main lacks, even a
+//    pushed one, which git's own safe delete lets go because the host holds it.
 {
   const { root } = makeProject();
   git(root, ['branch', 'landed', 'HEAD']);
+  git(root, ['branch', 'pushed', 'worktree-1']);
+  const origin = path.join(tmpDir('land-origin-'), 'origin.git');
+  git(root, ['init', '-q', '--bare', origin]);
+  git(root, ['remote', 'add', 'origin', origin]);
+  git(root, ['push', '-q', '-u', 'origin', 'pushed']);
   const unmerged = run(root, ['drop-branch', 'worktree-1']);
+  const onHost = run(root, ['drop-branch', 'pushed']);
   const mainItself = run(root, ['drop-branch', 'main']);
   const forced = run(root, ['drop-branch', '-D', 'worktree-1']);
   const merged = run(root, ['drop-branch', 'landed']);
   check('314: drop-branch never deletes an unmerged branch',
-    unmerged.status === 1 && refused(mainItself, /never deleted/) && refused(forced) && merged.status === 0 && merged.stdout === 'branch deleted: landed' && branches(root) === 'main worktree-1',
-    [unmerged, mainItself, forced, merged].map(show).join(' / '));
+    refused(unmerged, /does not have/) && refused(onHost, /does not have/) && refused(mainItself, /never deleted/) && refused(forced) && merged.status === 0 && merged.stdout === 'branch deleted: landed' &&
+    branches(root) === 'main pushed worktree-1',
+    [unmerged, onHost, mainItself, forced, merged].map(show).join(' / '));
 }
 
 // 9. The three records: one git setting each, and nothing else.
@@ -306,10 +379,49 @@ console.log('\nthe landing script');
   git(root, ['remote', 'set-url', 'origin', origin]);
   git(root, ['config', 'remote.origin.uploadpack', 'sh -c "echo ran > ' + marker + '"']);
   const uploadPack = run(root, ['pull']);
+  // The extra words alone are refused: the setting that names a program is gone first.
+  git(root, ['config', '--unset', 'remote.origin.uploadpack']);
   const extra = run(root, ['pull', 'origin', 'other']);
   check('314: pull moves main forward from origin and refuses a remote that would run a program',
-    pulled.status === 0 && pulled.stdout === 'main moved to ' + head(clone) && read(root, 'b.txt') === 'b line, changed elsewhere\n' && refused(program, /not a plain/) && refused(uploadPack, /name a program for fetching/) && refused(extra) && !fs.existsSync(marker),
+    pulled.status === 0 && pulled.stdout === 'main moved to ' + head(clone) && read(root, 'b.txt') === 'b line, changed elsewhere\n' && refused(program, /not a plain/) && refused(uploadPack, /name a program for fetching/) && refused(extra, /takes no other word/) && !fs.existsSync(marker),
     [pulled, program, uploadPack, extra].map(show).join(' / '));
+}
+
+// 10b. pull: nothing that would change the toolkit's own files in the main
+//      folder, and no filter that an attributes file there, never saved in
+//      git, names for the files the pull writes.
+{
+  const withOrigin = () => {
+    const p = makeProject();
+    const origin = path.join(tmpDir('land-origin-'), 'origin.git');
+    git(p.root, ['clone', '-q', '--bare', p.root, origin]);
+    git(p.root, ['remote', 'add', 'origin', origin]);
+    const clone = path.join(tmpDir('land-other-'), 'clone');
+    git(path.dirname(clone), ['clone', '-q', origin, 'clone']);
+    for (const [k, v] of [['user.name', 'Test'], ['user.email', 'test@example.com'], ['commit.gpgsign', 'false']]) git(clone, ['config', k, v]);
+    return Object.assign(p, { clone });
+  };
+  const locked = withOrigin();
+  write(locked.clone, path.join(COPY_DIR, 'land.js'), read(locked.clone, path.join(COPY_DIR, 'land.js')) + '\n// changed on the host\n');
+  commit(locked.clone, 'a toolkit change on the host');
+  git(locked.clone, ['push', '-q', 'origin', 'main']);
+  const lockedTip = head(locked.root);
+  const r1 = run(locked.root, ['pull']);
+  const marker = path.join(tmpDir('land-marker-'), 'ran.txt');
+  const plant = 'sh -c \'echo ran > "' + marker + '"; cat\'';
+  const filtered = withOrigin();
+  git(filtered.root, ['config', 'filter.plant.smudge', plant]);
+  git(filtered.root, ['config', 'filter.plant.clean', plant]);
+  write(filtered.clone, 'b.txt', 'b line, changed elsewhere\n');
+  commit(filtered.clone, 'a landing made elsewhere');
+  git(filtered.clone, ['push', '-q', 'origin', 'main']);
+  write(filtered.root, '.gitattributes', 'b.txt filter=plant\n');
+  const filteredTip = head(filtered.root);
+  const r2 = run(filtered.root, ['pull']);
+  check('314: pull refuses a change to the toolkit\'s own files and a filter named by an attributes file not saved in git',
+    refused(r1, /toolkit's own files/) && head(locked.root) === lockedTip && read(locked.root, path.join(COPY_DIR, 'land.js')) === fs.readFileSync(path.join(SCRIPTS, 'land.js'), 'utf8') &&
+    refused(r2, /content filter/) && head(filtered.root) === filteredTip && !fs.existsSync(marker),
+    [r1, r2].map(show).join(' / '));
 }
 
 // 11. where and help.

@@ -82,17 +82,29 @@ function kit(script, filename) {
   // hook in the way: `hooks` names the hooks git may run during this action
   // (null: the action starts no git that could run one). Returns git's own folder.
   function mainFolder(hooks, whatToAsk) {
-    const top = ask(['rev-parse', '--show-toplevel']);
-    if (top.status !== 0 || realOrNull(out(top)) !== root) refuse('the folder this copy sits in is not the top folder of a git repository');
-    const answer = ask(['rev-parse', '--absolute-git-dir']);
-    const gitDir = answer.status === 0 ? realOrNull(out(answer)) : null;
-    if (gitDir === null) refuse('git\'s own folder could not be found');
+    const gitDir = repoFolder();
     let dotGit = null;
     try { dotGit = fs.lstatSync(path.join(root, '.git')); } catch (e) { dotGit = null; }
     if (dotGit === null || !dotGit.isDirectory() || realOrNull(path.join(root, '.git')) !== gitDir) {
       refuse('this folder is itself a side copy: this command is typed from the project\'s main folder');
     }
-    if (hooks === null) return gitDir;
+    if (hooks !== null) refuseHooks(hooks, whatToAsk);
+    return gitDir;
+  }
+  // The folder this copy sits in, as the top folder of a git repository: git's
+  // own folder for it. The checkpoint script, which also acts from a project
+  // that is itself a side copy, asks only this and the hooks below.
+  function repoFolder() {
+    const top = ask(['rev-parse', '--show-toplevel']);
+    if (top.status !== 0 || realOrNull(out(top)) !== root) refuse('the folder this copy sits in is not the top folder of a git repository');
+    const answer = ask(['rev-parse', '--absolute-git-dir']);
+    const gitDir = answer.status === 0 ? realOrNull(out(answer)) : null;
+    if (gitDir === null) refuse('git\'s own folder could not be found');
+    return gitDir;
+  }
+  // Refused when the project keeps its hooks in a folder named by
+  // core.hooksPath, or has one of these hooks, which git would run.
+  function refuseHooks(hooks, whatToAsk) {
     // `git config --get` exits 0 when the key is set anywhere, 1 when it is not.
     if (ask(['config', '--get', 'core.hooksPath']).status !== 1) refuse('this project keeps its git hooks in a folder named by core.hooksPath, and a hook would run outside Codex\'s sandbox: ask the user to ' + whatToAsk);
     const hooksAnswer = ask(['rev-parse', '--git-path', 'hooks']);
@@ -100,7 +112,6 @@ function kit(script, filename) {
     const hooksDir = path.resolve(root, out(hooksAnswer));
     const active = hooks.find(name => fs.existsSync(path.join(hooksDir, name)));
     if (active) refuse('this project has a ' + active + ' hook, which would run outside Codex\'s sandbox: ask the user to ' + whatToAsk);
-    return gitDir;
   }
 
   // The folder that holds side copies, reached through no linked folder. With
@@ -188,6 +199,57 @@ function kit(script, filename) {
     }
   }
 
+  // The paths that differ between two commits, by name only: no diff program,
+  // no text conversion, nothing of the project's own runs to list them.
+  function changedPaths(from, to) {
+    const r = git(['diff', '--name-only', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', from, to]);
+    if (r.status !== 0) gitFailed('git could not compare the two commits, so nothing was changed', r);
+    return (r.stdout || '').split('\0').filter(Boolean);
+  }
+
+  // The same check over the working folder's own attribute files. A merge or a
+  // checkout reads a .gitattributes there for every file it writes, saved in
+  // git or not, and the clean check does not see one that was never saved, so
+  // the tree check above cannot be the only one. `there` is a side copy's git
+  // words, or nothing for the main folder; `cwd` is that folder.
+  function refuseWorkDrivers(there, cwd, files, merge, whatToAsk) {
+    const attrs = merge ? ['filter', 'merge'] : ['filter'];
+    for (let at = 0; at < files.length; at += 200) {
+      const r = git((there || []).concat(['check-attr', '-z'], attrs, ['--'], files.slice(at, at + 200)), { GIT_LITERAL_PATHSPECS: '1' }, cwd);
+      if (r.status !== 0) gitFailed('git could not read the attributes of the files, so nothing was changed', r);
+      const parts = (r.stdout || '').split('\0');
+      for (let i = 0; i + 2 < parts.length; i += 3) {
+        if (BUILT_IN[parts[i + 1]] && !BUILT_IN[parts[i + 1]].includes(parts[i + 2])) {
+          refuse(parts[i] + ' passes through a ' + (parts[i + 1] === 'filter' ? 'content filter' : 'merge driver') + ' (' + parts[i + 2] + ', from a .gitattributes file in the working folder), a program that would run outside Codex\'s sandbox: ask the user to ' + whatToAsk);
+        }
+      }
+    }
+  }
+
+  // Every file git keeps in a folder, against that folder's attribute files.
+  // A status, a commit, a merge or a revert rereads any kept file whose time
+  // changed (the agent can touch one) and passes it through its content
+  // filter, so a filter named by an attributes file never saved in git is
+  // refused before any of them runs there. Listing the files reads nothing.
+  function refuseFolderDrivers(there, cwd, whatToAsk) {
+    const r = git((there || []).concat(['ls-files', '-z']), null, cwd);
+    if (r.status !== 0) gitFailed('git could not list the files it keeps, so nothing was changed', r);
+    refuseWorkDrivers(there, cwd, (r.stdout || '').split('\0').filter(Boolean), false, whatToAsk);
+  }
+
+  // The toolkit's own files in the main folder: the scripts Codex's rules let
+  // out of the sandbox, and the rules themselves. A merge, a pull or an undo
+  // that would change one is refused by its script, because the next call
+  // would run what it brought with the rules' trust. These are the paths under
+  // .agents/ or .codex/ that `to` changes since any one of `froms`.
+  function lockedChanges(froms, to) {
+    const changed = new Set();
+    for (const from of froms) for (const p of changedPaths(from, to)) if (/^\.(agents|codex)\//.test(p)) changed.add(p);
+    return [...changed].sort();
+  }
+  // A few names of a list, for a refusal.
+  const few = (list) => list.slice(0, 3).join(', ') + (list.length > 3 ? ' and ' + (list.length - 3) + ' more' : '');
+
   // The `origin` remote's address, when fetching from it starts no program of
   // the project's choosing. Refused for an address with a transport of its own
   // (ext::, fd::, a helper) or a leading dash, and when git's settings name a
@@ -215,12 +277,15 @@ function kit(script, filename) {
     if (given.startsWith('-')) refuse(what + ' may not start with a dash: ' + given);
     if (given.includes('\0')) refuse(what + ' is not a name');
     const abs = path.resolve(holderRoot, given);
-    if (abs === holderRoot) refuse(what + ' names the whole folder: name the files instead');
-    if (!inside(holderRoot, abs)) refuse(what + ' is outside ' + (holderRoot === root ? 'the project' : 'the side copy') + ': ' + given);
+    const place = holderRoot === root ? 'the project' : 'the side copy';
+    if (abs === holderRoot) refuse(what + ' names the whole of ' + place + ': name the files or folders instead');
+    if (!inside(holderRoot, abs)) refuse(what + ' is outside ' + place + ': ' + given);
+    // The folder that holds it, as the disk resolves it; a folder that does not
+    // exist yet (a deleted file's) is judged by the nearest one that does.
     let holder = path.dirname(abs);
     while (!fs.existsSync(holder) && holder !== holderRoot && inside(holderRoot, holder)) holder = path.dirname(holder);
     const real = realOrNull(holder);
-    if (real === null || !inside(holderRoot, real)) refuse(what + ' is outside, through a linked folder: ' + given);
+    if (real === null || !inside(holderRoot, real)) refuse(what + ' is outside ' + place + ', through a linked folder: ' + given);
     const resolved = path.join(real, path.relative(holder, abs));
     if (gitDirs.concat([path.join(holderRoot, '.git')]).some(g => inside(g, resolved))) refuse(what + ' is inside git\'s own folder: ' + given);
     const rel = path.relative(holderRoot, resolved).split(path.sep).join('/');
@@ -228,7 +293,7 @@ function kit(script, filename) {
     return rel;
   }
 
-  return { root, self, scriptsDir, ENV, refuse, gitFailed, git, ask, out, start, ruleWords, typed, mainFolder, base, holdBase, listed, sideCopy, refuseTreeDrivers, heldPath, originForFetch, NO_PROGRAM_TRANSPORT };
+  return { root, self, scriptsDir, ENV, refuse, gitFailed, git, ask, out, start, ruleWords, typed, mainFolder, repoFolder, refuseHooks, base, holdBase, listed, sideCopy, refuseTreeDrivers, changedPaths, refuseWorkDrivers, refuseFolderDrivers, lockedChanges, few, heldPath, originForFetch, NO_PROGRAM_TRANSPORT };
 }
 
 module.exports = { kit };

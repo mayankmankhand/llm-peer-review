@@ -65,7 +65,8 @@ const standIn = (name, answer, exit) => write(BIN, name, [
   '#!/usr/bin/env node',
   'const fs = require("fs");',
   'fs.appendFileSync(' + JSON.stringify(LOG) + ', JSON.stringify({ name: ' + JSON.stringify(name) + ', self: process.argv[1], args: process.argv.slice(2), cwd: process.cwd(),',
-  '  files: fs.readdirSync(process.cwd()).sort(), env: Object.keys(process.env).filter(k => /^(GH|GLAB|NPM|GIT|NODE)_/i.test(k)).sort(), path: process.env.PATH }) + "\\n");',
+  '  files: fs.readdirSync(process.cwd()).sort(), env: Object.keys(process.env).filter(k => /^(GH|GLAB|NPM|GIT|NODE)_/i.test(k)).sort(), path: process.env.PATH,',
+  '  pkg: fs.existsSync("package.json") ? fs.readFileSync("package.json", "utf8") : null }) + "\\n");',
   'process.stdout.write(' + JSON.stringify(answer) + ');',
   'process.exit(' + (exit || 0) + ');',
   '',
@@ -236,6 +237,20 @@ console.log('\nthe host-read script');
   check('314: audit refuses a lock file that is a link, and a project with no lock file', refused(linked, /linked file/) && refused(none, /nothing npm can scan/) && calls().length === 0, show(linked) + ' / ' + show(none));
 }
 
+// 7b. audit started inside a side copy scans that side copy's package files,
+//     which may differ from the main folder's, and never the main folder's.
+{
+  const root = makeProject(GITHUB);
+  const side = path.join(root, '.claude', 'worktrees', 'worktree-1');
+  git(root, ['worktree', 'add', '-q', '-b', 'worktree-1', side, 'HEAD']);
+  write(side, 'package.json', '{"name":"pocket","version":"1.1.0","dependencies":{"lodash":"4.17.20"}}\n');
+  forget();
+  const got = run(root, ['audit'], { cwd: side });
+  const c = calls()[0] || { pkg: null, cwd: '' };
+  check('314: audit started inside a side copy scans the side copy\'s packages',
+    got.status === 0 && typeof c.pkg === 'string' && c.pkg.includes('lodash') && !c.pkg.includes('moment') && !c.cwd.startsWith(root), show(got) + ' / ' + JSON.stringify({ pkg: c.pkg, cwd: c.cwd }));
+}
+
 // 8. A GitLab remote: the same actions call glab, with glab's own words.
 {
   const root = makeProject('git@gitlab.com:example/pocket.git');
@@ -246,6 +261,13 @@ console.log('\nthe host-read script');
   check('314: on a GitLab remote the same actions call glab',
     issue.status === 0 && issue.stdout === '{"title":"A GitLab title","description":"A GitLab body"}' && pr.status === 0 && seen.length === 2 && seen.every(c => c.name === 'glab') &&
     seen[0].args.join(' ') === 'issue view 5 --output json' && seen[1].args.join(' ') === 'mr view 6 --output json', show(issue) + ' / ' + JSON.stringify(seen.map(c => [c.name, c.args])));
+  // The list, the diff and the newest landing, each with glab's own words.
+  forget();
+  const reads = [run(root, ['pr-list']), run(root, ['pr-diff', '6']), run(root, ['merged'])];
+  const asked = calls().map(c => c.name + ' ' + c.args.join(' '));
+  check('314: on a GitLab remote the list, the diff and the newest landing call glab',
+    reads.every(r => r.status === 0) && asked.length === 3 && asked[0] === 'glab mr list --all --per-page 30 --output json' && asked[1] === 'glab mr diff 6' &&
+    asked[2] === 'glab mr list --merged --order merged_at --sort desc --per-page 1 --output json --jq=.[0].merge_commit_sha', reads.map(show).join(' / ') + ' / ' + JSON.stringify(asked));
 }
 
 // where: the commands by the full paths the rules file names, or exit 3.

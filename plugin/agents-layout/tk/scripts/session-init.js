@@ -2040,6 +2040,12 @@ function digestLine(line) {
   if (CAPS_WORD.test(head[2].replace(/^\s+/, "")) || VERDICT_WORD.test(bare(head[2]))) {
     return { error: "a Digest line is not in the shape `- R<n>: <VERDICT>`: " + shown + " (a verdict needs the colon after the finding number; a note starts with other words)" };
   }
+  // Words between the number and the colon (`R3 and R4: NOT FIXED`, `R3 (round
+  // 2): PAGED`) do not make a verdict a note: a colon and then a verdict word,
+  // in any case and behind markup, is refused wherever it stands.
+  if (/:[\s*_`"'(\[\-.)=>~]*(?:not\s+fixed|fixed|paged|open)\b/i.test(head[2])) {
+    return { error: "a Digest line puts words between the finding number and the colon before its verdict: " + shown + " (write the numbers first, `R3: <VERDICT>` or `R3, R4: <VERDICT>`; a note holds no colon and verdict word)" };
+  }
   return { ids: ids, note: true };
 }
 

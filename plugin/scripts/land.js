@@ -60,13 +60,20 @@
 //   * No program of the project's own choosing runs: refused when a file of
 //     either tree being merged passes through a content filter or a merge
 //     driver that is not built in (a .gitattributes line, which the agent can
-//     write, choosing a program from git's settings).
+//     write, choosing a program from git's settings), and when a .gitattributes
+//     file in the working folder, saved in git or not, names one for a file
+//     the merge writes.
+//   * Nothing lands in the main folder that would change the toolkit's own
+//     files there (under .agents/ and .codex/): the scripts Codex's rules let
+//     out of the sandbox, and the rules themselves. land refuses a branch that
+//     changes one, and pull refuses to move main to a commit that does.
 //   * The landing message is read here, from a plain file inside the project,
 //     and handed to git as text.
 //   * temp-copy marks the side copy it makes inside git's own folder, which the
 //     sandbox keeps locked, and drop-temp removes only a side copy that carries
-//     the mark. drop-branch uses git's own safe delete, which refuses a branch
-//     main does not hold.
+//     the mark. drop-branch deletes only a branch whose every commit main
+//     holds, then with git's own safe delete; that delete alone would let a
+//     pushed branch go once the host holds it.
 //   * pull talks only to `origin`, with the checks the host-read script makes
 //     for a fetch, and only ever moves main forward.
 //   * mark and style write one git setting each, of a fixed name and a checked
@@ -176,6 +183,7 @@ function main() {
   const onMain = () => {
     const at = ask(['symbolic-ref', '--quiet', '--short', 'HEAD']);
     if (at.status !== 0 || out(at) !== main) refuse('the project\'s main folder is not on ' + main + ', so nothing lands here: ask the user');
+    k.refuseFolderDrivers(null, root, 'do this step of the landing');
     clean(null, root, 'the main folder');
   };
   const merging = (copy) => fs.existsSync(path.join(copy.admin, 'MERGE_HEAD'));
@@ -231,7 +239,12 @@ function main() {
     const branch = branchName(args[1], 'the branch');
     if (branch === main) refuse(main + ' is the default branch and is never deleted here');
     if (!branchExists(branch)) refuse('no branch ' + branch + ' in this project');
-    // Git's own safe delete: it refuses a branch that holds a commit main lacks.
+    // Main must hold every commit of the branch. Git's own safe delete asks a
+    // branch's upstream instead when it has one, so on its own it would let a
+    // pushed branch go whose work main still lacks.
+    if (git(['merge-base', '--is-ancestor', 'refs/heads/' + branch, 'refs/heads/' + main]).status !== 0) {
+      refuse('branch ' + branch + ' holds work ' + main + ' does not have, so it is kept: ask the user');
+    }
     const r = git(['branch', '-d', '--', branch]);
     if (r.status !== 0) gitFailed('git kept the branch (it holds work ' + main + ' does not have, or a side copy is on it)', r);
     console.log('branch deleted: ' + branch);
@@ -281,7 +294,11 @@ function main() {
     const theirs = commitOf('refs/remotes/origin/' + main);
     if (theirs === null) refuse('origin has no ' + main + ' to move to');
     // Moving main forward checks the incoming files out.
+    const ours = commitOf('HEAD');
+    const locked = k.lockedChanges([ours], theirs);
+    if (locked.length) refuse('origin\'s ' + main + ' changes the toolkit\'s own files in .agents/ or .codex/ (' + k.few(locked) + '), which Codex\'s rules trust, so main is not moved from here: ask the user to pull themselves');
     k.refuseTreeDrivers(gitDir, theirs, false, 'pull');
+    k.refuseWorkDrivers(null, root, k.changedPaths(ours, theirs), false, 'pull');
     const moved = git(['merge', '--ff-only', '--no-edit', theirs]);
     if (moved.status !== 0) gitFailed('main could not be moved forward to origin\'s (they have grown apart, or files in this folder are in the way), so nothing was changed', moved);
     console.log('main moved to ' + commitOf('HEAD'));
@@ -297,8 +314,14 @@ function main() {
     const message = messageFrom(args[3]);
     const ours = commitOf('HEAD');
     const theirs = commitOf('refs/heads/' + branch);
+    // The changes the branch made since it was cut, against every cut point
+    // git finds: one under .agents/ or .codex/ never lands from here.
+    const bases = out(git(['merge-base', '--all', ours, theirs])).split('\n').filter(Boolean);
+    const locked = k.lockedChanges(bases.length ? bases : [ours], theirs);
+    if (locked.length) refuse('branch ' + branch + ' changes the toolkit\'s own files in .agents/ or .codex/ (' + k.few(locked) + '), which Codex\'s rules trust, so it does not land from here: ask the user to land it themselves');
     k.refuseTreeDrivers(gitDir, ours, true, 'land this branch');
     k.refuseTreeDrivers(gitDir, theirs, true, 'land this branch');
+    k.refuseWorkDrivers(null, root, k.changedPaths(ours, theirs), true, 'land this branch');
     const merged = git(['merge', '--no-ff', '-m', message, '--', branch]);
     if (merged.status !== 0) {
       // A landing never stops half done in a folder the agent cannot write.
@@ -325,6 +348,7 @@ function main() {
   const copy = k.sideCopy(gitDir, sideName(args[1]));
   const inCopy = (a, more) => git(copy.there.concat(a), more, copy.folder);
   if (copy.branch === null && action !== 'abort-merge') refuse('.claude/worktrees/' + copy.name + ' is on no branch, so there is nothing to bring up to date');
+  k.refuseFolderDrivers(copy.there, copy.folder, 'do this step of the landing');
 
   if (action === 'merge-main') {
     if (args.length > 3 || (args.length === 3 && args[2] !== 'origin')) refuse('merge-main takes a side copy\'s folder name, and the word origin for origin\'s main: ' + USAGE);
@@ -335,6 +359,7 @@ function main() {
     if (theirs === null) refuse('no ' + (args[2] === 'origin' ? 'origin/' : '') + main + ' in this project');
     k.refuseTreeDrivers(gitDir, copy.head, true, 'merge main in');
     k.refuseTreeDrivers(gitDir, theirs, true, 'merge main in');
+    k.refuseWorkDrivers(copy.there, copy.folder, k.changedPaths(copy.head, theirs), true, 'merge main in');
     const merged = inCopy(['merge', '--no-ff', '--no-edit', theirs]);
     if (merged.status !== 0) {
       const stuck = out(inCopy(['diff', '--name-only', '--diff-filter=U'])).split('\n').filter(Boolean);

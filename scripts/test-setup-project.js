@@ -2404,7 +2404,24 @@ fs.rmSync(layoutRepo, { recursive: true, force: true });
       && third.status === 0 && pointer(again, 'month-report') === edited
       && /^ {6}kept as they are, edited here or not written by setup: [^\n]*\.agents\/skills\/month-report\/SKILL\.md/m.test(third.out),
     'second ' + second.status + ' no-header ' + exists(again, '.agents/skills/no-header') + ' our-skill ' + JSON.stringify(String(pointer(again, 'our-skill')).slice(40, 100)) + ' third ' + third.status + ' | ' + second.out.slice(-500) + ' | ' + third.out.slice(-300));
-  for (const d of [own, shared, again]) fs.rmSync(d, { recursive: true, force: true });
+  // A third run after two other changes: the skill that only the user starts
+  // drops that flag, and an own helper takes a new name in its header. Each
+  // file is still there and still pointed at, so the entry this run no longer
+  // writes is stale and goes, since it is as setup wrote it, and the report says why.
+  const renamed = ownProject('setup-own-renamed-');
+  run(renamed, layoutPlugin, ['--agents', 'codex']);
+  write(renamed, '.claude/skills/our-rules/SKILL.md', '---\nname: our-rules\ndescription: Our house rules, loaded by name. Not a command.\n---\n\nRules.\n');
+  write(renamed, '.claude/agents/line-counter.md', '---\nname: line-tally\ndescription: Counts the lines of one file.\ntools: Read\n---\n\nCount them.\n');
+  const fourth = run(renamed, layoutPlugin, ['--agents', 'codex']);
+  const rec4 = pointersOf(renamed) || {};
+  check('314: an entry no longer written for a file still pointed at is removed',
+    fourth.status === 0 && !exists(renamed, '.agents/skills/our-rules/agents/openai.yaml') && pointer(renamed, 'our-rules') !== null
+      && !exists(renamed, '.codex/agents/line-counter.toml') && exists(renamed, '.codex/agents/line-tally.toml')
+      && rec4['.agents/skills/our-rules/agents/openai.yaml'] === undefined && rec4['.codex/agents/line-counter.toml'] === undefined
+      && /^ {6}to remove, no longer written for their file under \.claude\/: [^\n]*\.agents\/skills\/our-rules\/agents\/openai\.yaml/m.test(fourth.out)
+      && !/their file under \.claude\/ is gone/.test(fourth.out),
+    'policy ' + exists(renamed, '.agents/skills/our-rules/agents/openai.yaml') + ' old helper ' + exists(renamed, '.codex/agents/line-counter.toml') + ' | ' + fourth.out.slice(-500));
+  for (const d of [own, shared, again, renamed]) fs.rmSync(d, { recursive: true, force: true });
 }
 fs.rmSync(layoutPlugin, { recursive: true, force: true });
 

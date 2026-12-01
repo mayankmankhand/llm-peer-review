@@ -555,7 +555,7 @@ function fillLayoutTemplate(source, project) {
 // tool no longer chosen that the last copy wrote. Both are left in place.
 function planAgentsLayout(project, pluginRoot, agents, anyVersion, leaving) {
   const plan = { layout: false, version: null, newer: null, manifest: null, files: [], stale: [], unchosen: [], problems: [], sideCopy: [], ignoreAdd: [], ignoreDrop: [], oldProfile: null, warnings: [],
-    ownFound: 0, ownSkipped: [], ownGone: [], ownLeft: [], ownRecord: null };
+    ownFound: 0, ownSkipped: [], ownGone: [], ownStale: [], ownLeft: [], ownRecord: null };
   if (!agents || !agents.length) return plan;
   const root = path.join(pluginRoot, LAYOUT_DIR);
   const manifestBytes = readIfFile(path.join(root, LAYOUT_MANIFEST));
@@ -658,14 +658,20 @@ function planAgentsLayout(project, pluginRoot, agents, anyVersion, leaving) {
     // A pointer an earlier run wrote that this run does not plan. Its file
     // under .claude/ is gone: the pointer goes too when it is still as it was
     // written, and stays, as the project's own, when it was edited. Its file
-    // is still there (a tool no longer chosen, a name now skipped): left as it is.
+    // is still there and this run still points at it, only not by this entry
+    // (a helper given a new name, a skill that dropped its only-the-user
+    // flag): the entry is stale and goes the same way. Its file is still there
+    // and no longer pointed at (a tool no longer chosen, a name now skipped):
+    // left as it is.
     for (const dest of Object.keys(recorded).sort()) {
       const last = lastOf(dest);
       if (last === null || found.entries.some(e => e.dest === dest) || !OWN_DEST.test(dest) || !safeLayoutPath(dest) || !safeLayoutPath(last.source) || toolkitDests.has(dest)) continue;
       const current = readIfFile(path.join(project, dest));
       if (current === null) continue;
-      if (!going.has(last.source) && readIfFile(path.join(project, last.source)) !== null) { next[dest] = last; continue; }
-      if (sha256Lf(current) === last.sha256) plan.ownGone.push(dest); else plan.ownLeft.push(dest);
+      const pointedAt = found.entries.some(e => e.source === last.source) && (!/^\.codex\/|\/agents\/openai\.yaml$/.test(dest) || agents.includes('codex'));
+      if (!pointedAt && !going.has(last.source) && readIfFile(path.join(project, last.source)) !== null) { next[dest] = last; continue; }
+      if (sha256Lf(current) !== last.sha256) plan.ownLeft.push(dest);
+      else { plan.ownGone.push(dest); if (pointedAt) plan.ownStale.push(dest); }
     }
     const text = Buffer.from(JSON.stringify({ note: OWN_POINTERS_NOTE, pointers: Object.fromEntries(Object.keys(next).sort().map(k => [k, next[k]])) }, null, 2) + '\n', 'utf8');
     const have = readIfFile(path.join(project, OWN_POINTERS));
@@ -807,7 +813,9 @@ function agentsLayoutReport(plan, agents, recorded, done) {
     if (ownWrites.length) lines.push('      ' + (done ? 'written' : 'to write') + ': ' + ownWrites.map(f => f.dest).join(', '));
     const ownSame = own.filter(f => f.status === 'same').length;
     if (ownSame) lines.push('      already current: ' + ownSame);
-    if (plan.ownGone.length) lines.push('      ' + (done ? 'removed' : 'to remove') + ', their file under .claude/ is gone: ' + plan.ownGone.join(', '));
+    const ownFileGone = plan.ownGone.filter(d => !plan.ownStale.includes(d));
+    if (ownFileGone.length) lines.push('      ' + (done ? 'removed' : 'to remove') + ', their file under .claude/ is gone: ' + ownFileGone.join(', '));
+    if (plan.ownStale.length) lines.push('      ' + (done ? 'removed' : 'to remove') + ', no longer written for their file under .claude/: ' + plan.ownStale.join(', '));
     const ownKept = own.filter(f => f.status === 'kept').map(f => f.dest).concat(plan.ownLeft);
     if (ownKept.length) lines.push('      kept as they are, edited here or not written by setup: ' + ownKept.join(', '));
     for (const why of [...new Set(plan.ownSkipped.map(x => x.why))]) lines.push('      skipped, ' + why + ': ' + plan.ownSkipped.filter(x => x.why === why).map(x => x.source).join(', '));

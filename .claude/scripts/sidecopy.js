@@ -157,6 +157,7 @@ function main() {
     if (copy.branch === null) {
       // A side copy with no branch: the branch is made where it stands, which
       // changes no file, and its cut point is that commit.
+      k.refuseFolderDrivers(copy.there, copy.folder, 'name this side copy\'s branch');
       const r = git(copy.there.concat(['checkout', '-q', '-b', next]), null, copy.folder);
       if (r.status !== 0) gitFailed('git did not make the branch', r);
       if (copy.head) git(['config', 'branch.' + next + '.tkCut', copy.head]);
@@ -173,6 +174,8 @@ function main() {
   // action === 'remove'
   if (args.length !== 2 || !FOLDER_NAME.test(args[1])) refuse('remove takes one side copy\'s folder name, with no slash: ' + USAGE);
   const copy = k.sideCopy(gitDir, args[1]);
+  // Reading the side copy's state rereads its files: no filter may run.
+  k.refuseFolderDrivers(copy.there, copy.folder, 'remove this side copy');
   const status = git(copy.there.concat(['status', '--porcelain']), null, copy.folder);
   if (status.status !== 0) gitFailed('git could not read the side copy, so it was left alone', status);
   if (out(status) !== '') refuse('.claude/worktrees/' + args[1] + ' holds unsaved work (' + out(status).split('\n').length + ' changed or new file(s)): save it as a checkpoint first, or ask the user');

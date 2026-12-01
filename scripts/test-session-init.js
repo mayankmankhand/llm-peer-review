@@ -1651,6 +1651,12 @@ section('272. --chain <stage>: the countable part of M14', function () {
     ['colon-5', '- R3 - NOT FIXED - still there'], ['colon-6', '- R3 **PAGED** - waiting on the owner'], ['colon-7', '- R3 WONTFIX - not worth it']]
     .map(function (c) { return refusedFor(c[0], c[1], /colon/); }).filter(Boolean);
   check('316: a verdict word right after the number, in any case, is still refused', lostColon.length === 0, lostColon.join(' | '));
+  // Words between the number and the colon do not turn a verdict into a note:
+  // a line that holds a colon and then a verdict word is refused.
+  const wordsFirst = [['words-1', '- R3 and R4: NOT FIXED - still there'], ['words-2', '- R3 (round 2): NOT FIXED - still there'], ['words-3', 'R3 and R5: paged - waiting on the owner'],
+    ['words-4', '- R3 was one of two: **PAGED** - waiting']]
+    .map(function (c) { return refusedFor(c[0], c[1], /colon/); }).filter(Boolean);
+  check('316: a verdict after words before the colon is still refused', wordsFirst.length === 0, wordsFirst.join(' | '));
   check('316: the pass notes list the finding numbers of the note lines',
     notes(note).some(function (n) { return /note/.test(n) && /R3/.test(n) && /R5/.test(n) && !/R1/.test(n); }) &&
     notes(colonNote).some(function (n) { return /note/.test(n) && /R4/.test(n) && /R7, R8/.test(n); }) &&
