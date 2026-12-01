@@ -200,6 +200,10 @@ function main() {
   const copy = k.sideCopy(gitDir, args[1]);
   // Reading the side copy's state rereads its files: no filter may run.
   k.refuseFolderDrivers(copy.there, copy.folder, 'remove this side copy');
+  // The files of an earlier undo, merge or abort must be in place first: until
+  // then git's record is ahead of them, and the check for unsaved work below
+  // would ask for a save instead of naming the line that brings them in.
+  k.settlePending(k.place(gitDir, copy), 'remove this side copy');
   const status = git(copy.there.concat(['status', '--porcelain']), null, copy.folder);
   if (status.status !== 0) gitFailed('git could not read the side copy, so it was left alone', status);
   if (out(status) !== '') refuse('.claude/worktrees/' + args[1] + ' holds unsaved work (' + out(status).split('\n').length + ' changed or new file(s)): save it as a checkpoint first, or ask the user');

@@ -537,7 +537,9 @@ function kit(script, filename) {
     if (filesAre(p, rec.to, paths)) { clear(); return; }
     const changed = differFrom(p, rec.from, paths);
     const waiting = paths.filter(x => !changed.has(x));
-    if (waiting.length === rec.paths.length) refuse('the files of the last ' + rec.action + ' are not in place yet, so nothing more is done ' + p.where + ' until they are: run `' + applyLine(p) + '` inside the sandbox first, on a line of its own');
+    // Counted against the paths still checked: the caller's own paths are set
+    // aside, not changed by hand, and the line then brings only the others.
+    if (waiting.length === paths.length) refuse('the files of the last ' + rec.action + ' are not in place yet, so nothing more is done ' + p.where + ' until they are: run `' + applyLine(p, paths.length === rec.paths.length ? null : waiting) + '` inside the sandbox first, on a line of its own');
     if (waiting.length) refuse('some files of the last ' + rec.action + ' are not in place yet (' + few(waiting) + '; the others were changed since), so nothing more is done ' + p.where + ' until they are: run `' + applyLine(p, waiting) + '` inside the sandbox first, on a line of its own');
     clear();
   }

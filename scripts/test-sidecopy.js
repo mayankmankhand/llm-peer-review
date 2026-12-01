@@ -399,6 +399,21 @@ const runDelete = (root, r) => { const m = DELETE_NEXT.exec((r && r.stdout) || '
     refused(locked, /locked/) && sideCopies(other) === 1 && exists(other, '.claude/worktrees/worktree-2/a.txt'),
     show(withSub) + ' / ' + show(locked));
 }
+// While the files of an undo in the side copy are still waiting, remove names
+// the line that brings them in rather than asking for a save: git's record
+// already moved, so the waiting files read as unsaved work.
+{
+  const root = makeProject();
+  run(root, ['add', '1']);
+  const side = path.join(root, '.claude', 'worktrees', 'worktree-1');
+  write(side, 'a.txt', 'a changed in the side copy\n');
+  git(side, ['commit', '-q', '-am', 'Change a in the side copy']);
+  const undo = spawnSync(process.execPath, [path.join(root, COPY_DIR, 'checkpoint.js'), '--in', '.claude/worktrees/worktree-1', 'undo', git(side, ['rev-parse', 'HEAD']).out], { cwd: root, env: BASE_ENV, encoding: 'utf8', timeout: 60000 });
+  const r = run(root, ['remove', 'worktree-1']);
+  check('320: remove while the files of an undo are waiting prints the line to run, not a save',
+    undo.status === 0 && refused(r, /git -C \.claude\/worktrees\/worktree-1 apply /) && !/save it as a checkpoint/.test(r.stderr) && sideCopies(root) === 1,
+    'undo exit ' + undo.status + ' ' + JSON.stringify(undo.stderr) + ' / ' + show(r));
+}
 
 console.log('');
 if (failures.length === 0) { console.log(passed + ' checks passed.\n'); process.exit(0); }

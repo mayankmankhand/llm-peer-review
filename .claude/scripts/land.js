@@ -481,8 +481,11 @@ function main() {
     if (args.length > 3 || (args.length === 3 && args[2] !== 'origin')) refuse('merge-main takes a side copy\'s folder name, and the word origin for origin\'s main: ' + USAGE);
     if (copy.branch === main) refuse('this side copy is on ' + main + ' itself');
     if (merging(copy)) refuse('a merge is already stopped in this side copy: fix its files and run finish-merge, or abort-merge');
-    clean(copy.there, copy.folder, 'the side copy');
+    // The files of an earlier undo, merge or abort must be in place first, as
+    // in the main folder: until then git's record is ahead of them, and the
+    // check for unsaved work would ask for a save instead of naming the line.
     k.settlePending(at, 'merge main in');
+    clean(copy.there, copy.folder, 'the side copy');
     const theirs = commitOf(args[2] === 'origin' ? 'refs/remotes/origin/' + main : 'refs/heads/' + main);
     if (theirs === null) refuse('no ' + (args[2] === 'origin' ? 'origin/' : '') + main + ' in this project');
     const ours = copy.head;
@@ -549,15 +552,22 @@ function main() {
     if (args.length !== 2) refuse('abort-merge takes a side copy\'s folder name: ' + USAGE);
     if (!merging(copy)) refuse('no merge is stopped in this side copy');
     // The paths the stopped merge touched: those git's record of the files, or
-    // the files themselves, hold otherwise than HEAD. The files are put back
-    // to HEAD by the printed line, from what they hold now, so a merge whose
-    // own line never ran gives up with nothing to bring.
+    // the files themselves, hold otherwise than HEAD, among the paths main
+    // changed since the two met, which are all a merge can bring. The files
+    // are put back to HEAD by the printed line, from what they hold now, so a
+    // merge whose own line never ran gives up with nothing to bring, and an
+    // edit made meanwhile to a file the merge never brought is kept, as git's
+    // own abort keeps it.
     const headNow = out(inCopy(['rev-parse', 'HEAD']));
     const headTree = out(git(['rev-parse', headNow + '^{tree}']));
     const cached = inCopy(['diff', '--cached', '--name-only', '-z', '--no-renames', 'HEAD'], LITERAL);
     const worked = inCopy(['diff', '--name-only', '-z', '--no-renames', 'HEAD'], LITERAL);
     if (cached.status !== 0 || worked.status !== 0) gitFailed('git could not read the merge\'s files, so nothing was changed', cached.status !== 0 ? cached : worked);
-    const touched = [...new Set(listOf(cached).concat(listOf(worked)))].sort();
+    const theirs = fs.readFileSync(path.join(copy.admin, 'MERGE_HEAD'), 'utf8').trim();
+    const met = git(['merge-base', headNow, theirs]);
+    if (met.status !== 0) gitFailed('git could not find where the branch and main met, so nothing was changed', met);
+    const brought = new Set(k.changedPaths(out(met), theirs));
+    const touched = [...new Set(listOf(cached).concat(listOf(worked)))].filter(x => brought.has(x)).sort();
     const now = treeFrom(headNow, touched.map(x => ({ path: x, entry: workingEntry(x) })));
     const paths = now === headTree ? [] : k.changedPaths(now, headTree);
     const reset = inCopy(['read-tree', '--reset', headNow]);

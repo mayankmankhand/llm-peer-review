@@ -730,6 +730,45 @@ const trackedState = (root) => git(root, ['ls-files']).out.split('\n').filter(Bo
     !fs.existsSync(folder) && branches(root).includes('spare') && !fs.existsSync(path.join(root, '.git', 'tk-held', 'merge-7')),
     show(made) + ' / ' + show(r) + ' / removers ' + removers.map(c => c.words).join(' | ') + ' / kept ' + kept + ' / listed ' + listed);
 }
+// Giving up a stopped merge puts back only the files the merge brought, as
+// git's own abort does: an edit made meanwhile to another file is kept.
+{
+  const { root, side } = makeProject({ mainMoves: 'conflict' });
+  applySide(root, run(root, ['merge-main', 'worktree-1']));
+  write(side, 'b.txt', 'b line, edited during the merge\n');
+  const gaveUp = run(root, ['abort-merge', 'worktree-1']);
+  const applied = applySide(root, gaveUp);
+  check('320: abort-merge keeps an edit made during the merge to a file the merge never touched',
+    gaveUp.status === 0 && applied.status === 0 && read(side, 'b.txt') === 'b line, edited during the merge\n' && read(side, 'a.txt') === 'a line, changed in the side copy\n',
+    show(gaveUp) + ' / apply ' + JSON.stringify(applied));
+}
+// While an earlier step's files are still waiting, merge-main names the line
+// that brings them in, as the main folder does, rather than asking for a save:
+// git's record already moved, so the waiting files read as unsaved work.
+{
+  const { root, side } = makeProject({ mainMoves: 'conflict' });
+  applySide(root, run(root, ['merge-main', 'worktree-1']));
+  const gaveUp = run(root, ['abort-merge', 'worktree-1']);
+  const tip = head(side);
+  const again = run(root, ['merge-main', 'worktree-1']);
+  check('320: merge-main while the files of an abort are waiting prints the line to run, not a save',
+    gaveUp.status === 0 && refused(again, /git -C \.claude\/worktrees\/worktree-1 apply /) && !/not saved as a checkpoint/.test(again.stderr) && head(side) === tip,
+    show(gaveUp) + ' / ' + show(again));
+}
+// A take while the merge's other files are still waiting says they are not in
+// place yet: none of them was changed by hand.
+{
+  const { root, side } = makeProject({ mainMoves: 'conflict' });
+  write(side, 'b.txt', 'b line, changed in the side copy\n');
+  commit(side, 'the side copy changes b');
+  write(root, 'b.txt', 'b line, changed on main\n');
+  commit(root, 'main changes b');
+  const stopped = run(root, ['merge-main', 'worktree-1']);
+  const took = run(root, ['take', 'worktree-1', 'theirs', 'a.txt']);
+  check('320: take while the other files of a stopped merge are waiting says they are waiting, not changed by hand',
+    stopped.status === 0 && refused(took, /the files of the last merge are not in place yet/) && !/changed since/.test(took.stderr) && /apply --include=b\.txt /.test(took.stderr),
+    show(stopped) + ' / ' + show(took));
+}
 
 console.log('');
 if (failures.length === 0) { console.log(passed + ' checks passed.\n'); process.exit(0); }
