@@ -10,7 +10,7 @@
     "antigravity/agents/audit-skeptic.md": {
       "path": ".agents/agents/audit-skeptic.md",
       "tool": "antigravity",
-      "sha256": "6554cfdde5f18b1b09cedc5c55d8749870749cf14966e848808389eacc7bfe6c"
+      "sha256": "6f5ceab5284eb920314f3b262c2450a01c300fe6aa749d7f84899d8853b28773"
     },
     "antigravity/agents/correction-extractor.md": {
       "path": ".agents/agents/correction-extractor.md",
@@ -90,7 +90,7 @@
     "codex/agents/audit-skeptic.toml": {
       "path": ".codex/agents/audit-skeptic.toml",
       "tool": "codex",
-      "sha256": "a331f7e5758d0b59fa5444af2d3b294a259dd8a20ed433539f885deeec1ca1d6"
+      "sha256": "c1989e38548415750de01addca3017319d8652915d9117e77140a22a609534c4"
     },
     "codex/agents/correction-extractor.toml": {
       "path": ".codex/agents/correction-extractor.toml",
@@ -214,7 +214,7 @@
     "gemini/agents/audit-skeptic.md": {
       "path": ".gemini/agents/audit-skeptic.md",
       "tool": "gemini",
-      "sha256": "da7382180eb27daaa72000272b1b309fc543de0d04f219cd80f86824c646b57b"
+      "sha256": "c7d4b05bf0adcf7272a4ae109d983d18526fa3a06cda167a5989390adea572b8"
     },
     "gemini/agents/correction-extractor.md": {
       "path": ".gemini/agents/correction-extractor.md",
@@ -564,7 +564,7 @@
     "skills/review/SKILL.md": {
       "path": ".agents/skills/review/SKILL.md",
       "tool": "all",
-      "sha256": "5f9de6a04b1e2d137aebd4075008b0dfec3c88227ac95d2eabd12e1461152617"
+      "sha256": "fb068544241f0faba08fa9acb4b511853c86e0d129978a3b0622e6df6a663f6f"
     },
     "skills/security-audit/SKILL.md": {
       "path": ".agents/skills/security-audit/SKILL.md",
@@ -824,7 +824,7 @@
     "tk/skills/shared/hitl-loop.md": {
       "path": ".agents/tk/skills/shared/hitl-loop.md",
       "tool": "all",
-      "sha256": "b3d8b272de7d5c256a5e2113f3f6bd55b5bf350414207c24fcfe4a99d51ee131"
+      "sha256": "b14309b9fe9b41a52216ddf986a6da0c8fd4e4e7ea5247b2eb7bb67ee23cc7fe"
     },
     "tk/skills/shared/hitl-stages.md": {
       "path": ".agents/tk/skills/shared/hitl-stages.md",
@@ -884,7 +884,7 @@
     "tk/skills/shared/report-format.md": {
       "path": ".agents/tk/skills/shared/report-format.md",
       "tool": "all",
-      "sha256": "492c16addd4f6cddee718f2c8c1e09d33c9d63ec313cfc1bdcb14bedf945fb74"
+      "sha256": "e1a474469a7d0545703c6be705fd2e8d39079d6809fa36ab8fb6ff7b352867f8"
     },
     "tk/skills/shared/severity-anchors.md": {
       "path": ".agents/tk/skills/shared/severity-anchors.md",
