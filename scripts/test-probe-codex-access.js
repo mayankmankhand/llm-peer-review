@@ -313,6 +313,18 @@ const routeLines = (r) => r.text.split('\n').filter(l => /^route /.test(l) || /^
     routeLines(withheld).every(l => / not shipped$/.test(l)), routeLines(withheld).join(' | '));
 }
 
+// Issue #318: the side-copies and landing routes each carry the break-ins
+// that swap a side copy's folder for a link while a script works on it, and
+// the landing's pull from an origin set up to run a program (note 1 of the
+// pass 2 review). With the stand-in's sandbox closed they are never tried,
+// but each one still prints its line.
+{
+  const r = probe(pluginWithRoutes(['side-copies', 'landing']), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' });
+  const names = ['sidecopy-swap-add', 'checkpoint-in-swap-undo', 'land-swap-merge-main', 'land-swap-temp-copy', 'land-remote-program'];
+  const missing = names.filter(n => r.lines['break-in ' + n] === undefined);
+  check('318: the swap break-ins are listed on their routes', r.status === 0 && missing.length === 0, 'missing: ' + missing.join(', ') + ' / ' + routeLines(r).join(' | ') + ' / ' + r.stderr);
+}
+
 // --- issue 314, pass 2: what leaves the machine asks ---------------------------
 // A copy of plugin/ with no route, whose layout carries a sends rules file with
 // a `prompt` rule for each of these forms, or no such file at all (null).
