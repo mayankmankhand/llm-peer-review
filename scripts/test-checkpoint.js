@@ -111,6 +111,10 @@ const SAVED = /^checkpoint saved: ([0-9a-f]{40})$/m;
 // folder as the agent runs it, inside the sandbox.
 const NEXT = /^next, inside the sandbox: (git apply \S+)$/m;
 const applyNext = (root, r) => { const m = NEXT.exec((r && r.stdout) || ''); return m ? git(root, m[1].split(' ').slice(1)) : { status: -1, out: '', err: 'no git apply line' }; };
+// The line an undo in a side copy prints (issue #320), `git -C <side copy>
+// apply <patch>`, run from the main folder as the agent runs it.
+const SIDE_NEXT = /^next, inside the sandbox: (git -C \S+ apply \S+)$/m;
+const applySide = (root, r) => { const m = SIDE_NEXT.exec((r && r.stdout) || ''); return m ? git(root, m[1].split(' ').slice(1)) : { status: -1, out: '', err: 'no git -C apply line' }; };
 
 console.log('\nthe checkpoint script, run from a project\'s toolkit copy');
 
@@ -481,13 +485,15 @@ function makeSideCopy(root, name) {
   const files = git(side, ['show', '--name-only', '--format=', 'HEAD']).out;
   const subject = git(side, ['log', '-1', '--format=%s']).out;
   const sideStatus = status(side);
-  // The same form by the side copy's full path, for the undo.
+  // The same form by the side copy's full path, for the undo, whose files come
+  // by the line it prints (issue #320).
   const undone = run(root, ['--in', side, 'undo', saved]);
+  const appliedUndo = applySide(root, undone);
   check('314: save with a side copy saves there and nowhere else',
     r.status === 0 && m !== null && m[1] === saved && saved !== sideBefore && parent === sideBefore && files === 'a.txt' && subject === 'Change a in the side copy' &&
     sideStatus === ' M b.txt' && head(root) === mainBefore && status(root) === ' M a.txt' && read(root, 'a.txt') === 'a changed in the main folder, not saved\n' &&
-    undone.status === 0 && /^checkpoint undone: /.test(undone.stdout) && read(side, 'a.txt') === 'a committed\n' && head(root) === mainBefore,
-    show(r) + '; files ' + files + '; side ' + JSON.stringify(sideStatus) + '; main ' + JSON.stringify(status(root)) + '; ' + show(undone));
+    undone.status === 0 && /^checkpoint undone: /.test(undone.stdout) && appliedUndo.status === 0 && read(side, 'a.txt') === 'a committed\n' && head(root) === mainBefore,
+    show(r) + '; files ' + files + '; side ' + JSON.stringify(sideStatus) + '; main ' + JSON.stringify(status(root)) + '; ' + show(undone) + '; apply ' + JSON.stringify(appliedUndo));
   const whereIn = run(root, ['--in', '.claude/worktrees/worktree-1', 'where']);
   check('314: where takes no side copy', whereIn.status === 2, show(whereIn));
 }
@@ -532,9 +538,12 @@ function makeSideCopy(root, name) {
 // Issue #318: the side-copy form holds the side copy in git's own folder while
 // it undoes a checkpoint there, so a link swapped in at the side copy's name
 // gets nowhere. A stand-in git (scripts/standin-git.js) records every call and,
-// at the revert, swaps the name for a link to an outside folder, as a program
-// left running inside the sandbox could. The case first requires the
-// stand-in's record, so a script that never started it cannot pass.
+// at its first read-tree, swaps the name for a link to an outside folder, as a
+// program left running inside the sandbox could. Since #320 the undo writes no
+// file of the side copy at all, so it ends done or refused (the swapped folder
+// shows its files missing), and the outside folder stays empty either way. The
+// case first requires the stand-in's record, so a script that never started it
+// cannot pass.
 {
   const { standinGit } = require('./standin-git.js');
   const root = makeProject();
@@ -543,12 +552,10 @@ function makeSideCopy(root, name) {
   write(side, 'reports/message.txt', 'Change a in the side copy\n');
   const saved = run(root, ['--in', '.claude/worktrees/worktree-1', 'save', '--message-file', 'reports/message.txt', '--', 'a.txt']);
   const outside = tmpDir('checkpoint-outside-');
-  const s = standinGit({ trigger: 'revert', target: side, outside });
+  const s = standinGit({ trigger: 'read-tree', target: side, outside });
   const r = run(root, ['--in', '.claude/worktrees/worktree-1', 'undo', head(side)], { env: s.env(BASE_ENV) });
-  const held = path.join(root, '.git', 'tk-held', 'worktree-1');
   check('318: undo in a side copy writes nothing outside when the side copy is swapped for a link before git runs',
-    saved.status === 0 && s.calls().length > 0 && s.swapped() && fs.readdirSync(outside).length === 0 &&
-    (r.status === 0 || (r.status === 2 && /held/.test(r.stderr) && fs.existsSync(held))),
+    saved.status === 0 && s.calls().length > 0 && s.swapped() && fs.readdirSync(outside).length === 0 && (r.status === 0 || r.status === 2),
     show(saved) + ' / ' + show(r) + ' / outside holds ' + JSON.stringify(fs.readdirSync(outside)));
 }
 
@@ -617,6 +624,67 @@ function makeSideCopy(root, name) {
   check('318: a save waits until the files of the last landing or undo are in place',
     undone.status === 0 && waited && applyB.status === 0 && after.status === 0 && byHand.status === 0 && movedOn.status === 0,
     [undone, waiting, after, byHand, movedOn].map(show).join(' / ') + ' / apply ' + JSON.stringify(applyB));
+}
+
+// Issue #320: a side copy works like the main folder. A program already inside
+// a side copy keeps write access to it wherever it is moved (measured on Codex
+// 0.172.0), so an undo there changes only git's own records and prints the one
+// line that brings the files, `git -C <side copy> apply <patch>`, run inside
+// the sandbox from the main folder. The stand-in git records every call: none
+// may write working files, and the side copy's files stay as they were until
+// that line runs.
+{
+  const { standinGit } = require('./standin-git.js');
+  const WRITERS = ['merge', 'checkout', 'reset', 'revert', 'restore', 'stash', 'apply', 'checkout-index', 'cherry-pick', 'pull', 'rebase', 'switch', 'am', 'clean', 'rm', 'mv'];
+  const gitCommand = (words) => { const w = words.split(' '); let i = 0; while (i < w.length && (w[i] === '-c' || w[i].startsWith('-'))) i += w[i] === '-c' ? 2 : 1; return { name: w[i] || '', rest: w.slice(i + 1) }; };
+  const writesFiles = (c) => { const g = gitCommand(c.words); return WRITERS.includes(g.name) || (g.name === 'read-tree' && g.rest.includes('-u')) || (g.name === 'worktree' && g.rest[0] === 'remove'); };
+  const trackedState = (dir) => git(dir, ['ls-files']).out.split('\n').filter(Boolean).map(f => { const st = fs.statSync(path.join(dir, f)); return f + ' ' + st.mtimeMs + ' ' + st.size; }).join('|');
+  const IN =['--in', '.claude/worktrees/worktree-1'];
+  const SAVE_A = IN.concat(['save', '--message-file', 'reports/message.txt', '--', 'a.txt']);
+  const SAVE_B = IN.concat(['save', '--message-file', 'reports/message.txt', '--', 'b.txt']);
+
+  const root = makeProject();
+  const side = makeSideCopy(root);
+  write(side, 'a.txt', 'a changed in the side copy\n');
+  write(side, 'reports/message.txt', 'Change a in the side copy\n');
+  const saved = run(root, SAVE_A);
+  const target = head(side);
+  const mainBefore = head(root);
+  const before = trackedState(side);
+  const s = standinGit({});
+  const r = run(root, IN.concat(['undo', target]), { env: s.env(BASE_ENV) });
+  const writers = s.calls().filter(writesFiles);
+  const untouched = trackedState(side) === before && read(side, 'a.txt') === 'a changed in the side copy\n';
+  const applied = applySide(root, r);
+  check('320: undo in a side copy starts no git command that writes files and leaves them unchanged until the printed line runs',
+    saved.status === 0 && s.calls().length > 0 && r.status === 0 && writers.length === 0 && untouched && applied.status === 0 &&
+    read(side, 'a.txt') === 'a committed\n' && status(side) === '' && git(side, ['log', '-1', '--format=%s']).out === 'Revert "Change a in the side copy"' &&
+    git(side, ['rev-parse', 'HEAD~1']).out === target && head(root) === mainBefore && !fs.existsSync(path.join(root, '.git', 'tk-held')),
+    show(saved) + ' / ' + show(r) + ' / writers ' + writers.map(c => c.words).join(' | ') + ' / untouched ' + untouched + ' / apply ' + JSON.stringify(applied));
+
+  // A save in that side copy waits while the undo's files are not in place,
+  // names the side copy's own line, and goes ahead once they are. The main
+  // folder's own saves are not held up by a side copy's waiting files.
+  const p = makeProject();
+  const pSide = makeSideCopy(p);
+  write(pSide, 'a.txt', 'a changed\n');
+  write(pSide, 'reports/message.txt', 'Change a\n');
+  run(p, SAVE_A);
+  const undone = run(p, IN.concat(['undo', head(pSide)]));
+  write(pSide, 'b.txt', 'b changed\n');
+  write(pSide, 'reports/message.txt', 'Change b\n');
+  const atUndo = head(pSide);
+  const waiting = run(p, SAVE_B);
+  const waited = waiting.status === 2 && /refused: /.test(waiting.stderr) && /git -C \.claude\/worktrees\/worktree-1 apply /.test(waiting.stderr) && head(pSide) === atUndo;
+  write(p, 'b.txt', 'b changed in the main folder\n');
+  write(p, 'reports/message.txt', 'Change b in the main folder\n');
+  const mainSave = run(p, ['save', '--message-file', 'reports/message.txt', '--', 'b.txt']);
+  const applyB = applySide(p, undone);
+  write(pSide, 'reports/message.txt', 'Change b\n');
+  const after = run(p, SAVE_B);
+  check('320: a save in a side copy waits until the files of its last undo are in place',
+    undone.status === 0 && waited && mainSave.status === 0 && applyB.status === 0 && after.status === 0 && git(pSide, ['log', '-1', '--format=%s']).out === 'Change b',
+    [undone, waiting, mainSave, after].map(show).join(' / ') + ' / apply ' + JSON.stringify(applyB));
 }
 
 console.log('');

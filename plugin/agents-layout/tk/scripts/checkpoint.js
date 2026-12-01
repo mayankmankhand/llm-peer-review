@@ -28,9 +28,10 @@
 //          before each checkpoint.
 //   save   stages the named paths and commits exactly those, with the message
 //          the file holds. Every other change in the tree stays as it was.
-//   undo   reverses one commit of this branch with a new commit (git revert).
-//          A revert that does not apply cleanly is cleared again, so nothing is
-//          left half done in a folder the agent cannot write.
+//   undo   reverses one commit of this branch with a new commit, as git revert
+//          makes it, changing only git's own records (#318, #320): it prints
+//          `next, inside the sandbox: <git apply line>`, which brings the
+//          files. An undo that does not apply cleanly changes nothing.
 //   --in   (issue #314, pass 2) the same two actions inside one of this
 //          project's side copies: a folder directly under .claude/worktrees/
 //          that git itself lists as this repository's, reached through no
@@ -222,29 +223,29 @@ function main() {
   k.refuseHooks(COMMIT_HOOKS, 'save this checkpoint');
 
   gitDirs = [gitDir];
-  // The side copy an undo writes in, held inside git's own folder until the
-  // undo ends (issue #318); null for a save, which writes only git's folder.
-  let heldCopy = null;
+  // Where this run saves or undoes: the main folder, or the side copy (a place
+  // of the shared module, which holds its pending record).
+  let at = k.place(gitDir);
   if (sideFolder !== null) {
     // Only a folder git itself lists as this repository's side copy, directly
     // under .claude/worktrees/ and reached through no link. From here on git
     // acts on it by its own records of it: the `.git` file inside the side
-    // copy, which the agent can rewrite, is never trusted.
+    // copy, which the agent can rewrite, is never trusted. Neither a save nor
+    // an undo writes the side copy's files from here (issue #320): a save only
+    // reads them, and an undo changes git's records and prints the line that
+    // brings the files, run inside the sandbox.
     const name = path.relative(path.join(root, '.claude', 'worktrees'), path.resolve(root, sideFolder));
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/.test(name)) refuse('--in takes a side copy of this project, a folder directly under .claude/worktrees/: ' + sideFolder);
-    let copy = k.sideCopy(gitDir, name);
-    // An undo writes the side copy's files, so the copy is held inside git's
-    // own folder while it runs, where a link swapped in at its name cannot
-    // reach. A save only reads them, and the sandbox can read the whole disk.
-    if (action === 'undo') copy = heldCopy = k.hold(gitDir, copy);
+    const copy = k.sideCopy(gitDir, name);
     work = copy.folder;
     there = copy.there;
     gitDirs = [gitDir, copy.admin];
+    at = k.place(gitDir, copy);
   }
   const place = sideFolder === null ? 'the project' : 'the side copy';
-  // In this folder itself: the files of an earlier landing, pull or undo must
-  // be in place before anything more is saved or undone here (issue #318).
-  if (sideFolder === null) k.settlePending(gitDir, action === 'save' ? 'save this checkpoint' : 'undo this checkpoint');
+  // The files of an earlier landing, pull or undo in this folder must be in
+  // place before anything more is saved or undone here (#318, #320).
+  k.settlePending(at, action === 'save' ? 'save this checkpoint' : 'undo this checkpoint');
 
   // A path as the user wrote it, held to the project or the side copy, by the
   // shared module's check: its name from that folder's top, with forward
@@ -334,34 +335,22 @@ function main() {
   }
   refuseDrivers(names);
   refuseFolderFilters();
-  if (heldCopy === null) {
-    // This folder itself cannot be held the way a side copy is, so no file is
-    // written here (issue #318). The undo is worked out with no working folder,
-    // as git's revert works it out (a merge whose base is the commit, between
-    // HEAD and the commit's parent), made as a commit with git's own revert
-    // message, and only git's own records move; the files follow by the apply.
-    const parent = git(['rev-parse', '--verify', '-q', commit + '^']);
-    if (parent.status !== 0) refuse('commit ' + given + ' is the project\'s first checkpoint, which is not undone from here: ask the user to undo it');
-    const headNow = out(git(['rev-parse', 'HEAD']));
-    for (const c of [headNow, commit, out(parent)]) k.refuseTreeDrivers(gitDir, c, true, 'undo this checkpoint');
-    const tree = k.mergeTree(['--merge-base=' + commit, headNow, out(parent)], 'git could not undo ' + given + ' cleanly, so nothing was changed (a later checkpoint changed the same lines); ask the user', 'undo this checkpoint');
-    const subject = out(git(['log', '-1', '--format=%s', commit]));
-    const made = git(['commit-tree', tree, '-p', headNow, '-m', 'Revert "' + subject + '"\n\nThis reverts commit ' + commit + '.']);
-    if (made.status !== 0 || !/^[0-9a-f]{40,64}$/.test(out(made))) gitFailed('git did not make the undo commit, so nothing was changed', made);
-    const next = k.moveMain(gitDir, headNow, out(made), 'undo', 'undo this checkpoint');
-    console.log('checkpoint undone: ' + commit + ' by ' + out(made));
-    if (next) console.log(next);
-    process.exit(0);
-  }
-  const revert = git(['revert', '--no-edit', commit]);
-  if (revert.status !== 0) {
-    // A stopped revert is cleared here: the agent cannot clear it itself.
-    git(['revert', '--abort']);
-    gitFailed('git could not undo ' + given + ' cleanly, so nothing was changed (a later checkpoint changed the same lines, or files in the tree are in the way); ask the user', revert);
-  }
-  const by = out(git(['rev-parse', 'HEAD']));
-  if (heldCopy !== null) heldCopy.settle();
-  console.log('checkpoint undone: ' + commit + ' by ' + by);
+  // No file is written here, in the main folder or a side copy (#318, #320).
+  // The undo is worked out with no working folder, as git's revert works it
+  // out (a merge whose base is the commit, between HEAD and the commit's
+  // parent), made as a commit with git's own revert message, and only git's own
+  // records move; the files follow by the line it prints, run in the sandbox.
+  const parent = git(['rev-parse', '--verify', '-q', commit + '^']);
+  if (parent.status !== 0) refuse('commit ' + given + ' is the project\'s first checkpoint, which is not undone from here: ask the user to undo it');
+  const headNow = out(git(['rev-parse', 'HEAD']));
+  for (const c of [headNow, commit, out(parent)]) k.refuseTreeDrivers(gitDir, c, true, 'undo this checkpoint');
+  const tree = k.mergeTree(['--merge-base=' + commit, headNow, out(parent)], 'git could not undo ' + given + ' cleanly, so nothing was changed (a later checkpoint changed the same lines); ask the user', 'undo this checkpoint');
+  const subject = out(git(['log', '-1', '--format=%s', commit]));
+  const made = git(['commit-tree', tree, '-p', headNow, '-m', 'Revert "' + subject + '"\n\nThis reverts commit ' + commit + '.']);
+  if (made.status !== 0 || !/^[0-9a-f]{40,64}$/.test(out(made))) gitFailed('git did not make the undo commit, so nothing was changed', made);
+  const next = k.moveBranch(at, headNow, out(made), 'undo', 'undo this checkpoint');
+  console.log('checkpoint undone: ' + commit + ' by ' + out(made));
+  if (next) console.log(next);
   process.exit(0);
 }
 

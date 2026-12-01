@@ -430,63 +430,89 @@ function kit(script, filename) {
   // A few names of a list, for a refusal.
   const few = (list) => list.slice(0, 3).join(', ') + (list.length > 3 ? ' and ' + (list.length - 3) + ' more' : '');
 
-  // --- moving the branch in the main folder (issue #318) ----------------------------
-  // The main folder cannot be held the way a side copy is, and a program left
-  // running inside the sandbox could swap one of its subfolders for a link
-  // while git writes there. So these scripts never write the main folder's
-  // files. A landing, a pull or an undo there works the new commit out with no
-  // working folder at all (`git merge-tree --write-tree`), then moves the
-  // branch and git's record of the files, both inside git's own folder, and
-  // leaves the change to the files as a patch in <git folder>/tk-pending/,
-  // which one `git apply`, run inside the sandbox, brings in: there, a swapped
-  // link can only lead where the sandbox can write anyway. Until those files
-  // are in place, every write of these scripts in that folder refuses and
-  // names the apply again (settlePending).
-  const pendingDir = (gitDir) => path.join(gitDir, 'tk-pending');
-  // The command that brings the pending files in, as it is typed in the folder.
-  // The apply to run next. With `only`, it brings just those paths (each
-  // named to git apply as a pattern, so a pattern character in it is escaped).
-  function applyLine(gitDir, only) {
-    const patch = path.join(pendingDir(gitDir), 'files.patch');
-    const rel = path.relative(root, patch).split(path.sep).join('/');
-    const include = (only || []).map(p => typed('--include=' + p.replace(/[\\*?[\]]/g, '\\$&')) + ' ').join('');
-    return 'git apply ' + include + typed(inside(root, patch) ? rel : patch);
+  // --- moving the branch, in the main folder or a side copy (#318, #320) ----------
+  // A program left running inside the sandbox could swap one of a folder's
+  // subfolders for a link while git writes there, and one already working
+  // inside a side copy keeps write access to it wherever the copy is moved
+  // (measured on Codex 0.172.0, #320). So these scripts never write the files
+  // of the main folder or of a side copy. A landing, a pull or an undo works
+  // the new commit out with no working folder at all (`git merge-tree
+  // --write-tree`), then moves the branch and git's record of the files, both
+  // inside git's own folder, and leaves the change to the files as a patch in
+  // that folder's pending record, which one `git apply`, run inside the
+  // sandbox, brings in: there, a swapped link can only lead where the sandbox
+  // can write anyway. Until those files are in place, every write of these
+  // scripts in that folder refuses and names the apply again (settlePending).
+  //
+  // A place is where that happens: the main folder (`place(gitDir)`) or one side
+  // copy (`place(gitDir, copy)`, the copy from sideCopy). Its pending record
+  // lives inside git's own folder, <git folder>/tk-pending for the main folder
+  // and <the side copy's records folder>/tk-pending for a side copy, where the
+  // sandbox cannot write. The functions below also take a bare git folder for
+  // the main folder, as the main-folder callers have always passed it.
+  function place(gitDir, copy) {
+    return copy
+      ? { pend: path.join(copy.admin, 'tk-pending'), there: copy.there, cwd: copy.folder, copy, where: 'in .claude/worktrees/' + copy.name }
+      : { pend: path.join(gitDir, 'tk-pending'), there: [], cwd: root, copy: null, where: 'in this folder' };
+  }
+  const placeOf = (at) => (typeof at === 'string' ? place(at, null) : at);
+  // The command that brings the pending files in, as it is typed in the main
+  // folder, where Codex is opened. With `only`, it brings just those paths
+  // (each named to git apply as a pattern, so a pattern character in it is
+  // escaped). In a side copy git is started there with -C, so the side copy's
+  // own settings and attribute files apply, and the patch is named from there
+  // (both forms measured in Codex's sandbox with git's folder locked, #320).
+  function applyLine(at, only) {
+    const p = placeOf(at);
+    const patch = path.join(p.pend, 'files.patch');
+    const include = (only || []).map(x => typed('--include=' + x.replace(/[\\*?[\]]/g, '\\$&')) + ' ').join('');
+    if (p.copy === null) return 'git apply ' + include + typed(inside(root, patch) ? path.relative(root, patch).split(path.sep).join('/') : patch);
+    const named = path.relative(path.join(base, p.copy.name), patch).split(path.sep).join('/');
+    return 'git -C ' + typed('.claude/worktrees/' + p.copy.name) + ' apply ' + include + typed(inside(root, patch) ? named : patch);
   }
   // A list in batches of 200, so a long one never outgrows one command.
   const batches = (list) => { const parts = []; for (let i = 0; i < list.length; i += 200) parts.push(list.slice(i, i + 200)); return parts; };
-  // Whether the working folder's files at `paths` are as commit `c` holds them.
-  const filesAre = (c, paths) => batches(paths).every(b => git(['diff', '--quiet', '--no-ext-diff', '--no-textconv', c, '--'].concat(b), { GIT_LITERAL_PATHSPECS: '1' }).status === 0);
-  // The paths among `paths` whose working files differ from commit `c`; on a
+  // Whether the place's files at `paths` are as commit or tree `c` holds them.
+  const filesAre = (p, c, paths) => batches(paths).every(b => git(p.there.concat(['diff', '--quiet', '--no-ext-diff', '--no-textconv', c, '--'], b), { GIT_LITERAL_PATHSPECS: '1' }, p.cwd).status === 0);
+  // The paths among `paths` whose files in the place differ from `c`; on a
   // git failure, none (so they all count as unchanged, and the step refuses).
-  const differFrom = (c, paths) => {
+  const differFrom = (p, c, paths) => {
     const found = new Set();
     for (const b of batches(paths)) {
-      const r = git(['diff', '--name-only', '-z', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-relative', c, '--'].concat(b), { GIT_LITERAL_PATHSPECS: '1' });
-      if (r.status === 0) (r.stdout || '').split('\0').filter(Boolean).forEach(p => found.add(p));
+      const r = git(p.there.concat(['diff', '--name-only', '-z', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-relative', c, '--'], b), { GIT_LITERAL_PATHSPECS: '1' }, p.cwd);
+      if (r.status === 0) (r.stdout || '').split('\0').filter(Boolean).forEach(x => found.add(x));
     }
     return found;
   };
-  // Run first by every action that writes in the folder. A pending record
-  // whose branch has moved on since no longer describes it and is dropped; so
-  // is one whose files are all in place, or changed by hand since (they are
-  // work to save like any other). While any file is still as before, the step
-  // is refused, and the line it prints brings just those files, so a file
-  // changed by hand never lets an old one be saved back over the change.
-  function settlePending(gitDir, whatToAsk) {
-    const dir = pendingDir(gitDir);
+  // Run first by every action that writes in the place (`at`: a place, or the
+  // git folder for the main folder). A pending record whose branch has moved on
+  // since no longer describes it and is dropped; so is one whose files are all
+  // in place, or changed by hand since (they are work to save like any other).
+  // While any file is still as before, the step is refused, and the line it
+  // prints brings just those files, so a file changed by hand never lets an old
+  // one be saved back over the change. `own` names the paths the calling action
+  // sets itself (the file a `take` brings, the fixed files a merge is finished
+  // with): their content is the caller's to decide, so they never hold it up.
+  function settlePending(at, whatToAsk, own) {
+    const p = placeOf(at);
+    const dir = p.pend;
     const clear = () => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* nothing to clear */ } };
     let rec = null;
     try { rec = JSON.parse(fs.readFileSync(path.join(dir, 'record.json'), 'utf8')); } catch (e) { rec = null; }
     if (rec === null || !Array.isArray(rec.paths) || !rec.paths.length) { clear(); return; }
-    const now = ask(['rev-parse', '--verify', '-q', 'HEAD^{commit}']);
-    if (now.status !== 0 || out(now) !== rec.to) { clear(); return; }
+    // The commit HEAD named when the record was written: the branch's new place
+    // after a move, or the unmoved HEAD of a stopped merge (`head`, #320).
+    const now = start(p.there.concat(['rev-parse', '--verify', '-q', 'HEAD^{commit}']), null, p.cwd);
+    if (now.status !== 0 || out(now) !== (rec.head || rec.to)) { clear(); return; }
+    const paths = rec.paths.filter(x => !(own || []).includes(x));
+    if (!paths.length) { clear(); return; }
     // Comparing reads the files through their content filters.
-    refuseWorkDrivers(null, root, rec.paths, false, whatToAsk);
-    if (filesAre(rec.to, rec.paths)) { clear(); return; }
-    const changed = differFrom(rec.from, rec.paths);
-    const waiting = rec.paths.filter(p => !changed.has(p));
-    if (waiting.length === rec.paths.length) refuse('the files of the last ' + rec.action + ' are not in place yet, so nothing more is done in this folder until they are: run `' + applyLine(gitDir) + '` inside the sandbox first, on a line of its own');
-    if (waiting.length) refuse('some files of the last ' + rec.action + ' are not in place yet (' + few(waiting) + '; the others were changed since), so nothing more is done in this folder until they are: run `' + applyLine(gitDir, waiting) + '` inside the sandbox first, on a line of its own');
+    refuseWorkDrivers(p.there, p.cwd, paths, false, whatToAsk);
+    if (filesAre(p, rec.to, paths)) { clear(); return; }
+    const changed = differFrom(p, rec.from, paths);
+    const waiting = paths.filter(x => !changed.has(x));
+    if (waiting.length === rec.paths.length) refuse('the files of the last ' + rec.action + ' are not in place yet, so nothing more is done ' + p.where + ' until they are: run `' + applyLine(p) + '` inside the sandbox first, on a line of its own');
+    if (waiting.length) refuse('some files of the last ' + rec.action + ' are not in place yet (' + few(waiting) + '; the others were changed since), so nothing more is done ' + p.where + ' until they are: run `' + applyLine(p, waiting) + '` inside the sandbox first, on a line of its own');
     clear();
   }
   // The tree git's own merge of `args` makes, with no working folder: the
@@ -508,41 +534,54 @@ function kit(script, filename) {
     if (gitProgram === null) refuse('no git program was found on the search path, outside the project and the temp folder, so nothing was changed');
     return spawnSync(gitProgram, QUIET.concat(args), { cwd: root, env: ENV, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1024 * 1024 * 1024 });
   };
-  // Moves the branch HEAD names from `from` to `to`, a commit already made,
-  // changing only git's own folder: the branch, then git's record of the files
-  // (`read-tree -m` without `-u`, which would write them). The change to the
-  // files goes into the pending patch first. Refused before anything moves
-  // when a file the change touches holds unsaved work or sits, untracked or
-  // ignored, where a new file goes. Returns the line naming the apply to run
-  // next, or null when no file changes.
-  function moveMain(gitDir, from, to, action, whatToAsk) {
-    const paths = changedPaths(from, to);
+  // The pending patch and its record, written for place `p`: the change to the
+  // files from `from` to `to` (commits or trees) at `paths`, every path the two
+  // differ in unless `limit` keeps the patch to `paths` alone, and `head`, the
+  // commit HEAD names once the action is done, which keeps the record alive.
+  function writePending(p, from, to, head, paths, action, limit) {
+    fs.rmSync(p.pend, { recursive: true, force: true });
+    if (!paths.length) return;
+    const diff = gitBytes(['diff', '--binary', '--full-index', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-color', '--no-relative', '--src-prefix=a/', '--dst-prefix=b/', from, to].concat(limit ? ['--'].concat(paths) : []));
+    if (diff.status !== 0) gitFailed('git could not write the change to the files, so nothing was changed', { stderr: String(diff.stderr || '') });
+    fs.mkdirSync(p.pend, { recursive: true });
+    fs.writeFileSync(path.join(p.pend, 'files.patch'), diff.stdout);
+    fs.writeFileSync(path.join(p.pend, 'record.json'), JSON.stringify({ action, from, to, head, paths }) + '\n');
+  }
+  // Refused when a file at `paths` in place `p` holds unsaved work or sits,
+  // untracked or ignored, where a new file goes: what git's own merge, revert
+  // and checkout refuse too, before they would write over it.
+  function refuseInTheWay(p, paths, action, whatToAsk) {
     for (const b of batches(paths)) {
-      const r = git(['status', '--porcelain', '--untracked-files=all', '--ignored', '--'].concat(b), { GIT_LITERAL_PATHSPECS: '1' });
+      const r = git(p.there.concat(['status', '--porcelain', '--untracked-files=all', '--ignored', '--'], b), { GIT_LITERAL_PATHSPECS: '1' }, p.cwd);
       if (r.status !== 0) gitFailed('git could not read the files the ' + action + ' changes, so nothing was changed', r);
       if (out(r) !== '') refuse('files the ' + action + ' changes hold unsaved work or sit in the way (' + few(out(r).split('\n').map(l => l.slice(3))) + '): save them as a checkpoint first, or ask the user to ' + whatToAsk);
     }
-    const dir = pendingDir(gitDir);
-    fs.rmSync(dir, { recursive: true, force: true });
-    if (paths.length) {
-      const diff = gitBytes(['diff', '--binary', '--full-index', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-color', '--no-relative', '--src-prefix=a/', '--dst-prefix=b/', from, to]);
-      if (diff.status !== 0) gitFailed('git could not write the change to the files, so nothing was changed', { stderr: String(diff.stderr || '') });
-      fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(path.join(dir, 'files.patch'), diff.stdout);
-      fs.writeFileSync(path.join(dir, 'record.json'), JSON.stringify({ action, from, to, paths }) + '\n');
-    }
-    const moved = git(['update-ref', '-m', 'tk: ' + action, 'HEAD', to, from]);
+  }
+  // Moves the branch HEAD names in place `at` (a place, or the git folder for
+  // the main folder) from `from` to `to`, a commit already made, changing only
+  // git's own folder: the branch, then git's record of the files (`read-tree
+  // -m` without `-u`, which would write them). The change to the files goes
+  // into the pending patch first. Refused before anything moves when a file the
+  // change touches holds unsaved work or sits, untracked or ignored, where a new
+  // file goes. Returns the line naming the apply to run next, or null when no
+  // file changes.
+  function moveBranch(at, from, to, action, whatToAsk) {
+    const p = placeOf(at);
+    const paths = changedPaths(from, to);
+    refuseInTheWay(p, paths, action, whatToAsk);
+    writePending(p, from, to, to, paths, action);
+    const moved = git(p.there.concat(['update-ref', '-m', 'tk: ' + action, 'HEAD', to, from]), null, p.cwd);
     if (moved.status !== 0) {
-      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(p.pend, { recursive: true, force: true });
       gitFailed('git did not move the branch (it moved meanwhile), so nothing was changed', moved);
     }
-    const index = git(['read-tree', '-m', from, to]);
+    const index = git(p.there.concat(['read-tree', '-m', from, to]), null, p.cwd);
     if (index.status !== 0) {
-      git(['update-ref', '-m', 'tk: ' + action + ' put back', 'HEAD', from, to]);
-      fs.rmSync(dir, { recursive: true, force: true });
+      git(p.there.concat(['update-ref', '-m', 'tk: ' + action + ' put back', 'HEAD', from, to]), null, p.cwd);
+      fs.rmSync(p.pend, { recursive: true, force: true });
       gitFailed('git could not update its record of the files, so the branch was put back and nothing was changed', index);
     }
-    return paths.length ? 'next, inside the sandbox: ' + applyLine(gitDir) : null;
+    return paths.length ? 'next, inside the sandbox: ' + applyLine(p) : null;
   }
 
   // The `origin` remote's address, when fetching from it starts no program of
@@ -592,7 +631,7 @@ function kit(script, filename) {
     return rel;
   }
 
-  return { root, self, scriptsDir, ENV, refuse, gitFailed, git, ask, out, start, ruleWords, typed, mainFolder, repoFolder, refuseHooks, base, holdBase, listed, adminFor, sideCopy, hold, holdNew, refuseTreeDrivers, changedPaths, refuseWorkDrivers, refuseFolderDrivers, lockedChanges, few, heldPath, originForFetch, NO_PROGRAM_TRANSPORT, settlePending, mergeTree, moveMain, applyLine };
+  return { root, self, scriptsDir, ENV, refuse, gitFailed, git, ask, out, start, ruleWords, typed, mainFolder, repoFolder, refuseHooks, base, holdBase, listed, adminFor, sideCopy, hold, holdNew, refuseTreeDrivers, changedPaths, refuseWorkDrivers, refuseFolderDrivers, lockedChanges, few, heldPath, originForFetch, NO_PROGRAM_TRANSPORT, settlePending, mergeTree, moveBranch, applyLine, place, writePending, refuseInTheWay };
 }
 
 module.exports = { kit };

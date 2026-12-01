@@ -338,7 +338,7 @@ function main() {
       if (forward.status !== 0) gitFailed('main could not be moved forward to origin\'s (they have grown apart), so nothing was changed', forward);
     }
     // Only git's own records move (issue #318); the files follow by the apply.
-    const next = theirs === ours ? null : k.moveMain(gitDir, ours, theirs, 'pull', 'pull');
+    const next = theirs === ours ? null : k.moveBranch(gitDir, ours, theirs, 'pull', 'pull');
     console.log('main moved to ' + theirs);
     if (next) console.log(next);
     process.exit(0);
@@ -369,7 +369,7 @@ function main() {
     const made = git(['commit-tree', tree, '-p', ours, '-p', theirs, '-m', message]);
     if (made.status !== 0 || !/^[0-9a-f]{40,64}$/.test(out(made))) gitFailed('git did not make the landing commit, so nothing landed', made);
     const landed = out(made);
-    const next = k.moveMain(gitDir, ours, landed, 'landing', 'land this branch');
+    const next = k.moveBranch(gitDir, ours, landed, 'landing', 'land this branch');
     console.log('landed ' + branch + ' on ' + main + ': ' + landed);
     if (next) console.log(next);
     process.exit(0);
