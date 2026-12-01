@@ -2560,6 +2560,81 @@ section('252 keep: results.json keeps every run\'s rows (issue #252)', function 
     one(JSON.stringify(flipRows)));
 });
 
+// --- 319 absence: a failed "missing" proof is marked with what it found ------
+// A proof that passes only when its search finds nothing (a noMatch, a lines
+// maximum of 0, an exit of 1 on a search, a count that must be ^0$) failed in
+// three past reviews because the search matched something that was not about
+// the claim: words from other sentences of one line, a longer name holding the
+// searched one, a common word. The failure dropped a true finding before anyone
+// read it. The runner now marks such a row `absence: true` with the lines it
+// `found`, so the audit can send the finding to the double-check. A row whose
+// command failed, or whose check looks for something present, is not marked.
+section('319 absence: a failed "missing" proof is marked with what it found (issue #319)', function () {
+  const one = (x) => String(x).replace(/\s+/g, ' ').slice(0, 300);
+  fs.mkdirSync(path.join(proj, 'fixtures-319'), { recursive: true });
+  const wordsLine = 'The landing script renames the held folder before git starts. Each later step makes its own record in git\'s folder. Nothing in this paragraph pushes the branch to GitHub.';
+  write('fixtures-319/words.md', '# Notes\n\n' + wordsLine + '\n');
+  write('fixtures-319/ledger.md', 'The capture stage appends each row to reports/correction-backfill.jsonl once.\n');
+  const labelLine = 'The old flag was killed for its label, and nothing replaced it.';
+  write('fixtures-319/labels.md', '# History\n\n' + labelLine + '\n');
+  const r = runChecks([
+    { id: 'words', check: "grep -n 'renames.*makes.*branch' fixtures-319/words.md", expect: { noMatch: 'renames.*makes.*branch' } },
+    { id: 'count', check: "grep -c 'backfill.json' fixtures-319/ledger.md", expect: { match: '^0$' } },
+    { id: 'common', check: "grep -i 'token\\|label\\|tag' fixtures-319/labels.md", expect: { exit: 1 } },
+    { id: 'present', check: 'grep -c hello f.txt', expect: { match: '^3$' } },
+    { id: 'broken', check: 'grep -n zzz fixtures-319/missing.md', expect: { noMatch: 'zzz' } },
+  ], 'absence');
+  const row = (id) => r.byId[id] || {};
+  const unmarked = (x) => !Object.prototype.hasOwnProperty.call(x, 'absence') && !Object.prototype.hasOwnProperty.call(x, 'found');
+  const words = row('words');
+  check('319: a missing proof that matched words from other sentences of one line is marked with the line it matched',
+    words.verdict === 'fail' && words.absence === true && JSON.stringify(words.found) === JSON.stringify(['3:' + wordsLine]),
+    one(JSON.stringify(words)));
+  const count = row('count');
+  check('319: a zero count that counted a longer name is marked as a missing proof with the count it found',
+    count.verdict === 'fail' && count.absence === true && JSON.stringify(count.found) === JSON.stringify(['1']),
+    one(JSON.stringify(count)));
+  const common = row('common');
+  check('319: a search expected to find nothing that found a common word is marked as a missing proof',
+    common.verdict === 'fail' && common.absence === true && JSON.stringify(common.found) === JSON.stringify([labelLine]),
+    one(JSON.stringify(common)));
+  const present = row('present');
+  check('319: a failed check that looks for something present is not marked',
+    present.verdict === 'fail' && unmarked(present),
+    one(JSON.stringify(present)));
+  const broken = row('broken');
+  check('319: a missing proof whose command failed is not marked',
+    broken.verdict === 'fail' && broken.exit === 2 && unmarked(broken),
+    one(JSON.stringify(broken)));
+  let saved = null;
+  try { saved = JSON.parse(fs.readFileSync(path.join(r.out, 'results.json'), 'utf8')); } catch (e) { saved = null; }
+  const savedWords = saved && Array.isArray(saved.checks) ? saved.checks.find((c) => c && c.id === 'words') || {} : {};
+  const savedPresent = saved && Array.isArray(saved.checks) ? saved.checks.find((c) => c && c.id === 'present') || {} : {};
+  check('319: the saved results.json row carries the same absence and found fields',
+    savedWords.absence === true && JSON.stringify(savedWords.found) === JSON.stringify(['3:' + wordsLine]) && unmarked(savedPresent),
+    one(saved ? JSON.stringify(saved.checks) : 'no results.json'));
+
+  // The other two shapes and the limits: a lines maximum of 0 keeps the
+  // output's first lines, at most five, each cut at 300 characters; an exit of
+  // 1 on a command that is not a search is not a missing proof.
+  const longLines = [];
+  for (let i = 1; i <= 7; i++) longLines.push('line ' + i + ' ' + 'x'.repeat(400));
+  write('fixtures-319/long.md', longLines.join('\n') + '\n');
+  const s = runChecks([
+    { id: 'lines-zero', check: 'cat fixtures-319/long.md', expect: { lines: { max: 0 } } },
+    { id: 'not-search', check: 'test -f f.txt', expect: { exit: 1 } },
+  ], 'absence-shapes');
+  const lz = s.byId['lines-zero'] || {};
+  check('319: a lines maximum of 0 is marked with at most five found lines, each cut at 300 characters',
+    lz.verdict === 'fail' && lz.absence === true && Array.isArray(lz.found) && lz.found.length === 5
+      && lz.found.every((l, i) => l === longLines[i].slice(0, 300)),
+    one(JSON.stringify(lz).slice(0, 300)));
+  const ns = s.byId['not-search'] || {};
+  check('319: an exit of 1 on a command that is not a search is not marked',
+    ns.verdict === 'fail' && unmarked(ns),
+    one(JSON.stringify(ns)));
+});
+
 console.log('');
 if (failures.length === 0) { console.log(passed + ' checks passed.\n'); process.exit(0); }
 console.log(failures.length + ' FAILED, ' + passed + ' passed:');

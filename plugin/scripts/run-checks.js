@@ -46,7 +46,7 @@
 //
 // Output, on stdout: exactly one JSON object
 //   { "checks": [ { "id", "verdict", "exit", "stdoutFile", "detail",
-//                   "ms", "slow", "flaky" } ... ],
+//                   "ms", "slow", "flaky", ["absence", "found"] } ... ],
 //     "summary": { "pass", "fail", "error" },
 //     "flags": { "slow", "flaky" } }
 // verdict is pass, fail or error. `exit` is the check's exit code (124
@@ -56,6 +56,14 @@
 // null when nothing was written); `detail` is the last lines of the output for
 // a fail, the reason for an error, and empty otherwise. `summary` counts
 // verdicts only; `flags` counts the two marks below.
+// `absence` and `found` (issue #319, --checks runs only) appear together on a
+// failed "missing" proof, a check that passes only when its search finds
+// nothing, whose command ran cleanly (see missingProof): `absence` is true, and
+// `found` is what the search found, up to five lines of 300 characters each
+// (for a noMatch the lines its pattern matched, otherwise the output's first
+// lines, which may be only a count). The search may have matched words that
+// are not about the claim, so the audit sends such a finding to its
+// double-check instead of dropping it. Every other row carries neither field.
 //
 // Time, slow and re-run (issue #231, rule M17). A plan step's check runs before
 // the work and after it, and that loop needs three facts a verdict alone does
@@ -307,6 +315,8 @@ const DEFAULT_TIMEOUT_MS = 120000;
 const OUTPUT_CAP_BYTES = 60000;        // render-html.js refuses a receipt over 64 KB
 const DETAIL_LINES = 10;
 const DETAIL_CHARS = 800;
+const FOUND_LINES = 5;                 // a marked "missing" proof's found lines (issue #319)
+const FOUND_CHARS = 300;
 const MAX_BUFFER = 16 * 1024 * 1024;
 const TIMEOUT_EXIT = 124;              // the exit code `timeout(1)` uses
 const SIGPIPE_EXIT = 141;              // 128 + SIGPIPE: a stage whose reader closed early
@@ -1232,15 +1242,21 @@ function rebuildCommand(parsed, env) {
 // never confirms an absence: before this rule, a typo in a receipt's path made
 // every noMatch pass and every stderr line count toward lines (review R1).
 // ---------------------------------------------------------------------------
+// Whether a command ran cleanly: exit 0, or exit 1 with nothing on stderr
+// (grep's no-match), or exit 141 with nothing on stderr. Exit 141 is 128 +
+// SIGPIPE: with pipefail on, a pipeline reports it when an early stage was
+// still writing after a later stage such as `head -5` had read what it wanted
+// and closed. Nothing failed, so with a silent stderr it is as clean as exit 0
+// (review of 7.6.3, R6).
+function ranCleanly(exitCode, stderr) {
+  const quiet = stderr.trim() === '';
+  return exitCode === 0 || (exitCode === 1 && quiet) || (exitCode === SIGPIPE_EXIT && quiet);
+}
+
 function decide(expect, exitCode, body, parts) {
   const stderr = parts && typeof parts.stderr === 'string' ? parts.stderr : '';
   const stdout = parts && typeof parts.stdout === 'string' ? parts.stdout : body;
-  const quiet = stderr.trim() === '';
-  // Exit 141 is 128 + SIGPIPE: with pipefail on, a pipeline reports it when an
-  // early stage was still writing after a later stage such as `head -5` had
-  // read what it wanted and closed. Nothing failed, so with a silent stderr it
-  // is as clean as exit 0 (review of 7.6.3, R6).
-  const ran = exitCode === 0 || (exitCode === 1 && quiet) || (exitCode === SIGPIPE_EXIT && quiet);
+  const ran = ranCleanly(exitCode, stderr);
   const err = (reason) => ({ verdict: 'error', detail: reason });
   // A prose expect was model-judged until 8.0.0; it is refused now, like any
   // malformed expect, so the check still runs and saves but proves nothing.
@@ -1274,6 +1290,48 @@ function decide(expect, exitCode, body, parts) {
     passed = ran && (!hasMin || count >= v.min) && (!hasMax || count <= v.max);
   }
   return { verdict: passed ? 'pass' : 'fail', detail: '' };
+}
+
+// A "missing" proof (issue #319): an expectation that passes only when its
+// search finds nothing. A noMatch; a lines expect whose max is 0; an exit of 1
+// when the check's first command is a search (grep, rg, or git grep); a match
+// of exactly ^0$ (a count of zero). `words` is the check's first segment, as
+// the tokenizer split it. Such a proof can fail because the search matched
+// words that are not about the claim (three past reviews threw out a true
+// finding that way), so its failed row is marked for the double-check.
+function missingProof(expect, words) {
+  if (expect === null || typeof expect !== 'object' || Array.isArray(expect)) return false;
+  const keys = Object.keys(expect);
+  if (keys.length !== 1) return false;
+  const v = expect[keys[0]];
+  if (keys[0] === 'noMatch') return true;
+  if (keys[0] === 'lines') return v !== null && typeof v === 'object' && v.max === 0;
+  if (keys[0] === 'match') return v === '^0$';
+  if (keys[0] === 'exit') {
+    const search = words[0] === 'grep' || words[0] === 'rg' || (words[0] === 'git' && words[1] === 'grep');
+    return v === 1 && search;
+  }
+  return false;
+}
+
+// What a failed "missing" proof found: for a noMatch, the output lines its
+// pattern matches (compiled as decide() compiles it, tested line by line on the
+// same body); for the other shapes, the output's first non-empty lines, which
+// may be only a count. At most FOUND_LINES, each cut at FOUND_CHARS characters
+// (whole characters, never half of one).
+function foundLines(expect, body) {
+  const lines = body.replace(/\n$/, '').split('\n');
+  let hits;
+  if (Object.keys(expect)[0] === 'noMatch') {
+    const re = new RegExp(expect.noMatch, 'm');
+    hits = lines.filter((l) => re.test(l));
+  } else {
+    hits = lines.filter((l) => l.trim() !== '');
+  }
+  return hits.slice(0, FOUND_LINES).map((l) => {
+    const chars = Array.from(l);
+    return chars.length > FOUND_CHARS ? chars.slice(0, FOUND_CHARS).join('') : l;
+  });
 }
 
 // The last lines of the saved output, for a fail's detail.
@@ -1496,7 +1554,9 @@ const USAGE = 'usage: node run-checks.js --checks <file.json> --out <dir> [--tim
   + '  expect            exactly one of (a prose string is an error since 8.0.0)\n'
   + '                    {"exit": 0}  {"match": "regex"}  {"noMatch": "regex"}  {"lines": {"min": 1, "max": 3}}\n'
   + '                    (regexes are tested with the multiline flag against the saved output)\n'
-  + '  stdout            one JSON object: { checks: [{ id, verdict, exit, stdoutFile, detail, ms, slow, flaky }], summary, flags }\n'
+  + '  stdout            one JSON object: { checks: [{ id, verdict, exit, stdoutFile, detail, ms, slow, flaky }], summary, flags };\n'
+  + '                    a failed check that passes only when its search finds nothing, and ran cleanly, adds\n'
+  + '                    absence: true and found: up to five lines of what the search found\n'
   + '  exit code         0 when the checks file validated (verdicts are the result); 1 for a malformed file or a refused --out\n'
   + 'plan mode: node run-checks.js --plan <plan.md> (--lint | --tally | --step <N> --phase before|after [--timeout <ms>])\n'
   + '  --lint            every check line in the plan that would not run, as problems; and missingPaths,\n'
@@ -1556,7 +1616,10 @@ function shownPath(cwd, file) {
 // `notYet` (a before-phase target only) is the target's after expect: output
 // that already meets it fails, because passing after the work would then prove
 // nothing (M17). The same output would show the same, so it is not retried.
-function attempt(line, expect, opts, cwd, env, file, notYet) {
+// `missing` (a --checks run only) is true when the check is a "missing" proof:
+// a fail whose command ran cleanly then carries `found` (issue #319). A timeout
+// or an overflow never does, as its command did not finish.
+function attempt(line, expect, opts, cwd, env, file, notYet, missing) {
   const started = Date.now();
   const run = runCheck(line, cwd, opts.timeout, env);
   const ms = Date.now() - started;
@@ -1577,6 +1640,7 @@ function attempt(line, expect, opts, cwd, env, file, notYet) {
     const d = decide(expect, run.exit, run.body, parts);
     out.verdict = d.verdict;
     out.detail = d.verdict === 'fail' ? tailDetail(run.body) : d.detail;
+    if (missing && d.verdict === 'fail' && ranCleanly(run.exit, run.stderr)) out.found = foundLines(expect, run.body);
     if (out.verdict === 'pass' && notYet !== undefined && decide(notYet, run.exit, run.body, parts).verdict === 'pass') {
       out.verdict = 'fail';
       out.detail = 'it already meets its after expect, so passing after the work would prove nothing (M17): fix the check or its stated failure';
@@ -1617,7 +1681,9 @@ function runOne(c, opts, cwd, outDir, root, env, moved) {
 
   const file = path.join(outDir, c.id + '.txt');
   const aside = moveAside(file);
-  let a = attempt(line, c.expect, opts, cwd, env, file, c.notYet);
+  // Only a --checks run marks a failed "missing" proof; a plan step's run does not.
+  const missing = opts.markAbsence === true && missingProof(c.expect, parsed.segments[0]);
+  let a = attempt(line, c.expect, opts, cwd, env, file, c.notYet, missing);
   let slow = a.ms > opts.timeout / 2;
   if (opts.rerunFailures && a.verdict === 'fail' && a.retry) {
     // Keep the failing run where the review and the tally can read it, then
@@ -1634,7 +1700,7 @@ function runOne(c, opts, cwd, outDir, root, env, moved) {
     } catch (e) {
       process.stderr.write('run-checks: ' + c.id + ': could not keep the first run: ' + e.message + '\n');
     }
-    const second = attempt(line, c.expect, opts, cwd, env, file, c.notYet);
+    const second = attempt(line, c.expect, opts, cwd, env, file, c.notYet, missing);
     slow = slow || second.ms > opts.timeout / 2;
     if (second.verdict === 'pass') {
       row.flaky = true;
@@ -1652,6 +1718,8 @@ function runOne(c, opts, cwd, outDir, root, env, moved) {
   row.ms = a.ms;
   row.slow = slow;
   if (a.saved) row.stdoutFile = shownPath(cwd, file);
+  // A flaky row's saved run passed, so it found nothing and is not marked.
+  if (a.found) { row.absence = true; row.found = a.found; }
   if (aside) {
     // A run that saved nothing puts the earlier output back where its row points.
     let saved = true;
@@ -2907,8 +2975,10 @@ function main(argv) {
   if (opts.full) { try { history = historyFile(cwd); } catch (e) { fail(e.message); } }
   let outDir;
   try { outDir = prepareOutDir(opts.out, cwd); } catch (e) { fail(e.message); }
+  // A --checks run marks a failed "missing" proof with what it found (issue #319).
+  const runOpts = Object.assign({}, opts, { markAbsence: true });
   let result;
-  try { result = opts.full ? runFull(checks, opts, cwd, outDir, history) : runAll(checks, opts, cwd, outDir); } catch (e) { fail(e.message); }
+  try { result = opts.full ? runFull(checks, runOpts, cwd, outDir, history) : runAll(checks, runOpts, cwd, outDir); } catch (e) { fail(e.message); }
   process.stdout.write(JSON.stringify(result) + '\n');
 }
 
