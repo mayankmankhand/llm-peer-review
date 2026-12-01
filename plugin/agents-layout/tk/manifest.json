@@ -824,7 +824,7 @@
     "tk/skills/shared/hitl-loop.md": {
       "path": ".agents/tk/skills/shared/hitl-loop.md",
       "tool": "all",
-      "sha256": "b14309b9fe9b41a52216ddf986a6da0c8fd4e4e7ea5247b2eb7bb67ee23cc7fe"
+      "sha256": "aa8c44ee2e5730388dd376718d347ac303ed7c20c2f65a9a187739303977ce82"
     },
     "tk/skills/shared/hitl-stages.md": {
       "path": ".agents/tk/skills/shared/hitl-stages.md",
@@ -884,7 +884,7 @@
     "tk/skills/shared/report-format.md": {
       "path": ".agents/tk/skills/shared/report-format.md",
       "tool": "all",
-      "sha256": "e1a474469a7d0545703c6be705fd2e8d39079d6809fa36ab8fb6ff7b352867f8"
+      "sha256": "d66517810411340ec2d324b163d25d65d4d075916eba22e8ef40ec1eff20a3a5"
     },
     "tk/skills/shared/severity-anchors.md": {
       "path": ".agents/tk/skills/shared/severity-anchors.md",
