@@ -626,3 +626,10 @@
 - **When prose stands in for a script, carry over the script's limits: how long it waits, how often, and when it stops.**
 - **Checking a folder and then handing git its name leaves a gap: a link swapped in between wins.**
 - **Give every retry loop a cap on tries, and wait for the reset of the limit that was actually hit.**
+
+## Issue 318 (the side-copy gap)
+
+- **A read-only mount locks paths, not folders: a program inside a folder before it moves under the lock keeps writing.**
+- **A script standing in for a git command keeps every case that command accepts, such as already up to date.**
+- **A guard over a set of files judges each file: one changed by hand must not release the others.**
+- **Give the owner a command for another folder as two lines, the cd and the command, and name the output it must show.**
