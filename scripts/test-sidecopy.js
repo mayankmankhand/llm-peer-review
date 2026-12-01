@@ -185,8 +185,11 @@ console.log('\nthe side-copy script');
   const forced = run(root, ['remove', '--force', 'worktree-1']);
   git(side, ['checkout', '--', 'a.txt']);
   const clean = run(root, ['remove', 'worktree-1']);
+  // The folder goes by the line remove prints, run inside the sandbox (issue #320).
+  const line = /^next, inside the sandbox: rm -r (\S+)$/m.exec(clean.stdout);
+  if (line) fs.rmSync(path.join(root, line[1]), { recursive: true });
   check('314: remove refuses a side copy with unsaved work',
-    refused(dirty, /unsaved work/) && refused(changed, /unsaved work/) && refused(forced) && clean.status === 0 && !fs.existsSync(side) && branches(root) === 'main worktree-1' && sideCopies(root) === 0,
+    refused(dirty, /unsaved work/) && refused(changed, /unsaved work/) && refused(forced) && clean.status === 0 && line !== null && !fs.existsSync(side) && branches(root) === 'main worktree-1' && sideCopies(root) === 0,
     show(dirty) + ' / ' + show(changed) + ' / ' + show(forced) + ' / ' + show(clean));
 }
 
@@ -277,17 +280,9 @@ const doneOrHeld = (r, root, name) => r.status === 0 || (refused(r, /held/) && f
     s.calls().length > 0 && s.swapped() && fs.readdirSync(outside).length === 0 && doneOrHeld(r, root, 'worktree-1'),
     show(r) + ' / outside holds ' + JSON.stringify(fs.readdirSync(outside)) + ' / ' + s.calls().length + ' git calls');
 }
-{
-  const root = makeProject();
-  run(root, ['add', '1']);
-  const folder = path.join(root, '.claude', 'worktrees', 'worktree-1');
-  const s = standinGit({});
-  const r = run(root, ['remove', 'worktree-1'], { env: s.env(BASE_ENV) });
-  const named = s.calls().filter(c => c.cwd === folder || c.words.includes(folder));
-  check('318: remove hands git only the held folder',
-    s.calls().length > 0 && r.status === 0 && named.length === 0 && !fs.existsSync(folder) && !fs.existsSync(heldAt(root, 'worktree-1')) && sideCopies(root) === 0,
-    show(r) + ' / ' + named.map(c => c.cwd + ' : ' + c.words).join(' | '));
-}
+// (The #318 case "remove hands git only the held folder" is gone with the
+// hold: since #320 remove deletes nothing from here, which the #320 case below
+// checks against every git call the stand-in records.)
 // A side copy another run is holding: its owner file names a process that is
 // still running (this suite's own), so the copy is left exactly where it is.
 {
@@ -319,36 +314,90 @@ const doneOrHeld = (r, root, name) => r.status === 0 || (refused(r, /held/) && f
 // A run that stopped after it claimed a side copy but before it moved it
 // (review of #318): its owner file is there and no copy is held. Its process
 // is gone, so the next run clears the file and does its own work; one whose
-// process still runs keeps the side copy busy.
+// process still runs keeps the side copy busy. Since #320 only add holds a
+// side copy (the new one), so add is the run these cases drive.
 {
   const root = makeProject();
-  run(root, ['add', '1']);
   fs.mkdirSync(path.join(root, '.git', 'tk-held'), { recursive: true });
   const gone = spawnSync(process.execPath, ['-e', '']).pid;
   fs.writeFileSync(heldAt(root, 'worktree-1') + '.owner', JSON.stringify({ pid: gone }) + '\n');
-  const r = run(root, ['remove', 'worktree-1']);
+  const r = run(root, ['add', '1']);
   check('318: an owner file left by a stopped run with no copy held does not keep the side copy busy',
-    r.status === 0 && !fs.existsSync(path.join(root, '.claude', 'worktrees', 'worktree-1')) && !fs.existsSync(heldAt(root, 'worktree-1') + '.owner') && sideCopies(root) === 0, show(r));
+    r.status === 0 && exists(root, '.claude/worktrees/worktree-1/a.txt') && !fs.existsSync(heldAt(root, 'worktree-1') + '.owner') && sideCopies(root) === 1, show(r));
 }
 {
   const root = makeProject();
-  run(root, ['add', '1']);
   fs.mkdirSync(path.join(root, '.git', 'tk-held'), { recursive: true });
   fs.writeFileSync(heldAt(root, 'worktree-1') + '.owner', JSON.stringify({ pid: process.pid }) + '\n');
-  const r = run(root, ['remove', 'worktree-1']);
+  const r = run(root, ['add', '1']);
   check('318: an owner file whose process still runs keeps the side copy busy even with no copy held',
-    refused(r, /busy/) && exists(root, '.claude/worktrees/worktree-1/a.txt') && sideCopies(root) === 1, show(r));
+    refused(r, /busy/) && !fs.existsSync(path.join(root, '.claude', 'worktrees', 'worktree-1')) && sideCopies(root) === 0, show(r));
 }
 // The holding folder cannot be made (a file sits where it goes), as when a
-// program on Windows has the side copy open: the side copy stays where it is.
+// program on Windows has a folder open there: no side copy is made.
+{
+  const root = makeProject();
+  write(root, '.git/tk-held', 'in the way\n');
+  const r = run(root, ['add', '1']);
+  check('318: a side copy that cannot be held is not made and the action refuses',
+    refused(r, /could not be moved/) && !fs.existsSync(path.join(root, '.claude', 'worktrees', 'worktree-1')) && sideCopies(root) === 0, show(r));
+}
+
+// Issue #320: a program already working inside a side copy keeps write access
+// to it wherever it is moved (measured on Codex 0.172.0), so remove deletes no
+// file of the side copy from out here: it clears git's own records of it and
+// prints one line, `rm -r .claude/worktrees/<name>`, run inside the sandbox,
+// where Codex runs it without asking. The stand-in git records every call.
+const DELETE_NEXT = /^next, inside the sandbox: (rm -r \S+)$/m;
+const runDelete = (root, r) => { const m = DELETE_NEXT.exec((r && r.stdout) || ''); if (!m) return false; fs.rmSync(path.join(root, m[1].split(' ')[2]), { recursive: true }); return true; };
 {
   const root = makeProject();
   run(root, ['add', '1']);
-  fs.rmSync(path.join(root, '.git', 'tk-held'), { recursive: true, force: true });
-  write(root, '.git/tk-held', 'in the way\n');
-  const r = run(root, ['remove', 'worktree-1']);
-  check('318: a side copy that cannot be moved is left in place and the action refuses',
-    refused(r, /could not be moved/) && exists(root, '.claude/worktrees/worktree-1/a.txt') && sideCopies(root) === 1, show(r));
+  const folder = path.join(root, '.claude', 'worktrees', 'worktree-1');
+  const s = standinGit({});
+  const r = run(root, ['remove', 'worktree-1'], { env: s.env(BASE_ENV) });
+  const removers = s.calls().filter(c => / worktree remove /.test(' ' + c.words + ' ') || / (rm|clean) /.test(' ' + c.words + ' '));
+  const kept = exists(root, '.claude/worktrees/worktree-1/a.txt');
+  const unlisted = sideCopies(root) === 0;
+  const deleted = runDelete(root, r);
+  check('320: remove deletes no file and prints the line that deletes the folder inside the sandbox',
+    s.calls().length > 0 && r.status === 0 && removers.length === 0 && kept && unlisted && /^side copy removed: /.test(r.stdout) &&
+    /next, inside the sandbox: rm -r \.claude\/worktrees\/worktree-1$/m.test(r.stdout) && deleted && !fs.existsSync(folder) &&
+    / worktree-1( |$)/.test(' ' + branches(root)) && !fs.existsSync(heldAt(root, 'worktree-1')) && git(root, ['worktree', 'prune']).status === 0 && sideCopies(root) === 0,
+    show(r) + ' / removers ' + removers.map(c => c.words).join(' | ') + ' / kept ' + kept + ' / unlisted ' + unlisted);
+}
+// While the folder of a removed side copy is still there, making one of that
+// name refuses and prints the line again; once it is gone, the name is free.
+{
+  const root = makeProject();
+  run(root, ['add', '1']);
+  const removed = run(root, ['remove', 'worktree-1']);
+  git(root, ['branch', '-D', 'worktree-1']);
+  const waiting = run(root, ['add', '1']);
+  const deleted = runDelete(root, removed);
+  const after = run(root, ['add', '1']);
+  check('320: add refuses a name whose folder is still waiting to be deleted and prints the line again',
+    removed.status === 0 && refused(waiting, /rm -r \.claude\/worktrees\/worktree-1/) && deleted && after.status === 0 && sideCopies(root) === 1,
+    show(removed) + ' / ' + show(waiting) + ' / ' + show(after));
+}
+// As `git worktree remove` does, a side copy that holds a submodule, or that
+// git keeps locked, is left alone: its records cannot be cleared by hand.
+{
+  const root = makeProject();
+  run(root, ['add', '1']);
+  const side = path.join(root, '.claude', 'worktrees', 'worktree-1');
+  const sub = makeProject();
+  git(side, ['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', sub, 'sub']);
+  git(side, ['commit', '-q', '-m', 'a submodule']);
+  const withSub = run(root, ['remove', 'worktree-1']);
+  const other = makeProject();
+  run(other, ['add', '2']);
+  git(other, ['worktree', 'lock', path.join(other, '.claude', 'worktrees', 'worktree-2')]);
+  const locked = run(other, ['remove', 'worktree-2']);
+  check('320: remove leaves alone a side copy that holds a submodule or is locked',
+    refused(withSub, /submodule/) && sideCopies(root) === 1 && exists(root, '.claude/worktrees/worktree-1/a.txt') &&
+    refused(locked, /locked/) && sideCopies(other) === 1 && exists(other, '.claude/worktrees/worktree-2/a.txt'),
+    show(withSub) + ' / ' + show(locked));
 }
 
 console.log('');

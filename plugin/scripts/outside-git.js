@@ -18,12 +18,16 @@
 //     reached through a link, and when a side copy is not one git itself lists;
 //   * a side copy addressed by git's own records of it, so the `.git` file
 //     inside the side copy, which the agent can rewrite, is never trusted;
-//   * a side copy held inside git's own folder while a script writes or
-//     deletes its files (issue #318), so a link swapped in at its name, by a
-//     program the agent left running, gets nowhere;
-//   * in the main folder, which cannot be held, no file written at all: a
-//     landing, a pull or an undo moves only git's own records and leaves the
-//     files to one `git apply` run inside the sandbox (issue #318).
+//   * a new side copy made inside git's own folder and moved to its place
+//     after (issue #318), so a link swapped in at its name, by a program the
+//     agent left running, gets nothing;
+//   * no file of the main folder or of an existing side copy written or
+//     deleted at all (#318, #320): a landing, a pull, an undo, a side copy's
+//     merge steps move only git's own records and leave the files to one `git
+//     apply` run inside the sandbox, and a removal clears git's records and
+//     leaves the folder to one `rm -r` run there. A program already working
+//     inside a side copy keeps write access to it wherever it is moved
+//     (measured on Codex 0.172.0), so moving one aside is no defence.
 // Dependency-free beyond the checkpoint script beside it.
 
 const { spawnSync } = require('child_process');
@@ -184,27 +188,26 @@ function kit(script, filename) {
     return { name, folder, place: folder, st, branch: entry.branch, head: entry.head, admin, there: ['--git-dir=' + admin, '--work-tree=' + folder] };
   }
 
-  // --- holding a side copy (issue #318) -----------------------------------------
+  // --- holding a new side copy (issue #318) -------------------------------------
   // Codex can start a second command while this one runs (measured on 0.172.0),
-  // so a program inside the sandbox could swap a side copy's folder for a link
-  // between the lookup above and git's use of the name, and git would write or
-  // delete wherever the link points. So while a script writes or deletes a side
-  // copy's files, the copy sits at .git/tk-held/<name>, inside git's own folder,
-  // which a command started in the sandbox cannot write: it is moved there (a
-  // move never follows a link), the move is checked against the very folder the
-  // lookup saw, and a link swapped in at its name gets nothing. This does not
-  // reach a program that was already working inside the copy, or holding one
-  // of its folders open, before the move: on Linux the lock on git's folder is
-  // a read-only mount, and a folder reached before the move stays writable
-  // (measured on Codex 0.172.0, review of #318), so such a program can still
-  // swap a folder inside the copy, and only git's own refusal to write through
-  // a linked folder stands in its way. Git's record of where the copy lives
-  // (<admin>/gitdir) follows it, so git's own commands, a `git worktree prune`
-  // typed meanwhile included, find it where it is. An owner file beside it
-  // names the process that holds it: a second script refuses with "busy", and a
-  // run that finds a copy whose holder has ended puts it back first. When this
-  // process ends, by any path, the copy goes back to its place; when something
-  // new sits there, it stays held and the run is refused with the place named.
+  // so a program inside the sandbox could swap the folder of a side copy being
+  // made for a link before git writes it, and git would write wherever the link
+  // points. So a new side copy is made at .git/tk-held/<name>, inside git's own
+  // folder, which a command started in the sandbox cannot write, and is moved
+  // to its place after (a move never follows a link). No program can be
+  // working inside a folder that does not exist yet, which is why this holds
+  // for a new copy and is not used for an existing one: a program already
+  // inside an existing copy keeps write access to it, and to the holding
+  // folder beside it, wherever it is moved (measured on Codex 0.172.0, #318
+  // and #320). An existing copy's files are never written from here at all
+  // (the pending patch and the removal below). Git's record of where a held
+  // copy lives (<admin>/gitdir) follows it, so git's own commands, a `git
+  // worktree prune` typed meanwhile included, find it where it is. An owner
+  // file beside it names the process that holds it: a second script refuses
+  // with "busy", and a run that finds a copy whose holder has ended puts it
+  // back first. When this process ends, by any path, the copy goes to its
+  // place; when something new sits there, it stays held and the run is
+  // refused with the place named.
   function heldOf(gitDir, name) {
     const dir = path.join(gitDir, 'tk-held');
     return { name, dir, held: path.join(dir, name), owner: path.join(dir, name + '.owner'), place: path.join(base, name) };
@@ -311,40 +314,56 @@ function kit(script, filename) {
     const why = release(gitDir, name);
     if (why !== null) refuse(why);
   }
-  // Holds the side copy `copy` (from sideCopy) until this process ends or the
-  // returned copy's `settle` runs. The returned copy is the same with its
-  // folder and git words at the holding place; `place` stays its own.
-  function hold(gitDir, copy) {
-    const h = heldOf(gitDir, copy.name);
-    claim(h);
-    let moved = null;
-    try {
-      fromBase(() => {
-        fs.renameSync(copy.name, h.held);
-        try { moved = fs.lstatSync(h.held); } catch (e) { moved = null; }
-      });
-    } catch (e) {
-      dropOwner(h);
-      refuse(cannotMove(copy.name, e.code || e.message));
-    }
-    if (moved === null || !moved.isDirectory() || moved.dev !== copy.st.dev || moved.ino !== copy.st.ino) {
-      try { fromBase(() => fs.renameSync(h.held, copy.name)); } catch (e) { /* named below */ }
-      dropOwner(h);
-      refuse('.claude/worktrees/' + copy.name + ' changed while it was being moved into git\'s folder, so it was put back and left alone: ask the user');
-    }
-    pointAt(copy.admin, h.held);
-    const settle = settleOnExit(gitDir, copy.name);
-    return Object.assign({}, copy, { folder: h.held, there: ['--git-dir=' + copy.admin, '--work-tree=' + h.held], settle });
-  }
   // The holding place for a side copy about to be made: the caller makes it at
   // `held`, and it moves to `place` when this process ends or `settle` runs.
-  // A copy an earlier run left held under that name is put back first.
+  // A copy an earlier run left held under that name is put back first, and a
+  // removed copy's folder still waiting to be deleted stops it (#320).
   function holdNew(gitDir, name) {
+    refuseWaitingRemoval(gitDir, name);
     restoreHeld(gitDir, name);
     const h = heldOf(gitDir, name);
     claim(h);
     const settle = settleOnExit(gitDir, name);
     return Object.assign({}, h, { settle, admin: () => adminFor(gitDir, h.held) });
+  }
+
+  // --- removing a side copy (issue #320) -----------------------------------------
+  // A side copy's files are never deleted from here: a program already working
+  // inside it could swap one of its folders for a link while a delete walks
+  // through it. So a removal clears git's own records of the copy (its records
+  // folder under .git/worktrees/, which the sandbox cannot write) and leaves
+  // the folder to one `rm -r`, run inside the sandbox, where a swapped link can
+  // only lead where the sandbox can write anyway. Codex runs `rm -r` there
+  // without asking, and asks before `rm -rf` (measured on Codex 0.172.0). A
+  // note in .git/tk-removed/ names the folder until it is gone, so making a
+  // side copy of that name meanwhile refuses and prints the line again.
+  const removedNote = (gitDir, name) => path.join(gitDir, 'tk-removed', name);
+  const deleteLine = (name) => 'rm -r ' + typed('.claude/worktrees/' + name);
+  // Clears git's records of `copy` (from sideCopy) and returns the line that
+  // deletes its folder. Refused, as `git worktree remove` refuses, for a copy
+  // git keeps locked or one that holds a submodule, whose own repository lives
+  // in those records and cannot be rebuilt once they are gone.
+  function dropRecords(gitDir, copy, whatToAsk) {
+    if (fs.existsSync(path.join(copy.admin, 'locked'))) refuse('.claude/worktrees/' + copy.name + ' is locked in git (git worktree lock), so it is left alone: ask the user to ' + whatToAsk);
+    const kept = git(copy.there.concat(['ls-files', '-s', '-z']), null, copy.folder);
+    if (kept.status !== 0) gitFailed('git could not list the side copy\'s files, so it was left alone', kept);
+    if (fs.existsSync(path.join(copy.admin, 'modules')) || (kept.stdout || '').split('\0').some(e => e.startsWith('160000 '))) {
+      refuse('.claude/worktrees/' + copy.name + ' holds a submodule, whose own repository git keeps in the side copy\'s records, so it is left alone: ask the user to ' + whatToAsk);
+    }
+    fs.mkdirSync(path.dirname(removedNote(gitDir, copy.name)), { recursive: true });
+    fs.writeFileSync(removedNote(gitDir, copy.name), copy.place + '\n');
+    fs.rmSync(copy.admin, { recursive: true, force: true });
+    return 'next, inside the sandbox: ' + deleteLine(copy.name);
+  }
+  // Refused while the folder of a side copy removed under `name` is still
+  // there; the note of a removal whose folder is gone is cleared.
+  function refuseWaitingRemoval(gitDir, name) {
+    const note = removedNote(gitDir, name);
+    if (!fs.existsSync(note)) return;
+    let there = true;
+    try { fs.lstatSync(path.join(base, name)); } catch (e) { there = false; }
+    if (!there) { fs.rmSync(note, { force: true }); return; }
+    refuse('.claude/worktrees/' + name + ' was removed, but its folder is not deleted yet: run `' + deleteLine(name) + '` inside the sandbox first, on a line of its own');
   }
 
   // Refused when git would run a program of the project's own choosing on a
@@ -641,7 +660,7 @@ function kit(script, filename) {
     return rel;
   }
 
-  return { root, self, scriptsDir, ENV, refuse, gitFailed, git, ask, out, start, ruleWords, typed, mainFolder, repoFolder, refuseHooks, base, holdBase, listed, adminFor, sideCopy, hold, holdNew, refuseTreeDrivers, changedPaths, refuseWorkDrivers, refuseFolderDrivers, lockedChanges, few, heldPath, originForFetch, NO_PROGRAM_TRANSPORT, settlePending, mergeTree, moveBranch, applyLine, place, writePending, refuseInTheWay };
+  return { root, self, scriptsDir, ENV, refuse, gitFailed, git, ask, out, start, ruleWords, typed, mainFolder, repoFolder, refuseHooks, base, holdBase, listed, adminFor, sideCopy, holdNew, dropRecords, refuseWaitingRemoval, refuseTreeDrivers, changedPaths, refuseWorkDrivers, refuseFolderDrivers, lockedChanges, few, heldPath, originForFetch, NO_PROGRAM_TRANSPORT, settlePending, mergeTree, moveBranch, applyLine, place, writePending, refuseInTheWay };
 }
 
 module.exports = { kit };

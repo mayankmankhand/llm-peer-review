@@ -63,12 +63,14 @@
 //     Until those files are in place, the next step in that side copy refuses
 //     and names the line again. A merge that stops on conflicts is the stopped
 //     merge git leaves, built from git's records alone.
-//   * While temp-copy makes a side copy, or drop-temp removes one, the copy
-//     sits inside git's own folder (.git/tk-held/<name>), which a command
-//     started in the sandbox cannot write, and goes back to its place after
-//     (issue #318): a link a program left running inside the sandbox swaps in
-//     at the name gets nothing, and the copy stays held, with the run refused,
-//     when something new sits in its place.
+//   * While temp-copy makes a side copy, the copy sits inside git's own folder
+//     (.git/tk-held/<name>), which a command started in the sandbox cannot
+//     write, and goes to its place after (issue #318): a link a program left
+//     running inside the sandbox swaps in at the name gets nothing, and the
+//     copy stays held, with the run refused, when something new sits in its
+//     place. drop-temp deletes no file (issue #320): it clears git's records
+//     of the copy and prints `next, inside the sandbox: rm -r
+//     .claude/worktrees/merge-<N>`, which deletes the folder.
 //   * No hook runs: refused when the project has a hook a merge, a commit or a
 //     checkout would run, or keeps its hooks in a folder named by
 //     core.hooksPath; and git is started with hooks switched off as well.
@@ -310,16 +312,16 @@ function main() {
   }
   if (action === 'drop-temp') {
     if (args.length !== 2 || !FOLDER_NAME.test(args[1])) refuse('drop-temp takes the label temp-copy was given: ' + USAGE);
-    const found = k.sideCopy(gitDir, 'merge-' + args[1]);
-    if (!fs.existsSync(path.join(found.admin, TEMP_MARK))) refuse('.claude/worktrees/merge-' + args[1] + ' was not made by this script\'s temp-copy, so it is left alone');
-    // Held inside git's own folder while git removes it (issue #318).
-    const copy = k.hold(gitDir, found);
-    // Forced, as the landing skill says for a side copy the run itself made:
-    // a dependency install or a copied settings file may have left changes.
-    const r = git(['worktree', 'remove', '--force', copy.folder]);
-    if (r.status !== 0) gitFailed('git did not remove the temporary side copy', r);
-    copy.settle();
+    const copy = k.sideCopy(gitDir, 'merge-' + args[1]);
+    if (!fs.existsSync(path.join(copy.admin, TEMP_MARK))) refuse('.claude/worktrees/merge-' + args[1] + ' was not made by this script\'s temp-copy, so it is left alone');
+    // No file of it is deleted from here (issue #320): git's records of it are
+    // cleared and the folder goes by the printed line, run inside the sandbox.
+    // With no check for changes, as the landing skill forces the removal of a
+    // side copy the run itself made: an install or a copied settings file may
+    // have left some.
+    const next = k.dropRecords(gitDir, copy, 'remove this temporary side copy');
     console.log('temporary side copy removed: ' + copy.place);
+    console.log(next);
     process.exit(0);
   }
 

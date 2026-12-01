@@ -34,6 +34,9 @@
 //   remove  removes the side copy .claude/worktrees/<name>, and only one that
 //           holds no unsaved work. Its branch is kept. The files git ignores
 //           in it go with the folder, so its records are brought home first.
+//           It clears git's records of the copy and prints `next, inside the
+//           sandbox: rm -r .claude/worktrees/<name>`, which deletes the folder
+//           (issue #320); until it has run, add of that name refuses.
 //   prune   clears git's records of side copies whose folders are gone.
 //
 // What keeps it safe to run outside the sandbox:
@@ -49,12 +52,17 @@
 //     takes only a folder git itself lists as this repository's side copy.
 //     Git is told where that side copy's records are; the `.git` file inside
 //     the side copy, which the agent can rewrite, is never trusted.
-//   * While it makes or removes a side copy, the copy sits inside git's own
-//     folder (.git/tk-held/<name>), which a command started in the sandbox
-//     cannot write (one already inside the copy still can), and moves
-//     to its place only after (issue #318): a link a program left running
-//     inside the sandbox swaps in at the name gets nothing, and the copy stays
-//     held, with the run refused, when something new sits in its place.
+//   * While it makes a side copy, the copy sits inside git's own folder
+//     (.git/tk-held/<name>), which a command started in the sandbox cannot
+//     write, and moves to its place only after (issue #318): a link a program
+//     left running inside the sandbox swaps in at the name gets nothing, and
+//     the copy stays held, with the run refused, when something new sits in
+//     its place.
+//   * It never deletes a side copy's files (issue #320): a program already
+//     working inside one keeps write access to it wherever it is moved
+//     (measured on Codex 0.172.0), so remove clears git's records and leaves
+//     the folder to one `rm -r` run inside the sandbox. A copy git keeps
+//     locked, or one that holds a submodule, is refused, as git refuses them.
 //   * Its child programs get the cleaned environment the checkpoint script
 //     builds, and git is started by its full path.
 //   * No hook runs: it refuses when the project has a hook git would run while
@@ -72,7 +80,8 @@
 //
 // Contract: stdout = `side copy made: <folder> on branch <name>, cut from
 // <commit>`, `side copy branch renamed: <old> to <new>`, `side copy branch
-// made: <name>`, `side copy removed: <folder>`, `side copies pruned`, or the
+// made: <name>`, `side copy removed: <folder>` with a second line `next, inside
+// the sandbox: rm -r .claude/worktrees/<name>`, `side copies pruned`, or the
 // lines of `where`; stderr = one line that starts `sidecopy.js: `. Exit 0 done;
 // 1 git failed and nothing was changed; 2 refused (`sidecopy.js: refused:
 // <why>`); 3 `where` found no rule for this copy. Dependency-free beyond the
@@ -185,18 +194,18 @@ function main() {
 
   // action === 'remove'
   if (args.length !== 2 || !FOLDER_NAME.test(args[1])) refuse('remove takes one side copy\'s folder name, with no slash: ' + USAGE);
-  // Held inside git's own folder from here on (issue #318): git reads and
-  // removes it there, where a link swapped in at its name cannot reach.
-  const copy = k.hold(gitDir, k.sideCopy(gitDir, args[1]));
+  // No file of the side copy is deleted from here (issue #320): git's records
+  // of it are cleared, and the folder goes by the line printed after, run
+  // inside the sandbox.
+  const copy = k.sideCopy(gitDir, args[1]);
   // Reading the side copy's state rereads its files: no filter may run.
   k.refuseFolderDrivers(copy.there, copy.folder, 'remove this side copy');
   const status = git(copy.there.concat(['status', '--porcelain']), null, copy.folder);
   if (status.status !== 0) gitFailed('git could not read the side copy, so it was left alone', status);
   if (out(status) !== '') refuse('.claude/worktrees/' + args[1] + ' holds unsaved work (' + out(status).split('\n').length + ' changed or new file(s)): save it as a checkpoint first, or ask the user');
-  const removed = git(['worktree', 'remove', copy.folder]);
-  if (removed.status !== 0) gitFailed('git did not remove the side copy', removed);
-  copy.settle();
+  const next = k.dropRecords(gitDir, copy, 'remove this side copy');
   console.log('side copy removed: ' + copy.place + (copy.branch ? ' (its branch ' + copy.branch + ' is kept)' : ''));
+  console.log(next);
   process.exit(0);
 }
 

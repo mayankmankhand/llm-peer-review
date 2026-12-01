@@ -334,9 +334,12 @@ console.log('\nthe landing script');
   git(root, ['worktree', 'add', '-q', '-b', 'mine', path.join(root, '.claude', 'worktrees', 'merge-own'), 'HEAD']);
   const byHand = run(root, ['drop-temp', 'own']);
   const dropped = run(root, ['drop-temp', '241']);
+  // The folder goes by the line drop-temp prints, run inside the sandbox (issue #320).
+  const line = /^next, inside the sandbox: rm -r (\S+)$/m.exec(dropped.stdout);
+  if (line) fs.rmSync(path.join(root, line[1]), { recursive: true });
   check('314: temp-copy and drop-temp handle only a folder this run made',
     made.status === 0 && made.stdout === 'temporary side copy made: ' + temp + ' on branch feature' && refused(notMine) && refused(realOne) && refused(byHand, /was not made by this script/) &&
-    exists(root, '.claude/worktrees/merge-own/a.txt') && exists(root, '.claude/worktrees/worktree-1/a.txt') && dropped.status === 0 && !fs.existsSync(temp) && branches(root).includes('feature'),
+    exists(root, '.claude/worktrees/merge-own/a.txt') && exists(root, '.claude/worktrees/worktree-1/a.txt') && dropped.status === 0 && line !== null && !fs.existsSync(temp) && branches(root).includes('feature'),
     [made, notMine, realOne, byHand, dropped].map(show).join(' / '));
 }
 
@@ -500,18 +503,9 @@ const doneOrHeld = (r, root, name) => r.status === 0 || (refused(r, /held/) && f
     s.calls().length > 0 && s.swapped() && fs.readdirSync(outside).length === 0 && doneOrHeld(r, root, 'merge-7'),
     show(r) + ' / outside holds ' + JSON.stringify(fs.readdirSync(outside)));
 }
-{
-  const { root } = makeProject();
-  git(root, ['branch', 'spare']);
-  const made = run(root, ['temp-copy', '7', 'spare']);
-  const folder = path.join(root, '.claude', 'worktrees', 'merge-7');
-  const s = standinGit({});
-  const r = run(root, ['drop-temp', '7'], { env: s.env(BASE_ENV) });
-  const named = s.calls().filter(c => c.cwd === folder || c.words.includes(folder));
-  check('318: drop-temp hands git only the held folder',
-    made.status === 0 && s.calls().length > 0 && r.status === 0 && named.length === 0 && !fs.existsSync(folder) && !fs.existsSync(heldAt(root, 'merge-7')),
-    show(made) + ' / ' + show(r) + ' / ' + named.map(c => c.cwd + ' : ' + c.words).join(' | '));
-}
+// (The #318 case "drop-temp hands git only the held folder" is gone with the
+// hold: since #320 drop-temp deletes nothing from here, which the #320 case
+// further down checks against every git call the stand-in records.)
 
 // Issue #318: the main folder cannot be held, so land and pull change only
 // git's own records there (the branch and git's record of the files) and print
@@ -715,6 +709,26 @@ const trackedState = (root) => git(root, ['ls-files']).out.split('\n').filter(Bo
     refused(staged, /not saved as a checkpoint/) && head(side) === tip && refused(inTheWay, /sit in the way/) && head(other.side) === otherTip &&
     read(other.side, 'c.txt') === 'untracked in the side copy\n' && !fs.existsSync(path.join(adminOf(other.root), 'MERGE_HEAD')),
     show(staged) + ' / ' + show(inTheWay));
+}
+// drop-temp deletes no file of the temporary side copy from out here either:
+// it clears git's records of it and prints the `rm -r` line the sandbox runs.
+{
+  const { root } = makeProject();
+  git(root, ['branch', 'spare']);
+  const made = run(root, ['temp-copy', '7', 'spare']);
+  const folder = path.join(root, '.claude', 'worktrees', 'merge-7');
+  write(folder, 'left-behind.txt', 'an install left this\n');
+  const s = standinGit({});
+  const r = run(root, ['drop-temp', '7'], { env: s.env(BASE_ENV) });
+  const removers = s.calls().filter(c => / worktree remove /.test(' ' + c.words + ' '));
+  const kept = exists(root, '.claude/worktrees/merge-7/a.txt') && exists(root, '.claude/worktrees/merge-7/left-behind.txt');
+  const listed = git(root, ['worktree', 'list', '--porcelain']).out.includes(folder);
+  const m = /^next, inside the sandbox: (rm -r \S+)$/m.exec(r.stdout);
+  if (m) fs.rmSync(path.join(root, m[1].split(' ')[2]), { recursive: true });
+  check('320: drop-temp deletes no file and prints the line that deletes the folder inside the sandbox',
+    made.status === 0 && s.calls().length > 0 && r.status === 0 && removers.length === 0 && kept && !listed && m !== null && m[1] === 'rm -r .claude/worktrees/merge-7' &&
+    !fs.existsSync(folder) && branches(root).includes('spare') && !fs.existsSync(path.join(root, '.git', 'tk-held', 'merge-7')),
+    show(made) + ' / ' + show(r) + ' / removers ' + removers.map(c => c.words).join(' | ') + ' / kept ' + kept + ' / listed ' + listed);
 }
 
 console.log('');
