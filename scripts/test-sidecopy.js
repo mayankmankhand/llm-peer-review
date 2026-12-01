@@ -316,6 +316,29 @@ const doneOrHeld = (r, root, name) => r.status === 0 || (refused(r, /held/) && f
     r.status === 0 && exists(folder, 'a.txt') && !fs.existsSync(heldAt(root, 'worktree-1')) && !fs.existsSync(heldAt(root, 'worktree-1') + '.owner') &&
     git(folder, ['rev-parse', '--abbrev-ref', 'HEAD']).out === 'worktree-318-held' && sideCopies(root) === 1, show(r));
 }
+// A run that stopped after it claimed a side copy but before it moved it
+// (review of #318): its owner file is there and no copy is held. Its process
+// is gone, so the next run clears the file and does its own work; one whose
+// process still runs keeps the side copy busy.
+{
+  const root = makeProject();
+  run(root, ['add', '1']);
+  fs.mkdirSync(path.join(root, '.git', 'tk-held'), { recursive: true });
+  const gone = spawnSync(process.execPath, ['-e', '']).pid;
+  fs.writeFileSync(heldAt(root, 'worktree-1') + '.owner', JSON.stringify({ pid: gone }) + '\n');
+  const r = run(root, ['remove', 'worktree-1']);
+  check('318: an owner file left by a stopped run with no copy held does not keep the side copy busy',
+    r.status === 0 && !fs.existsSync(path.join(root, '.claude', 'worktrees', 'worktree-1')) && !fs.existsSync(heldAt(root, 'worktree-1') + '.owner') && sideCopies(root) === 0, show(r));
+}
+{
+  const root = makeProject();
+  run(root, ['add', '1']);
+  fs.mkdirSync(path.join(root, '.git', 'tk-held'), { recursive: true });
+  fs.writeFileSync(heldAt(root, 'worktree-1') + '.owner', JSON.stringify({ pid: process.pid }) + '\n');
+  const r = run(root, ['remove', 'worktree-1']);
+  check('318: an owner file whose process still runs keeps the side copy busy even with no copy held',
+    refused(r, /busy/) && exists(root, '.claude/worktrees/worktree-1/a.txt') && sideCopies(root) === 1, show(r));
+}
 // The holding folder cannot be made (a file sits where it goes), as when a
 // program on Windows has the side copy open: the side copy stays where it is.
 {

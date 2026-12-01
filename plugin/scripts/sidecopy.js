@@ -50,7 +50,8 @@
 //     Git is told where that side copy's records are; the `.git` file inside
 //     the side copy, which the agent can rewrite, is never trusted.
 //   * While it makes or removes a side copy, the copy sits inside git's own
-//     folder (.git/tk-held/<name>), which the sandbox cannot write, and moves
+//     folder (.git/tk-held/<name>), which a command started in the sandbox
+//     cannot write (one already inside the copy still can), and moves
 //     to its place only after (issue #318): a link a program left running
 //     inside the sandbox swaps in at the name gets nothing, and the copy stays
 //     held, with the run refused, when something new sits in its place.
@@ -146,7 +147,9 @@ function main() {
     const head = out(headAnswer);
     // Checking the commit's files out would run any content filter they name.
     k.refuseTreeDrivers(gitDir, head, false, 'make this side copy');
-    const made = git(['worktree', 'add', '-q', '-b', name, held.held, head]);
+    // Git's links between the copy and its records are written as full paths
+    // whatever the user's settings say, because the copy moves after it is made.
+    const made = git(['-c', 'worktree.useRelativePaths=false', 'worktree', 'add', '-q', '-b', name, held.held, head]);
     if (made.status !== 0) gitFailed('git did not make the side copy', made);
     const cut = git(['config', 'branch.' + name + '.tkCut', head]);
     held.settle();

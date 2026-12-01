@@ -186,9 +186,15 @@ function kit(script, filename) {
   // between the lookup above and git's use of the name, and git would write or
   // delete wherever the link points. So while a script writes or deletes a side
   // copy's files, the copy sits at .git/tk-held/<name>, inside git's own folder,
-  // which the sandbox cannot write: it is moved there (a move never follows a
-  // link), the move is checked against the very folder the lookup saw, and
-  // nothing can swap it while it is there. Git's record of where the copy lives
+  // which a command started in the sandbox cannot write: it is moved there (a
+  // move never follows a link), the move is checked against the very folder the
+  // lookup saw, and a link swapped in at its name gets nothing. This does not
+  // reach a program that was already working inside the copy, or holding one
+  // of its folders open, before the move: on Linux the lock on git's folder is
+  // a read-only mount, and a folder reached before the move stays writable
+  // (measured on Codex 0.172.0, review of #318), so such a program can still
+  // swap a folder inside the copy, and only git's own refusal to write through
+  // a linked folder stands in its way. Git's record of where the copy lives
   // (<admin>/gitdir) follows it, so git's own commands, a `git worktree prune`
   // typed meanwhile included, find it where it is. An owner file beside it
   // names the process that holds it: a second script refuses with "busy", and a
@@ -268,13 +274,24 @@ function kit(script, filename) {
     return () => settle(false);
   }
   // This process's claim on the holding place for `name`: the folder made, and
-  // the owner file written only when none is there.
+  // the owner file written only when none is there. An owner file with no copy
+  // held, whose process has ended, was left by a run that stopped between its
+  // claim and its move (a kill runs no exit handler), so it is cleared once.
+  // Two runs that find the same such file at the same moment could both clear
+  // it; that takes a stopped run and then two at once on one side copy, and is
+  // left as it is (review of #318).
   function claim(h) {
     try { fs.mkdirSync(h.dir, { recursive: true }); } catch (e) { refuse(cannotMove(h.name, e.code + ' at .git/tk-held')); }
     let st = null;
     try { st = fs.lstatSync(h.dir); } catch (e) { st = null; }
     if (st === null || !st.isDirectory()) refuse(cannotMove(h.name, '.git/tk-held is not a folder'));
-    try { fs.writeFileSync(h.owner, JSON.stringify({ pid: process.pid }) + '\n', { flag: 'wx' }); } catch (e) { refuse(e.code === 'EEXIST' ? busy(h.name) : cannotMove(h.name, e.code)); }
+    const write = () => fs.writeFileSync(h.owner, JSON.stringify({ pid: process.pid }) + '\n', { flag: 'wx' });
+    let held = false;
+    try { fs.lstatSync(h.held); held = true; } catch (e) { held = false; }
+    try { write(); return; } catch (e) { if (e.code !== 'EEXIST') refuse(cannotMove(h.name, e.code)); }
+    if (held || holderRunning(h.owner)) refuse(busy(h.name));
+    dropOwner(h);
+    try { write(); } catch (e) { if (e.code === 'EEXIST') refuse(busy(h.name)); refuse(cannotMove(h.name, e.code)); }
   }
   // A side copy an earlier run left held: refused while that run is still
   // going, put back when it has ended and the place is free.
@@ -427,19 +444,34 @@ function kit(script, filename) {
   // names the apply again (settlePending).
   const pendingDir = (gitDir) => path.join(gitDir, 'tk-pending');
   // The command that brings the pending files in, as it is typed in the folder.
-  function applyLine(gitDir) {
+  // The apply to run next. With `only`, it brings just those paths (each
+  // named to git apply as a pattern, so a pattern character in it is escaped).
+  function applyLine(gitDir, only) {
     const patch = path.join(pendingDir(gitDir), 'files.patch');
     const rel = path.relative(root, patch).split(path.sep).join('/');
-    return 'git apply ' + typed(inside(root, patch) ? rel : patch);
+    const include = (only || []).map(p => typed('--include=' + p.replace(/[\\*?[\]]/g, '\\$&')) + ' ').join('');
+    return 'git apply ' + include + typed(inside(root, patch) ? rel : patch);
   }
   // A list in batches of 200, so a long one never outgrows one command.
   const batches = (list) => { const parts = []; for (let i = 0; i < list.length; i += 200) parts.push(list.slice(i, i + 200)); return parts; };
   // Whether the working folder's files at `paths` are as commit `c` holds them.
   const filesAre = (c, paths) => batches(paths).every(b => git(['diff', '--quiet', '--no-ext-diff', '--no-textconv', c, '--'].concat(b), { GIT_LITERAL_PATHSPECS: '1' }).status === 0);
+  // The paths among `paths` whose working files differ from commit `c`; on a
+  // git failure, none (so they all count as unchanged, and the step refuses).
+  const differFrom = (c, paths) => {
+    const found = new Set();
+    for (const b of batches(paths)) {
+      const r = git(['diff', '--name-only', '-z', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-relative', c, '--'].concat(b), { GIT_LITERAL_PATHSPECS: '1' });
+      if (r.status === 0) (r.stdout || '').split('\0').filter(Boolean).forEach(p => found.add(p));
+    }
+    return found;
+  };
   // Run first by every action that writes in the folder. A pending record
   // whose branch has moved on since no longer describes it and is dropped; so
-  // is one whose files are in place, or changed by hand since (they are work to
-  // save like any other). One whose files are still as before is refused.
+  // is one whose files are all in place, or changed by hand since (they are
+  // work to save like any other). While any file is still as before, the step
+  // is refused, and the line it prints brings just those files, so a file
+  // changed by hand never lets an old one be saved back over the change.
   function settlePending(gitDir, whatToAsk) {
     const dir = pendingDir(gitDir);
     const clear = () => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* nothing to clear */ } };
@@ -451,7 +483,10 @@ function kit(script, filename) {
     // Comparing reads the files through their content filters.
     refuseWorkDrivers(null, root, rec.paths, false, whatToAsk);
     if (filesAre(rec.to, rec.paths)) { clear(); return; }
-    if (filesAre(rec.from, rec.paths)) refuse('the files of the last ' + rec.action + ' are not in place yet, so nothing more is done in this folder until they are: run `' + applyLine(gitDir) + '` inside the sandbox first, on a line of its own');
+    const changed = differFrom(rec.from, rec.paths);
+    const waiting = rec.paths.filter(p => !changed.has(p));
+    if (waiting.length === rec.paths.length) refuse('the files of the last ' + rec.action + ' are not in place yet, so nothing more is done in this folder until they are: run `' + applyLine(gitDir) + '` inside the sandbox first, on a line of its own');
+    if (waiting.length) refuse('some files of the last ' + rec.action + ' are not in place yet (' + few(waiting) + '; the others were changed since), so nothing more is done in this folder until they are: run `' + applyLine(gitDir, waiting) + '` inside the sandbox first, on a line of its own');
     clear();
   }
   // The tree git's own merge of `args` makes, with no working folder: the

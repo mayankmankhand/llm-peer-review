@@ -55,8 +55,10 @@
 //     through no linked folder, and git acts on it by its own records, never
 //     through the `.git` file inside it.
 //   * While an action works in a side copy, makes one or removes one, the copy
-//     sits inside git's own folder (.git/tk-held/<name>), which the sandbox
-//     cannot write, and goes back to its place after (issue #318): a link a
+//     sits inside git's own folder (.git/tk-held/<name>), which a command
+//     started in the sandbox cannot write (one already inside the copy still
+//     can; see the kit's holding section), and goes back to its place after
+//     (issue #318): a link a
 //     program left running inside the sandbox swaps in at the name gets
 //     nothing, and the copy stays held, with the run refused, when something
 //     new sits in its place.
@@ -284,7 +286,8 @@ function main() {
     try { there = fs.lstatSync(folder); } catch (e) { there = null; }
     if (there !== null) refuse('.claude/worktrees/merge-' + args[1] + ' is already there');
     k.refuseTreeDrivers(gitDir, tip, false, 'make this side copy');
-    const made = git(['worktree', 'add', '-q'].concat(detached ? ['--detach', held.held, tip] : [held.held, branch]));
+    // Full-path links whatever the user's settings say: the copy moves after it is made.
+    const made = git(['-c', 'worktree.useRelativePaths=false', 'worktree', 'add', '-q'].concat(detached ? ['--detach', held.held, tip] : [held.held, branch]));
     if (made.status !== 0) gitFailed('git did not make the temporary side copy', made);
     // The mark goes into git's own records of the side copy, where the sandbox
     // cannot write: drop-temp removes only a side copy that carries it.
@@ -318,8 +321,14 @@ function main() {
     if (fetched.status !== 0) gitFailed('git fetch failed, so main was not moved', fetched);
     const theirs = commitOf('refs/remotes/origin/' + main);
     if (theirs === null) refuse('origin has no ' + main + ' to move to');
-    // Moving main forward checks the incoming files out.
+    // Moving main forward brings the incoming files, by the printed apply.
     const ours = commitOf('HEAD');
+    // Main already holds origin's commit, with checkpoints not pushed yet:
+    // nothing to bring, as `git pull --ff-only` says.
+    if (theirs !== ours && git(['merge-base', '--is-ancestor', theirs, ours]).status === 0) {
+      console.log('main already holds origin\'s ' + main + ': nothing moved');
+      process.exit(0);
+    }
     const locked = k.lockedChanges([ours], theirs);
     if (locked.length) refuse('origin\'s ' + main + ' changes the toolkit\'s own files in .agents/ or .codex/ (' + k.few(locked) + '), which Codex\'s rules trust, so main is not moved from here: ask the user to pull themselves');
     k.refuseTreeDrivers(gitDir, theirs, false, 'pull');

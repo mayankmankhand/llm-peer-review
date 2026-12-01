@@ -556,6 +556,40 @@ const trackedState = (root) => git(root, ['ls-files']).out.split('\n').filter(Bo
     r.status === 0 && applied.status === 0 && exists(root, 'logo.bin') && fs.readFileSync(path.join(root, 'logo.bin')).equals(bytes) && git(root, ['status', '--porcelain']).out === '',
     show(r) + ' / apply ' + JSON.stringify(applied));
 }
+// A landing partly changed by hand before its apply (review of #318): the
+// files still as they were keep the next step refused, and the line it
+// prints brings only those, so none is saved back over the landing.
+{
+  const { root, side } = makeProject();
+  write(side, 'b.txt', 'b line, changed in the side copy\n');
+  commit(side, 'a second file');
+  write(root, 'reports/landing-message.txt', 'Land worktree-1\n');
+  const landed = run(root, ['land', 'worktree-1', '--message-file', 'reports/landing-message.txt']);
+  write(root, 'a.txt', 'a line, changed by hand\n');
+  const r = run(root, ['pull']);
+  const m = /`(git apply [^`]+)`/.exec(r.stderr);
+  const applied = m ? git(root, m[1].split(' ').slice(1)) : { status: -1, out: '', err: 'no git apply line' };
+  const again = run(root, ['pull']);
+  check('318: a landing partly changed by hand before the apply keeps the next step refused until the rest is in place',
+    landed.status === 0 && refused(r, /not in place yet/) && /b\.txt/.test(r.stderr) && !/a\.txt/.test(r.stderr) && applied.status === 0 &&
+    read(root, 'b.txt') === 'b line, changed in the side copy\n' && read(root, 'a.txt') === 'a line, changed by hand\n' && !/not in place yet/.test(again.stderr),
+    show(landed) + ' / ' + show(r) + ' / apply ' + JSON.stringify(applied) + ' / ' + show(again));
+}
+// Main ahead of origin's, with checkpoints not pushed yet (review of #318):
+// pull moves nothing and succeeds, as `git pull --ff-only` does.
+{
+  const { root } = makeProject();
+  const origin = path.join(tmpDir('land-origin-'), 'origin.git');
+  git(root, ['clone', '-q', '--bare', root, origin]);
+  git(root, ['remote', 'add', 'origin', origin]);
+  write(root, 'b.txt', 'b line, a checkpoint not pushed yet\n');
+  commit(root, 'not pushed yet');
+  const before = head(root);
+  const r = run(root, ['pull']);
+  check('318: pull when main is ahead of origin moves nothing and succeeds',
+    r.status === 0 && head(root) === before && !NEXT.test(r.stdout) && /nothing moved/.test(r.stdout) && git(root, ['status', '--porcelain']).out === '',
+    show(r));
+}
 
 console.log('');
 if (failures.length === 0) { console.log(passed + ' checks passed.\n'); process.exit(0); }
