@@ -575,10 +575,6 @@
 
 - **To call a script's private functions without editing it, compile its source at its own path with one export line added.**
 
-## Issues 309 and 310 (the quoted folder and the apostrophe check)
-
-- **Start a note line in the review digest with words, never `R<n>:`; the hand-off check reads every such line as a verdict.**
-
 ## The two-reads cycle (a prompt audit and a correction ranking in one plan)
 
 - **When two reads of the same files finish in one session, offer one merged plan before drafting anything to file.**
@@ -621,3 +617,12 @@
 - **A rule for a command that must be typed alone says so: the first real run joined it to another command.**
 - **Write a break-in test as a script with controls: helpers asked to break a sandbox are stopped by the safety filter.**
 - **A practice run's first line answers what the stage will ask and forbids nothing by accident.**
+
+## Issue 314 pass 2 and issue 316 (every command in Codex)
+
+- **A script let out of a sandbox refuses any change to the files that let it out.**
+- **A `.gitattributes` in the working folder, saved or not, makes git status, commit, merge and revert run its filters.**
+- **`git branch -d` checks a branch against its upstream, so it deletes a pushed branch that main does not hold.**
+- **When prose stands in for a script, carry over the script's limits: how long it waits, how often, and when it stops.**
+- **Checking a folder and then handing git its name leaves a gap: a link swapped in between wins.**
+- **Give every retry loop a cap on tries, and wait for the reset of the limit that was actually hit.**
