@@ -195,7 +195,7 @@ If you run multiple Claude Code sessions at the same time (in Cursor windows or 
 - **Commands and skills** - On the plugin, the toolkit's files are read-only in the plugin cache. Customize by adding your own command, skill, or agent in your project's `.claude/` folder: dispatch the toolkit's finders by scoped name (`subagent_type=tk:review-code-finder`), preload a criteria skill on your own agent with a `skills:` line, and refer to toolkit pieces by name rather than by path, which is what `/tk:upgrade` checks (see [docs/CONVENTIONS.md](CONVENTIONS.md)). On a copy-install each file in `.claude/commands/` and `.claude/skills/<name>/SKILL.md` is a copy you can edit until the next re-run of setup replaces it.
 - **LESSONS.md** - Lesson index that Claude reads each session so past lessons feed back into new work; full write-ups live in **LESSONS-detail.md**. Both are yours to customize.
 
-- **Codex and the other agents** - The copy of the toolkit that [`/tk:setup` can write for Codex](INSTALL.md#other-agents-codex-antigravity-and-gemini-cli) carries the toolkit's own commands only. Your `CLAUDE.md` is read there, and the copy reads the same files in `.claude/toolkit/` (this has not been run in Codex with one present). Your own commands, skills, agents and Claude Code hooks stay in Claude Code. To use one of your own skills in Codex, copy it by hand to `.agents/skills/<name>/SKILL.md`: setup and upgrade leave a file there alone when the toolkit did not write it.
+- **Codex and the other agents** - The copy of the toolkit that [`/tk:setup` can write for Codex](INSTALL.md#other-agents-codex-antigravity-and-gemini-cli) carries the toolkit's commands, and setup adds a short entry for each of your own commands, skills and helpers under `.claude/` that points Codex at your file, so your file stays the only copy ([Your own commands in Codex](INSTALL.md#your-own-commands-in-codex)). Your `CLAUDE.md` is read there, and the copy reads the same files in `.claude/toolkit/` (this has not been run in Codex with one present). Your Claude Code hooks stay in Claude Code.
 
 ## Working on the Toolkit Itself in Codex
 
@@ -232,6 +232,6 @@ node scripts/probe-tries.js --real-run side-copies
 node scripts/probe-tries.js --real-run host-reads
 ```
 
-A try whose row reads `worked after N yes` lists what Codex asked for. A request that one of the shipped scripts should have carried stops the final table: fix the script, or record the request with its reason in `scripts/fixtures/codex-tries.json`. The two real runs and any command that reads from the host need a practice repository on the host, named with `--repo <owner/name>`.
+When Codex refuses a call because its allowance ran out, the rig waits for the reset of the window that is spent, the weekly one included, when that is within `--max-wait-hours` (6 by default), and stops after three refusals in a row. A try whose row reads `worked after N yes` lists what Codex asked for. A request that one of the shipped scripts should have carried stops the final table: fix the script, or record the request with its reason in `scripts/fixtures/codex-tries.json`. The two real runs and any command that reads from the host need a practice repository on the host, named with `--repo <owner/name>`.
 
 Then open Codex in the main folder and type `$explore`. In Codex the commands start with a dollar sign.
