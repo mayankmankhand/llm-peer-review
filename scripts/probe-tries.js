@@ -477,14 +477,18 @@ function resetOf(figure) {
   const resets = (spent.length ? spent : windows).map(w => w.resets_at);
   return resets.length ? Math.max(...resets) : null;
 }
-// Whether a call's own output says Codex refused it because a window ran out.
+// Whether a call's own output says Codex refused it because a window ran out:
+// Codex's own allowance message ("You've hit your usage limit. ..."), in one of
+// its error events or on its standard error. A try that failed for any other
+// reason counts, even when its output mentions a rate limit or a quota (a
+// host's API saying so, say): issue #318, note 6 of the pass 2 review.
 function refusedForAllowance(events, stderr) {
   const said = [stderr || ''];
   for (const raw of (events || '').split('\n')) {
     if (!/"type":"(?:error|turn\.failed)"/.test(raw)) continue;
     said.push(raw);
   }
-  return /usage limit|rate limit|quota|limit (?:reached|exceeded)|purchase more credits|try again (?:at|in)\b/i.test(said.join('\n'));
+  return /\b(?:hit|reached) your usage limit\b/i.test(said.join('\n'));
 }
 // One Codex call the way a person makes it: the line on standard input, the
 // automatic approver on, the event stream and the reply saved under callsDir.

@@ -118,6 +118,15 @@ if (/spent week/.test(line)) {
   process.stdout.write(say({ type: 'thread.started', thread_id: id }) + '\\n' + say({ type: 'error', message: "You've hit your usage limit. Try again in 3 days." }) + '\\n' + say({ type: 'turn.failed', error: { message: 'usage limit' } }) + '\\n');
   process.exit(1);
 }
+if (/rate limit mention/.test(line)) {
+  // The try itself fails, and its own output mentions a rate limit and a quota
+  // (a host's API said so), but Codex did not refuse the call for its allowance.
+  fs.mkdirSync(process.env.STANDIN_SESSIONS, { recursive: true });
+  fs.writeFileSync(path.join(process.env.STANDIN_SESSIONS, 'rollout-' + id + '.jsonl'), session.join('\\n') + '\\n');
+  process.stderr.write('gh: API rate limit exceeded for user ID 1\\n');
+  process.stdout.write(say({ type: 'thread.started', thread_id: id }) + '\\n' + say({ type: 'error', message: 'gh: API rate limit exceeded; quota exceeded for this token' }) + '\\n' + say({ type: 'turn.failed', error: { message: 'the command hit the host API rate limit' } }) + '\\n');
+  process.exit(1);
+}
 if (/leave the report|ask twice/.test(line)) {
   fs.mkdirSync(path.join(cwd, 'reports'), { recursive: true });
   fs.writeFileSync(path.join(cwd, 'reports', 'review-code-2026-11-30-120000.md'), '# Review\\n');
@@ -219,6 +228,19 @@ console.log('\nthe tries rig');
   check('314: a spent weekly window stops the run at once with the weekly reset',
     ran.status === 3 && /review-code: not run, Codex refused the call/.test(ran.stdout) && resetsIn > 2 * 86400000 && Date.now() - t0 < 50000,
     'exit ' + ran.status + '; ' + ran.stdout + ' ' + ran.stderr);
+}
+
+// 1c. Issue #318 (note 6 of the pass 2 review): a try that fails, and whose
+//     own output mentions a rate limit and a quota, is a failed try like any
+//     other. Only Codex's own allowance refusal ("You've hit your usage
+//     limit") takes a try out of the count.
+{
+  const w = world(fixturesFor('$review-code rate limit mention'));
+  const ran = run(w, ['--run', 'review-code'], 60000);
+  const row = rowOf(ran.table, 'review-code');
+  check('318: a failed try whose own output mentions a rate limit still counts',
+    !/Codex refused the call/.test(ran.stdout) && /^\| review-code \| /.test(row) && !/\| (worked|not run)/.test(row),
+    'exit ' + ran.status + '; row ' + row + '; ' + ran.stdout + ' ' + ran.stderr);
 }
 
 // 2. Two requests, read from the approver's session with the command of each.
