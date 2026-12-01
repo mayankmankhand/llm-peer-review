@@ -5,7 +5,7 @@
       "path": "AGENTS.md",
       "tool": "all",
       "block": true,
-      "sha256": "46d782db49bd29a410b2ff8b54fc90a991540fc68d0a505b1ec7dc39b1bdfb89"
+      "sha256": "20cd2bbb641b7be1dab0043cdbfb3cba6597ac6510cb3ecf7b9a8d84b3df0413"
     },
     "antigravity/agents/audit-skeptic.md": {
       "path": ".agents/agents/audit-skeptic.md",
@@ -884,7 +884,7 @@
     "tk/skills/shared/report-format.md": {
       "path": ".agents/tk/skills/shared/report-format.md",
       "tool": "all",
-      "sha256": "18bdbb34ac7b0af74e55dc259f02c9e6e178bedc6c3f301430125ba0ca4cd0d8"
+      "sha256": "492c16addd4f6cddee718f2c8c1e09d33c9d63ec313cfc1bdcb14bedf945fb74"
     },
     "tk/skills/shared/severity-anchors.md": {
       "path": ".agents/tk/skills/shared/severity-anchors.md",
