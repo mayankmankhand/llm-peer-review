@@ -633,3 +633,10 @@
 - **A script standing in for a git command keeps every case that command accepts, such as already up to date.**
 - **A guard over a set of files judges each file: one changed by hand must not release the others.**
 - **Give the owner a command for another folder as two lines, the cd and the command, and name the output it must show.**
+
+## Issues 320 and 319 (side copies written in the sandbox, loose proofs)
+
+- **A records-only step leaves the files behind git on purpose: check for waiting files before calling the gap unsaved work.**
+- **A live check of a judge needs a claim that holds on its own merits, or a refusal proves nothing about the route.**
+- **Read a judge's whole reply: a verdict it takes back on the next line still parses as its verdict.**
+- **A receipt with a backtick inside double quotes is refused unrun; search for backtick text in single quotes.**
