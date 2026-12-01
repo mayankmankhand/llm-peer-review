@@ -242,6 +242,9 @@ function main() {
     gitDirs = [gitDir, copy.admin];
   }
   const place = sideFolder === null ? 'the project' : 'the side copy';
+  // In this folder itself: the files of an earlier landing, pull or undo must
+  // be in place before anything more is saved or undone here (issue #318).
+  if (sideFolder === null) k.settlePending(gitDir, action === 'save' ? 'save this checkpoint' : 'undo this checkpoint');
 
   // A path as the user wrote it, held to the project or the side copy, by the
   // shared module's check: its name from that folder's top, with forward
@@ -331,6 +334,25 @@ function main() {
   }
   refuseDrivers(names);
   refuseFolderFilters();
+  if (heldCopy === null) {
+    // This folder itself cannot be held the way a side copy is, so no file is
+    // written here (issue #318). The undo is worked out with no working folder,
+    // as git's revert works it out (a merge whose base is the commit, between
+    // HEAD and the commit's parent), made as a commit with git's own revert
+    // message, and only git's own records move; the files follow by the apply.
+    const parent = git(['rev-parse', '--verify', '-q', commit + '^']);
+    if (parent.status !== 0) refuse('commit ' + given + ' is the project\'s first checkpoint, which is not undone from here: ask the user to undo it');
+    const headNow = out(git(['rev-parse', 'HEAD']));
+    for (const c of [headNow, commit, out(parent)]) k.refuseTreeDrivers(gitDir, c, true, 'undo this checkpoint');
+    const tree = k.mergeTree(['--merge-base=' + commit, headNow, out(parent)], 'git could not undo ' + given + ' cleanly, so nothing was changed (a later checkpoint changed the same lines); ask the user', 'undo this checkpoint');
+    const subject = out(git(['log', '-1', '--format=%s', commit]));
+    const made = git(['commit-tree', tree, '-p', headNow, '-m', 'Revert "' + subject + '"\n\nThis reverts commit ' + commit + '.']);
+    if (made.status !== 0 || !/^[0-9a-f]{40,64}$/.test(out(made))) gitFailed('git did not make the undo commit, so nothing was changed', made);
+    const next = k.moveMain(gitDir, headNow, out(made), 'undo', 'undo this checkpoint');
+    console.log('checkpoint undone: ' + commit + ' by ' + out(made));
+    if (next) console.log(next);
+    process.exit(0);
+  }
   const revert = git(['revert', '--no-edit', commit]);
   if (revert.status !== 0) {
     // A stopped revert is cleared here: the agent cannot clear it itself.

@@ -20,7 +20,10 @@
 //     inside the side copy, which the agent can rewrite, is never trusted;
 //   * a side copy held inside git's own folder while a script writes or
 //     deletes its files (issue #318), so a link swapped in at its name, by a
-//     program the agent left running, gets nowhere.
+//     program the agent left running, gets nowhere;
+//   * in the main folder, which cannot be held, no file written at all: a
+//     landing, a pull or an undo moves only git's own records and leaves the
+//     files to one `git apply` run inside the sandbox (issue #318).
 // Dependency-free beyond the checkpoint script beside it.
 
 const { spawnSync } = require('child_process');
@@ -410,6 +413,103 @@ function kit(script, filename) {
   // A few names of a list, for a refusal.
   const few = (list) => list.slice(0, 3).join(', ') + (list.length > 3 ? ' and ' + (list.length - 3) + ' more' : '');
 
+  // --- moving the branch in the main folder (issue #318) ----------------------------
+  // The main folder cannot be held the way a side copy is, and a program left
+  // running inside the sandbox could swap one of its subfolders for a link
+  // while git writes there. So these scripts never write the main folder's
+  // files. A landing, a pull or an undo there works the new commit out with no
+  // working folder at all (`git merge-tree --write-tree`), then moves the
+  // branch and git's record of the files, both inside git's own folder, and
+  // leaves the change to the files as a patch in <git folder>/tk-pending/,
+  // which one `git apply`, run inside the sandbox, brings in: there, a swapped
+  // link can only lead where the sandbox can write anyway. Until those files
+  // are in place, every write of these scripts in that folder refuses and
+  // names the apply again (settlePending).
+  const pendingDir = (gitDir) => path.join(gitDir, 'tk-pending');
+  // The command that brings the pending files in, as it is typed in the folder.
+  function applyLine(gitDir) {
+    const patch = path.join(pendingDir(gitDir), 'files.patch');
+    const rel = path.relative(root, patch).split(path.sep).join('/');
+    return 'git apply ' + typed(inside(root, patch) ? rel : patch);
+  }
+  // A list in batches of 200, so a long one never outgrows one command.
+  const batches = (list) => { const parts = []; for (let i = 0; i < list.length; i += 200) parts.push(list.slice(i, i + 200)); return parts; };
+  // Whether the working folder's files at `paths` are as commit `c` holds them.
+  const filesAre = (c, paths) => batches(paths).every(b => git(['diff', '--quiet', '--no-ext-diff', '--no-textconv', c, '--'].concat(b), { GIT_LITERAL_PATHSPECS: '1' }).status === 0);
+  // Run first by every action that writes in the folder. A pending record
+  // whose branch has moved on since no longer describes it and is dropped; so
+  // is one whose files are in place, or changed by hand since (they are work to
+  // save like any other). One whose files are still as before is refused.
+  function settlePending(gitDir, whatToAsk) {
+    const dir = pendingDir(gitDir);
+    const clear = () => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* nothing to clear */ } };
+    let rec = null;
+    try { rec = JSON.parse(fs.readFileSync(path.join(dir, 'record.json'), 'utf8')); } catch (e) { rec = null; }
+    if (rec === null || !Array.isArray(rec.paths) || !rec.paths.length) { clear(); return; }
+    const now = ask(['rev-parse', '--verify', '-q', 'HEAD^{commit}']);
+    if (now.status !== 0 || out(now) !== rec.to) { clear(); return; }
+    // Comparing reads the files through their content filters.
+    refuseWorkDrivers(null, root, rec.paths, false, whatToAsk);
+    if (filesAre(rec.to, rec.paths)) { clear(); return; }
+    if (filesAre(rec.from, rec.paths)) refuse('the files of the last ' + rec.action + ' are not in place yet, so nothing more is done in this folder until they are: run `' + applyLine(gitDir) + '` inside the sandbox first, on a line of its own');
+    clear();
+  }
+  // The tree git's own merge of `args` makes, with no working folder: the
+  // merge-tree words after --write-tree. Exits when the merge conflicts
+  // (`conflicted`, the caller's line) or this git is too old to have it.
+  function mergeTree(args, conflicted, whatToAsk) {
+    const r = git(['merge-tree', '--write-tree', '--no-messages'].concat(args));
+    const tree = out(r).split('\n')[0];
+    if (r.status === 1) gitFailed(conflicted, r);
+    if (r.status !== 0 || !/^[0-9a-f]{40,64}$/.test(tree)) {
+      refuse('this git cannot merge without writing the folder\'s files (git merge-tree --write-tree, in git 2.38 and later, and 2.40 for an undo), so nothing was changed: ask the user to ' + whatToAsk);
+    }
+    return tree;
+  }
+  // Git's own output as bytes, for a patch: a file's text in any encoding, a
+  // binary file whole.
+  const gitBytes = (args) => {
+    if (gitProgram === undefined) gitProgram = findProgram('git', ENV);
+    if (gitProgram === null) refuse('no git program was found on the search path, outside the project and the temp folder, so nothing was changed');
+    return spawnSync(gitProgram, QUIET.concat(args), { cwd: root, env: ENV, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1024 * 1024 * 1024 });
+  };
+  // Moves the branch HEAD names from `from` to `to`, a commit already made,
+  // changing only git's own folder: the branch, then git's record of the files
+  // (`read-tree -m` without `-u`, which would write them). The change to the
+  // files goes into the pending patch first. Refused before anything moves
+  // when a file the change touches holds unsaved work or sits, untracked or
+  // ignored, where a new file goes. Returns the line naming the apply to run
+  // next, or null when no file changes.
+  function moveMain(gitDir, from, to, action, whatToAsk) {
+    const paths = changedPaths(from, to);
+    for (const b of batches(paths)) {
+      const r = git(['status', '--porcelain', '--untracked-files=all', '--ignored', '--'].concat(b), { GIT_LITERAL_PATHSPECS: '1' });
+      if (r.status !== 0) gitFailed('git could not read the files the ' + action + ' changes, so nothing was changed', r);
+      if (out(r) !== '') refuse('files the ' + action + ' changes hold unsaved work or sit in the way (' + few(out(r).split('\n').map(l => l.slice(3))) + '): save them as a checkpoint first, or ask the user to ' + whatToAsk);
+    }
+    const dir = pendingDir(gitDir);
+    fs.rmSync(dir, { recursive: true, force: true });
+    if (paths.length) {
+      const diff = gitBytes(['diff', '--binary', '--full-index', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-color', '--no-relative', '--src-prefix=a/', '--dst-prefix=b/', from, to]);
+      if (diff.status !== 0) gitFailed('git could not write the change to the files, so nothing was changed', { stderr: String(diff.stderr || '') });
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'files.patch'), diff.stdout);
+      fs.writeFileSync(path.join(dir, 'record.json'), JSON.stringify({ action, from, to, paths }) + '\n');
+    }
+    const moved = git(['update-ref', '-m', 'tk: ' + action, 'HEAD', to, from]);
+    if (moved.status !== 0) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      gitFailed('git did not move the branch (it moved meanwhile), so nothing was changed', moved);
+    }
+    const index = git(['read-tree', '-m', from, to]);
+    if (index.status !== 0) {
+      git(['update-ref', '-m', 'tk: ' + action + ' put back', 'HEAD', from, to]);
+      fs.rmSync(dir, { recursive: true, force: true });
+      gitFailed('git could not update its record of the files, so the branch was put back and nothing was changed', index);
+    }
+    return paths.length ? 'next, inside the sandbox: ' + applyLine(gitDir) : null;
+  }
+
   // The `origin` remote's address, when fetching from it starts no program of
   // the project's choosing. Refused for an address with a transport of its own
   // (ext::, fd::, a helper) or a leading dash, and when git's settings name a
@@ -457,7 +557,7 @@ function kit(script, filename) {
     return rel;
   }
 
-  return { root, self, scriptsDir, ENV, refuse, gitFailed, git, ask, out, start, ruleWords, typed, mainFolder, repoFolder, refuseHooks, base, holdBase, listed, adminFor, sideCopy, hold, holdNew, refuseTreeDrivers, changedPaths, refuseWorkDrivers, refuseFolderDrivers, lockedChanges, few, heldPath, originForFetch, NO_PROGRAM_TRANSPORT };
+  return { root, self, scriptsDir, ENV, refuse, gitFailed, git, ask, out, start, ruleWords, typed, mainFolder, repoFolder, refuseHooks, base, holdBase, listed, adminFor, sideCopy, hold, holdNew, refuseTreeDrivers, changedPaths, refuseWorkDrivers, refuseFolderDrivers, lockedChanges, few, heldPath, originForFetch, NO_PROGRAM_TRANSPORT, settlePending, mergeTree, moveMain, applyLine };
 }
 
 module.exports = { kit };

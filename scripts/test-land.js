@@ -95,6 +95,10 @@ function run(root, args, opts) {
   return { status: r.status, stdout: (r.stdout || '').trim(), stderr: (r.stderr || '').trim() };
 }
 const refused = (r, why) => r.status === 2 && /^land\.js: refused: /m.test(r.stderr) && (!why || why.test(r.stderr));
+// The `git apply` a land or a pull prints (issue #318), run in the main folder
+// as the agent runs it, inside the sandbox.
+const NEXT = /^next, inside the sandbox: (git apply \S+)$/m;
+const applyNext = (root, r) => { const m = NEXT.exec((r && r.stdout) || ''); return m ? git(root, m[1].split(' ').slice(1)) : { status: -1, out: '', err: 'no git apply line' }; };
 
 console.log('\nthe landing script');
 
@@ -237,9 +241,10 @@ console.log('\nthe landing script');
   const off = bad.map(a => [a, run(root, a)]).filter(([, r]) => !refused(r)).map(([a, r]) => a.join(' ') + ' -> ' + show(r));
   const unmoved = head(root) === before;
   const landed = run(root, ['land', 'worktree-1', '--message-file', 'reports/landing-message.txt']);
+  applyNext(root, landed);
   const parents = git(root, ['rev-list', '--parents', '-n', '1', 'HEAD']).out.split(' ');
   check('314: land merges a branch into main with the message file',
-    off.length === 0 && unmoved && landed.status === 0 && landed.stdout === 'landed worktree-1 on main: ' + head(root) && parents.length === 3 && parents[1] === before && parents[2] === head(side) &&
+    off.length === 0 && unmoved && landed.status === 0 && landed.stdout.split('\n')[0] === 'landed worktree-1 on main: ' + head(root) && parents.length === 3 && parents[1] === before && parents[2] === head(side) &&
     git(root, ['log', '-1', '--format=%B']).out.startsWith('Merge worktree-1: the side copy\'s change\n\nThe side copy\'s change\n\nDecisions:\n- None recorded') && read(root, 'a.txt') === 'a line, changed in the side copy\n',
     off.join(' | ') + ' / ' + show(landed));
   // A branch that does not merge cleanly lands nothing and leaves main as it was.
@@ -373,6 +378,7 @@ console.log('\nthe landing script');
   commit(clone, 'a landing made elsewhere');
   git(clone, ['push', '-q', 'origin', 'main']);
   const pulled = run(root, ['pull']);
+  applyNext(root, pulled);
   const marker = path.join(tmpDir('land-marker-'), 'ran.txt');
   git(root, ['remote', 'set-url', 'origin', 'ext::sh -c "echo ran > ' + marker + '"']);
   const program = run(root, ['pull']);
@@ -383,7 +389,7 @@ console.log('\nthe landing script');
   git(root, ['config', '--unset', 'remote.origin.uploadpack']);
   const extra = run(root, ['pull', 'origin', 'other']);
   check('314: pull moves main forward from origin and refuses a remote that would run a program',
-    pulled.status === 0 && pulled.stdout === 'main moved to ' + head(clone) && read(root, 'b.txt') === 'b line, changed elsewhere\n' && refused(program, /not a plain/) && refused(uploadPack, /name a program for fetching/) && refused(extra, /takes no other word/) && !fs.existsSync(marker),
+    pulled.status === 0 && pulled.stdout.split('\n')[0] === 'main moved to ' + head(clone) && read(root, 'b.txt') === 'b line, changed elsewhere\n' && refused(program, /not a plain/) && refused(uploadPack, /name a program for fetching/) && refused(extra, /takes no other word/) && !fs.existsSync(marker),
     [pulled, program, uploadPack, extra].map(show).join(' / '));
 }
 
@@ -487,6 +493,68 @@ const doneOrHeld = (r, root, name) => r.status === 0 || (refused(r, /held/) && f
   check('318: drop-temp hands git only the held folder',
     made.status === 0 && s.calls().length > 0 && r.status === 0 && named.length === 0 && !fs.existsSync(folder) && !fs.existsSync(heldAt(root, 'merge-7')),
     show(made) + ' / ' + show(r) + ' / ' + named.map(c => c.cwd + ' : ' + c.words).join(' | '));
+}
+
+// Issue #318: the main folder cannot be held, so land and pull change only
+// git's own records there (the branch and git's record of the files) and print
+// one `git apply` that brings the files, run inside the sandbox. The stand-in
+// git records every call: none may be a command that writes working files, and
+// every tracked file must be untouched until that apply runs.
+const WRITERS = ['merge', 'checkout', 'reset', 'revert', 'restore', 'stash', 'apply', 'checkout-index', 'cherry-pick', 'pull', 'rebase', 'switch', 'am'];
+// The git command a call runs: its first word after the `-c <setting>` pairs
+// and the options before it.
+const gitCommand = (words) => { const w = words.split(' '); let i = 0; while (i < w.length && (w[i] === '-c' || w[i].startsWith('-'))) i += w[i] === '-c' ? 2 : 1; return { name: w[i] || '', rest: w.slice(i + 1) }; };
+const writesFiles = (c) => { const g = gitCommand(c.words); return WRITERS.includes(g.name) || (g.name === 'read-tree' && g.rest.includes('-u')) || (g.name === 'worktree' && g.rest[0] !== 'list'); };
+const trackedState = (root) => git(root, ['ls-files']).out.split('\n').filter(Boolean).map(f => { const st = fs.statSync(path.join(root, f)); return f + ' ' + st.mtimeMs + ' ' + st.size; }).join('|');
+{
+  const { root } = makeProject();
+  write(root, 'reports/landing-message.txt', 'Land worktree-1\n');
+  const before = trackedState(root);
+  const s = standinGit({});
+  const r = run(root, ['land', 'worktree-1', '--message-file', 'reports/landing-message.txt'], { env: s.env(BASE_ENV) });
+  const writers = s.calls().filter(writesFiles);
+  const untouched = trackedState(root) === before;
+  const applied = applyNext(root, r);
+  check('318: land in the main folder starts no git command that writes files and leaves them unchanged until the git apply',
+    s.calls().length > 0 && r.status === 0 && writers.length === 0 && untouched && applied.status === 0 &&
+    read(root, 'a.txt') === 'a line, changed in the side copy\n' && git(root, ['status', '--porcelain']).out === '' && git(root, ['rev-list', '--parents', '-n', '1', 'HEAD']).out.split(' ').length === 3,
+    show(r) + ' / writers ' + writers.map(c => c.words).join(' | ') + ' / untouched ' + untouched + ' / apply ' + JSON.stringify(applied));
+}
+{
+  const { root } = makeProject();
+  const origin = path.join(tmpDir('land-origin-'), 'origin.git');
+  git(root, ['clone', '-q', '--bare', root, origin]);
+  git(root, ['remote', 'add', 'origin', origin]);
+  const other = tmpDir('land-other-');
+  git(other, ['clone', '-q', origin, 'clone']);
+  const clone = path.join(other, 'clone');
+  for (const [k, v] of [['user.name', 'Test'], ['user.email', 'test@example.com'], ['commit.gpgsign', 'false']]) git(clone, ['config', k, v]);
+  write(clone, 'b.txt', 'b line, changed elsewhere\n');
+  commit(clone, 'a landing made elsewhere');
+  git(clone, ['push', '-q', 'origin', 'main']);
+  const before = trackedState(root);
+  const s = standinGit({});
+  const r = run(root, ['pull'], { env: s.env(BASE_ENV) });
+  const writers = s.calls().filter(writesFiles);
+  const untouched = trackedState(root) === before;
+  const applied = applyNext(root, r);
+  check('318: pull in the main folder starts no git command that writes files and leaves them unchanged until the git apply',
+    s.calls().length > 0 && r.status === 0 && writers.length === 0 && untouched && applied.status === 0 && head(root) === head(clone) &&
+    read(root, 'b.txt') === 'b line, changed elsewhere\n' && git(root, ['status', '--porcelain']).out === '',
+    show(r) + ' / writers ' + writers.map(c => c.words).join(' | ') + ' / untouched ' + untouched + ' / apply ' + JSON.stringify(applied));
+}
+// A landing that brings a binary file: the patch carries it whole.
+{
+  const { root, side } = makeProject();
+  const bytes = Buffer.from(Array.from({ length: 256 }, (_, i) => i));
+  fs.writeFileSync(path.join(side, 'logo.bin'), bytes);
+  commit(side, 'a binary file');
+  write(root, 'reports/landing-message.txt', 'Land worktree-1\n');
+  const r = run(root, ['land', 'worktree-1', '--message-file', 'reports/landing-message.txt']);
+  const applied = applyNext(root, r);
+  check('318: a landing that brings a binary file lands it whole after the git apply',
+    r.status === 0 && applied.status === 0 && exists(root, 'logo.bin') && fs.readFileSync(path.join(root, 'logo.bin')).equals(bytes) && git(root, ['status', '--porcelain']).out === '',
+    show(r) + ' / apply ' + JSON.stringify(applied));
 }
 
 console.log('');

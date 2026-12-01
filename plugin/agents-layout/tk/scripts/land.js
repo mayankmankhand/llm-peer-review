@@ -82,6 +82,12 @@
 //     pushed branch go once the host holds it.
 //   * pull talks only to `origin`, with the checks the host-read script makes
 //     for a fetch, and only ever moves main forward.
+//   * land and pull write no file in the main folder, which cannot be held
+//     (issue #318): they move main and git's record of the files, inside
+//     git's own folder, and print `next, inside the sandbox: git apply
+//     .git/tk-pending/files.patch`, which brings the files in from inside the
+//     sandbox. Until those files are in place, the next land, pull or
+//     keep-note refuses and names the apply again.
 //   * mark and style write one git setting each, of a fixed name and a checked
 //     value. record-cut starts the copy's own merge-check.js, by its full path
 //     with fixed arguments, and is refused on Windows, where that script starts
@@ -97,7 +103,9 @@
 // <main>: <commit>`, `note recorded on <main>: <commit>`, `temporary side copy made: <folder>`, `temporary side copy
 // removed: <folder>`, `branch deleted: <branch>`, `main moved to <commit>`,
 // `cut point: <commit>`, `landing mark: <commit>`, `landing style: <style>`),
-// or the lines of `where` and `help`; stderr = one line that starts `land.js: `.
+// or the lines of `where` and `help`; land and pull add a second line, `next,
+// inside the sandbox: git apply <patch>`, when files change; stderr = one line
+// that starts `land.js: `.
 // Exit 0 done (a merge that stopped on conflicts included: stdout says so); 1
 // git failed and nothing was landed; 2 refused (`land.js: refused: <why>`); 3
 // `where` found no rule for this copy.
@@ -132,6 +140,7 @@ const HELP = [
   '  merge-check.js --record-cut <branch>                             record-cut <branch>',
   '  merge-check.js --mark <commit>                                   mark <commit>',
   '  merge-check.js --style <style>                                   style <style>',
+  'land and pull change only git\'s own records in the main folder and end by printing `next, inside the sandbox: git apply .git/tk-pending/files.patch`: run that git apply next, as printed, on a line of its own (it runs inside the sandbox and needs no rule). Until the files are in place, the next land, pull, keep-note or checkpoint in the main folder refuses and prints it again.',
   'A checkpoint inside the side copy (the changelog block, a rebuild) is saved with the checkpoint command and `--in <the side copy\'s folder>`. A fetch goes through host-read.js (`fetch`, or `fetch <branch>` for a branch this machine does not have yet). The push and the merge on the host are typed as plain git and gh commands and ask.',
 ];
 
@@ -189,6 +198,8 @@ function main() {
   const onMain = () => {
     const at = ask(['symbolic-ref', '--quiet', '--short', 'HEAD']);
     if (at.status !== 0 || out(at) !== main) refuse('the project\'s main folder is not on ' + main + ', so nothing lands here: ask the user');
+    // The files of an earlier landing, pull or undo must be in place first.
+    k.settlePending(gitDir, 'do this step of the landing');
     k.refuseFolderDrivers(null, root, 'do this step of the landing');
     clean(null, root, 'the main folder');
   };
@@ -313,9 +324,14 @@ function main() {
     if (locked.length) refuse('origin\'s ' + main + ' changes the toolkit\'s own files in .agents/ or .codex/ (' + k.few(locked) + '), which Codex\'s rules trust, so main is not moved from here: ask the user to pull themselves');
     k.refuseTreeDrivers(gitDir, theirs, false, 'pull');
     k.refuseWorkDrivers(null, root, k.changedPaths(ours, theirs), false, 'pull');
-    const moved = git(['merge', '--ff-only', '--no-edit', theirs]);
-    if (moved.status !== 0) gitFailed('main could not be moved forward to origin\'s (they have grown apart, or files in this folder are in the way), so nothing was changed', moved);
-    console.log('main moved to ' + commitOf('HEAD'));
+    if (theirs !== ours) {
+      const forward = git(['merge-base', '--is-ancestor', ours, theirs]);
+      if (forward.status !== 0) gitFailed('main could not be moved forward to origin\'s (they have grown apart), so nothing was changed', forward);
+    }
+    // Only git's own records move (issue #318); the files follow by the apply.
+    const next = theirs === ours ? null : k.moveMain(gitDir, ours, theirs, 'pull', 'pull');
+    console.log('main moved to ' + theirs);
+    if (next) console.log(next);
     process.exit(0);
   }
 
@@ -336,13 +352,17 @@ function main() {
     k.refuseTreeDrivers(gitDir, ours, true, 'land this branch');
     k.refuseTreeDrivers(gitDir, theirs, true, 'land this branch');
     k.refuseWorkDrivers(null, root, k.changedPaths(ours, theirs), true, 'land this branch');
-    const merged = git(['merge', '--no-ff', '-m', message, '--', branch]);
-    if (merged.status !== 0) {
-      // A landing never stops half done in a folder the agent cannot write.
-      git(['merge', '--abort']);
-      gitFailed('the branch did not merge into ' + main + ' cleanly, so nothing landed (merge ' + main + ' into the branch first)', merged);
-    }
-    console.log('landed ' + branch + ' on ' + main + ': ' + commitOf('HEAD'));
+    // The merge is worked out with no working folder and made as a commit with
+    // main and the branch as its parents, as `git merge --no-ff` makes it; a
+    // merge that conflicts lands nothing. Only git's own records then move
+    // (issue #318); the files follow by the apply.
+    const tree = k.mergeTree([ours, theirs], 'the branch did not merge into ' + main + ' cleanly, so nothing landed (merge ' + main + ' into the branch first)', 'land this branch');
+    const made = git(['commit-tree', tree, '-p', ours, '-p', theirs, '-m', message]);
+    if (made.status !== 0 || !/^[0-9a-f]{40,64}$/.test(out(made))) gitFailed('git did not make the landing commit, so nothing landed', made);
+    const landed = out(made);
+    const next = k.moveMain(gitDir, ours, landed, 'landing', 'land this branch');
+    console.log('landed ' + branch + ' on ' + main + ': ' + landed);
+    if (next) console.log(next);
     process.exit(0);
   }
 

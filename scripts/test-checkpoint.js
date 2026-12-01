@@ -107,6 +107,10 @@ function refused(root, r, before, pattern) {
 // A shell script that leaves a marker file when it runs.
 const planter = (marker) => '#!/bin/sh\necho ran > "' + marker + '"\n';
 const SAVED = /^checkpoint saved: ([0-9a-f]{40})$/m;
+// The `git apply` an undo in the main folder prints (issue #318), run in that
+// folder as the agent runs it, inside the sandbox.
+const NEXT = /^next, inside the sandbox: (git apply \S+)$/m;
+const applyNext = (root, r) => { const m = NEXT.exec((r && r.stdout) || ''); return m ? git(root, m[1].split(' ').slice(1)) : { status: -1, out: '', err: 'no git apply line' }; };
 
 console.log('\nthe checkpoint script, run from a project\'s toolkit copy');
 
@@ -373,6 +377,7 @@ if (process.platform !== 'win32' && !(process.getuid && process.getuid() === 0))
   write(root, 'reports/message.txt', 'Change a\n');
   const saved = SAVED.exec(run(root, ['save', '--message-file', 'reports/message.txt', '--', 'a.txt']).stdout);
   const r = run(root, ['undo', saved ? saved[1] : 'missing']);
+  applyNext(root, r);
   const m = /^checkpoint undone: ([0-9a-f]{40}) by ([0-9a-f]{40})$/m.exec(r.stdout);
   check('314: undo reverts one saved checkpoint',
     r.status === 0 && saved !== null && m !== null && m[1] === saved[1] && m[2] === head(root) && m[2] !== saved[1]
@@ -545,6 +550,73 @@ function makeSideCopy(root, name) {
     saved.status === 0 && s.calls().length > 0 && s.swapped() && fs.readdirSync(outside).length === 0 &&
     (r.status === 0 || (r.status === 2 && /held/.test(r.stderr) && fs.existsSync(held))),
     show(saved) + ' / ' + show(r) + ' / outside holds ' + JSON.stringify(fs.readdirSync(outside)));
+}
+
+// Issue #318: the main folder cannot be held, so an undo there changes only
+// git's own records (the branch and git's record of the files) and prints one
+// `git apply` that brings the files, run inside the sandbox. The stand-in git
+// records every call: none may be a command that writes working files, and
+// every tracked file must be untouched until that apply runs.
+{
+  const { standinGit } = require('./standin-git.js');
+  const WRITERS = ['merge', 'checkout', 'reset', 'revert', 'restore', 'stash', 'apply', 'checkout-index', 'cherry-pick', 'pull', 'rebase', 'switch', 'am'];
+  // The git command a call runs: its first word after the `-c <setting>` pairs
+  // and the options before it.
+  const gitCommand = (words) => { const w = words.split(' '); let i = 0; while (i < w.length && (w[i] === '-c' || w[i].startsWith('-'))) i += w[i] === '-c' ? 2 : 1; return { name: w[i] || '', rest: w.slice(i + 1) }; };
+  const writesFiles = (c) => { const g = gitCommand(c.words); return WRITERS.includes(g.name) || (g.name === 'read-tree' && g.rest.includes('-u')); };
+  const trackedState = (root) => git(root, ['ls-files']).out.split('\n').filter(Boolean).map(f => { const st = fs.statSync(path.join(root, f)); return f + ' ' + st.mtimeMs + ' ' + st.size; }).join('|');
+  const SAVE_A = ['save', '--message-file', 'reports/message.txt', '--', 'a.txt'];
+
+  const root = makeProject();
+  write(root, 'a.txt', 'a changed\n');
+  write(root, 'reports/message.txt', 'Change a\n');
+  const saved = run(root, SAVE_A);
+  const target = head(root);
+  const before = trackedState(root);
+  const s = standinGit({});
+  const r = run(root, ['undo', target], { env: s.env(BASE_ENV) });
+  const writers = s.calls().filter(writesFiles);
+  const untouched = trackedState(root) === before;
+  const applied = applyNext(root, r);
+  check('318: undo in the main folder starts no git command that writes files and leaves them unchanged until the git apply',
+    saved.status === 0 && s.calls().length > 0 && r.status === 0 && writers.length === 0 && untouched && applied.status === 0 &&
+    read(root, 'a.txt') === 'a committed\n' && status(root) === '' && git(root, ['log', '-1', '--format=%s']).out === 'Revert "Change a"' && git(root, ['rev-parse', 'HEAD~1']).out === target,
+    show(saved) + ' / ' + show(r) + ' / writers ' + writers.map(c => c.words).join(' | ') + ' / untouched ' + untouched + ' / apply ' + JSON.stringify(applied));
+
+  // A save waits while the undo's files are not in place, and goes ahead once
+  // they are; a file changed by hand after the apply, or main moved on by plain
+  // git, never leaves a save stuck behind an apply that no longer fits.
+  const p = makeProject();
+  write(p, 'a.txt', 'a changed\n');
+  write(p, 'reports/message.txt', 'Change a\n');
+  run(p, SAVE_A);
+  const undone = run(p, ['undo', head(p)]);
+  write(p, 'b.txt', 'b changed\n');
+  write(p, 'reports/message.txt', 'Change b\n');
+  const SAVE_B = ['save', '--message-file', 'reports/message.txt', '--', 'b.txt'];
+  const atUndo = head(p);
+  const waiting = run(p, SAVE_B);
+  const waited = refused(p, waiting, atUndo, /git apply/);
+  const applyB = applyNext(p, undone);
+  const after = run(p, SAVE_B);
+  // Undo that save, apply, then change a file of it by hand before the next save.
+  const undoneB = run(p, ['undo', head(p)]);
+  applyNext(p, undoneB);
+  write(p, 'b.txt', 'b changed again by hand\n');
+  write(p, 'reports/message.txt', 'Change b by hand\n');
+  const byHand = run(p, SAVE_B);
+  // Undo once more, then move main on with plain git before applying.
+  write(p, 'a.txt', 'a once more\n');
+  write(p, 'reports/message.txt', 'Change a once more\n');
+  run(p, SAVE_A);
+  run(p, ['undo', head(p)]);
+  git(p, ['commit', '-q', '--allow-empty', '-m', 'moved on by plain git']);
+  write(p, 'b.txt', 'b after main moved on\n');
+  write(p, 'reports/message.txt', 'Change b after main moved on\n');
+  const movedOn = run(p, SAVE_B);
+  check('318: a save waits until the files of the last landing or undo are in place',
+    undone.status === 0 && waited && applyB.status === 0 && after.status === 0 && byHand.status === 0 && movedOn.status === 0,
+    [undone, waiting, after, byHand, movedOn].map(show).join(' / ') + ' / apply ' + JSON.stringify(applyB));
 }
 
 console.log('');
