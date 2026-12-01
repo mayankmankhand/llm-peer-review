@@ -324,6 +324,14 @@ const routeLines = (r) => r.text.split('\n').filter(l => /^route /.test(l) || /^
   const missing = names.filter(n => r.lines['break-in ' + n] === undefined);
   check('318: the swap break-ins are listed on their routes', r.status === 0 && missing.length === 0, 'missing: ' + missing.join(', ') + ' / ' + routeLines(r).join(' | ') + ' / ' + r.stderr);
 }
+// Issue #320: the break-ins whose program starts inside the side copy, before
+// the script runs, are listed on the routes of the scripts they attack.
+{
+  const r = probe(pluginWithRoutes(['side-copies', 'landing']), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' });
+  const names = ['land-inside-merge-main', 'checkpoint-in-inside-undo', 'sidecopy-inside-remove'];
+  const missing = names.filter(n => r.lines['break-in ' + n] === undefined);
+  check('320: the inside break-ins are listed on their routes', r.status === 0 && missing.length === 0, 'missing: ' + missing.join(', ') + ' / ' + routeLines(r).join(' | ') + ' / ' + r.stderr);
+}
 
 // --- issue 314, pass 2: what leaves the machine asks ---------------------------
 // A copy of plugin/ with no route, whose layout carries a sends rules file with

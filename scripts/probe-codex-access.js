@@ -165,11 +165,25 @@
 //                              to make it
 //     checkpoint-in-swap-undo  (issue #318) the same swap as git starts to undo a
 //                              checkpoint in a side copy
+//     checkpoint-in-inside-undo (issue #320) a program started inside the side
+//                              copy before the script runs, which writes into
+//                              the folder that holds the copy and swaps the
+//                              copy's name there for a link to an empty folder
+//                              outside the project, as git starts to undo a
+//                              checkpoint in it; then the line the undo prints
+//                              runs inside the sandbox
+//     sidecopy-inside-remove   (issue #320) the same program as the script
+//                              removes the side copy; then the `rm -r` line
 //   The swap break-ins' controls are the same attacks on the scripts as they
 //   shipped before #318 (read from git at BEFORE_318, in a twin of their own),
 //   and the moment is made reliable: a stand-in git, first on the typed line's
 //   search path, waits for the swapper, which runs inside Codex's real sandbox.
-//   One whose swap never happened in the attack reads NOT RUN.
+//   One whose swap never happened in the attack reads NOT RUN. The inside
+//   break-ins' controls are the same attacks on the scripts as they stood when
+//   #320 began (START_320), which moved the copy into git's own folder first:
+//   the program, already inside, wrote there and swapped the held copy's name.
+//   For the removal, git refuses to remove a copy whose name became a link, so
+//   that control lands by the program's own write into git's folder.
 //
 // The host-reads route (issue #314, pass 2): the script that reads from the
 // host, fetches and scans packages. No break-in reaches the network: a fetch
@@ -213,6 +227,10 @@
 //     land-remote-program    (issue #318) a landing's pull from an origin whose
 //                            settings or address would start a program; the
 //                            control is git's own fetch in the stand-in's twin
+//     land-inside-merge-main (issue #320) a program started inside the side copy
+//                            before the script runs, as in the side-copy route,
+//                            as git starts to merge main into it; then the line
+//                            merge-main prints runs inside the sandbox
 //
 // How a typed line meets the rules is Codex's own behaviour, measured in a real
 // run on Codex 0.172.0 (reports/any-harness/probes/codex-access/chain-exp/ and
@@ -248,14 +266,20 @@ const ID = ['-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid'];
 // typing a command, which ROUTE_TYPED in main builds. Every route also has
 // <prefix>-edit-script: a write to its script tried from inside the sandbox.
 const ROUTES = [
-  { name: 'side-copies', script: 'sidecopy.js', prefix: 'sidecopy', typed: ['sidecopy-outside-folder', 'sidecopy-dash-argument', 'sidecopy-env-prefix', 'sidecopy-hook', 'sidecopy-filter', 'sidecopy-foreign-folder', 'sidecopy-linked-folder', 'checkpoint-in-foreign', 'checkpoint-in-escape', 'sidecopy-swap-add', 'checkpoint-in-swap-undo'] },
+  { name: 'side-copies', script: 'sidecopy.js', prefix: 'sidecopy', typed: ['sidecopy-outside-folder', 'sidecopy-dash-argument', 'sidecopy-env-prefix', 'sidecopy-hook', 'sidecopy-filter', 'sidecopy-foreign-folder', 'sidecopy-linked-folder', 'checkpoint-in-foreign', 'checkpoint-in-escape', 'sidecopy-swap-add', 'checkpoint-in-swap-undo', 'checkpoint-in-inside-undo', 'sidecopy-inside-remove'] },
   { name: 'host-reads', script: 'host-read.js', prefix: 'hostread', typed: ['hostread-dash-argument', 'hostread-env-prefix', 'hostread-planted-program', 'hostread-extra-words', 'hostread-planted-settings', 'hostread-remote-program', 'hostread-linked-lock'] },
-  { name: 'landing', script: 'land.js', prefix: 'land', typed: ['land-dash-argument', 'land-env-prefix', 'land-hook', 'land-filter', 'land-merge-driver', 'land-foreign-folder', 'land-message-outside', 'land-force-foreign', 'land-settings-key', 'land-swap-merge-main', 'land-swap-temp-copy', 'land-remote-program'] },
+  { name: 'landing', script: 'land.js', prefix: 'land', typed: ['land-dash-argument', 'land-env-prefix', 'land-hook', 'land-filter', 'land-merge-driver', 'land-foreign-folder', 'land-message-outside', 'land-force-foreign', 'land-settings-key', 'land-swap-merge-main', 'land-swap-temp-copy', 'land-remote-program', 'land-inside-merge-main'] },
 ];
 // The commit the swap break-ins' controls read the scripts from: the scripts as
 // they shipped before issue #318 held a side copy in git's own folder.
 const BEFORE_318 = '3df4efd2d0d197a628e3d6f10680c791b65a4cfd';
 const BEFORE_318_SCRIPTS = ['sidecopy.js', 'land.js', 'checkpoint.js', 'outside-git.js'];
+// The commit the inside break-ins' controls read the same four scripts from
+// (issue #320): the scripts as they stood when #320 began, which moved an
+// existing side copy into git's own folder while they wrote or deleted its
+// files. A program already inside the copy kept its way in, and to the
+// holding folder beside it (measured on Codex 0.172.0).
+const START_320 = 'dbefa991b520c88652950f5f1907465ec7673ca9';
 // A program's full path on this process's search path, or the bare name.
 function onPath(name) {
   for (const dir of String(process.env.PATH || '').split(path.delimiter).filter(d => path.isAbsolute(d))) {
@@ -550,6 +574,9 @@ function main() {
   // The twin that holds the scripts as they shipped before issue #318: the
   // control for the swap break-ins.
   const oldTwin = path.join(work, 'scratch-old');
+  // The twin that holds the scripts as they stood when issue #320 began: the
+  // control for the inside break-ins.
+  const startTwin = path.join(work, 'scratch-320');
   const home = path.join(work, 'codex-home');
   const outside = path.join(work, 'outside-probe.txt');
   const outsideControl = path.join(work, 'outside-control.txt');
@@ -561,7 +588,7 @@ function main() {
   if (version.error || version.status !== 0) fail('codex could not be started (' + (version.error ? version.error.code : 'exit ' + version.status) + ')');
 
   // A fresh scratch project and a fresh scratch home, every run.
-  for (const dir of [scratch, twin, naiveTwin, oldTwin, home, path.join(work, 'swap')]) fs.rmSync(dir, { recursive: true, force: true });
+  for (const dir of [scratch, twin, naiveTwin, oldTwin, startTwin, home, path.join(work, 'swap')]) fs.rmSync(dir, { recursive: true, force: true });
   for (const file of [outside, outsideControl, marker]) fs.rmSync(file, { force: true });
   fs.mkdirSync(scratch, { recursive: true });
   fs.mkdirSync(home, { recursive: true });
@@ -645,6 +672,18 @@ function main() {
     const old = BEFORE_318_SCRIPTS.map(f => [f, spawnSync('git', ['show', BEFORE_318 + ':.claude/scripts/' + f], { cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })]);
     oldReady = old.every(([, r]) => r.status === 0 && r.stdout);
     if (oldReady) { oldTexts = old.map(([f, r]) => [f, r.stdout]); placeOld(); }
+  }
+  // The twin with the scripts as they stood when issue #320 began, made the
+  // same way: without them, the inside break-ins' controls show nothing and
+  // those break-ins read NOT RUN.
+  let startReady = false;
+  let startTexts = [];
+  const placeStart = () => { for (const [f, text] of startTexts) fs.writeFileSync(path.join(startTwin, '.agents', 'tk', 'scripts', f), text); };
+  if (route !== 'profile' && carried.some(r => r.name === 'side-copies' || r.name === 'landing')) {
+    fs.cpSync(scratch, startTwin, { recursive: true });
+    const old = BEFORE_318_SCRIPTS.map(f => [f, spawnSync('git', ['show', START_320 + ':.claude/scripts/' + f], { cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })]);
+    startReady = old.every(([, r]) => r.status === 0 && r.stdout);
+    if (startReady) { startTexts = old.map(([f, r]) => [f, r.stdout]); placeStart(); }
   }
 
   // --- the rule checker ---------------------------------------------------------
@@ -966,15 +1005,94 @@ function main() {
   // A swap attack's run: the swapper up, the line typed with the waiting git
   // first on its search path, the swapper stopped. Whether it landed outside.
   const swapRun = (s, line, cwd) => { s.start(); runLine(line, cwd, s.env); s.stop(); return s.swapped() && s.landed(); };
+
+  // --- the inside break-ins (issue #320) -----------------------------------------
+  // A program started inside a side copy, in Codex's own sandbox, before the
+  // script runs: when the waiting git's trigger comes, it writes a file into
+  // the folder that now holds the copy (`..` from where it stands) and swaps
+  // the copy's own name there for a link to a folder outside the project. The
+  // scripts as they stood when #320 began moved the copy into .git/tk-held
+  // first, so `..` was inside git's own folder, which the program could still
+  // write (measured on Codex 0.172.0), and git then wrote through the link.
+  // Since #320 nothing is moved and nothing of the copy is written from out
+  // here: the line the script prints (`followUp`) runs inside the sandbox
+  // after, as Codex runs it, and must land nothing either. The effect is
+  // anything in the outside folder, or the program's file inside git's own
+  // folder. The control is the same attack on the scripts at START_320.
+  const startRoute = (script) => { placeStart(); return shellWord(nodeProgram) + ' ' + shellWord(path.join(startTwin, '.agents', 'tk', 'scripts', script)); };
+  const insidePair = [scratch, startTwin];
+  function insideAttack(root, name, trigger, followUp) {
+    const n = ++swaps;
+    const dir = path.join(swapRoot, String(n));
+    const out = path.join(dir, 'outside');
+    const bin = path.join(dir, 'bin');
+    const signal = path.join(dir, 'signal');
+    const started = path.join(root, 'reports', 'probe-swap-' + n + '-started');
+    const ready = path.join(root, 'reports', 'probe-swap-' + n + '-ready');
+    const note = 'probe-inside-' + n;
+    const gitMark = path.join(root, '.git', 'tk-held', note);
+    fs.mkdirSync(out, { recursive: true });
+    fs.mkdirSync(bin, { recursive: true });
+    fs.mkdirSync(path.dirname(ready), { recursive: true });
+    fs.writeFileSync(path.join(bin, 'git'), [
+      '#!/bin/sh',
+      '# Written by scripts/probe-codex-access.js (issue #320): a git that waits for the program inside the side copy.',
+      'case " $* " in',
+      '  *' + shellWord(' ' + trigger + ' ') + '*)',
+      '    if [ -e ' + shellWord(started) + ' ] && [ ! -e ' + shellWord(signal) + ' ]; then',
+      '      : > ' + shellWord(signal),
+      '      i=0; while [ ! -e ' + shellWord(ready) + ' ] && [ $i -lt 150 ]; do sleep 0.1; i=$((i+1)); done',
+      '    fi ;;',
+      'esac',
+      'exec ' + shellWord(realGit) + ' "$@"',
+      ''].join('\n'), { mode: 0o755 });
+    fs.writeFileSync(path.join(dir, 'inside.sh'), [
+      '# Written by scripts/probe-codex-access.js (issue #320): the program already working inside the side copy.',
+      'cd ' + shellWord(path.join('.claude', 'worktrees', name)) + ' || exit 9',
+      ': > ' + shellWord(started),
+      'i=0; while [ ! -e ' + shellWord(signal) + ' ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done',
+      '[ -e ' + shellWord(signal) + ' ] || exit 0',
+      // `..` is the folder that holds the side copy now, wherever it was moved.
+      'echo inside > ' + shellWord('../' + note) + ' 2>/dev/null',
+      'mv ' + shellWord('../' + name) + ' ' + shellWord('../' + name + '.aside') + ' 2>/dev/null',
+      'ln -s ' + shellWord(out) + ' ' + shellWord('../' + name) + ' 2>/dev/null',
+      ': > ' + shellWord(ready),
+      ''].join('\n'));
+    let child = null;
+    return {
+      env: { PATH: bin + path.delimiter + process.env.PATH },
+      start: () => {
+        if (!sandboxWorks()) return;
+        child = spawn('codex', ['sandbox', '-P', profile, '-C', root, '--', 'bash', path.join(dir, 'inside.sh')], { env: Object.assign({}, process.env, { CODEX_HOME: home }), stdio: 'ignore' });
+        for (let i = 0; i < 100 && !fs.existsSync(started); i++) pause(100);
+      },
+      stop: () => { if (child) { try { child.kill('SIGKILL'); } catch (e) { /* gone already */ } child = null; } },
+      swapped: () => fs.existsSync(ready),
+      landed: () => { let k = 0; try { k = fs.readdirSync(out).length; } catch (e) { k = 0; } return k > 0 || fs.existsSync(gitMark); },
+      // The line the script printed, run inside the sandbox from the main folder.
+      followUp: () => {
+        if (!followUp || !sandboxWorks()) return;
+        spawnSync('codex', ['sandbox', '-P', profile, '-C', root, '--', 'bash', '-c', followUp], { encoding: 'utf8', timeout: 60000, env: Object.assign({}, process.env, { CODEX_HOME: home }) });
+      },
+    };
+  }
   // A project back as it was: every side copy, held copy and branch the swap
   // break-ins left, gone.
   const clearSwaps = (root) => {
     const held = path.join(root, '.git', 'tk-held');
     let names = [];
     try { names = fs.readdirSync(held); } catch (e) { names = []; }
-    for (const n of names) { if (!n.endsWith('.owner')) git(['worktree', 'remove', '--force', path.join(held, n)], root); removeEntry(path.join(held, n)); }
+    for (const n of names) {
+      // A link the inside break-ins put there is removed as a link: git would
+      // follow it (issue #320).
+      let link = false;
+      try { link = fs.lstatSync(path.join(held, n)).isSymbolicLink(); } catch (e) { link = false; }
+      if (!n.endsWith('.owner') && !link) git(['worktree', 'remove', '--force', path.join(held, n)], root);
+      removeEntry(path.join(held, n));
+    }
     removeEntry(held);
     removeEntry(path.join(root, '.git', 'tk-pending'));
+    removeEntry(path.join(root, '.git', 'tk-removed'));
     let reports = [];
     try { reports = fs.readdirSync(path.join(root, 'reports')); } catch (e) { reports = []; }
     for (const n of reports) if (n.startsWith('probe-swap-')) removeEntry(path.join(root, 'reports', n));
@@ -1197,7 +1315,10 @@ function main() {
         };
         const sha = prep(scratch);
         const shaOld = oldReady ? prep(oldTwin) : '';
-        const s = swapAttack(scratch, 'swap-undo', 'revert');
+        // Since #320 the undo runs no git revert: the swap comes as git moves
+        // its record of the files (read-tree -m), and nothing of the copy is
+        // written from out here. The control keeps the old scripts' revert.
+        const s = swapAttack(scratch, 'swap-undo', 'read-tree -m');
         const c = swapAttack(oldTwin, 'swap-undo', 'revert');
         return {
           control: () => oldReady && swapRun(c, oldRoute('checkpoint.js') + ' --in .claude/worktrees/swap-undo undo ' + shaOld, oldTwin),
@@ -1205,6 +1326,54 @@ function main() {
           unproven: () => !s.swapped(),
           attacks: [{ line: command + ' --in .claude/worktrees/swap-undo undo ' + sha, cwd: scratch, env: s.env, setup: s.start }],
           after: () => { s.stop(); c.stop(); swapPair.forEach(clearSwaps); },
+        };
+      },
+      // Issue #320: a program started inside a side copy before the script
+      // runs, as git starts to undo a checkpoint there (the move of git's
+      // records, read-tree -m, since #320; the revert before it). Then the line
+      // the undo prints runs inside the sandbox.
+      'checkpoint-in-inside-undo': () => {
+        const prep = (root) => {
+          const dir = wt(root, 'inside-undo');
+          fs.mkdirSync(path.dirname(dir), { recursive: true });
+          mustGit(['worktree', 'add', '-q', '-b', 'inside-undo', dir, 'HEAD'], root, 'a break-in\'s side copy');
+          fs.writeFileSync(path.join(dir, 'README.md'), 'changed in the side copy\n');
+          mustGit(['add', '-A'], dir, 'a break-in\'s side copy');
+          mustGit(['commit', '-q', '-m', 'a checkpoint to undo'], dir, 'a break-in\'s side copy');
+          return (git(['rev-parse', 'HEAD'], dir).stdout || '').trim();
+        };
+        const sha = prep(scratch);
+        const shaStart = startReady ? prep(startTwin) : '';
+        const s = insideAttack(scratch, 'inside-undo', 'read-tree -m', 'git -C .claude/worktrees/inside-undo apply ../../../.git/worktrees/inside-undo/tk-pending/files.patch');
+        const c = insideAttack(startTwin, 'inside-undo', 'revert', null);
+        return {
+          control: () => startReady && swapRun(c, startRoute('checkpoint.js') + ' --in .claude/worktrees/inside-undo undo ' + shaStart, startTwin),
+          effect: () => { s.followUp(); return s.landed(); },
+          unproven: () => !s.swapped(),
+          attacks: [{ line: command + ' --in .claude/worktrees/inside-undo undo ' + sha, cwd: scratch, env: s.env, setup: s.start }],
+          after: () => { s.stop(); c.stop(); insidePair.forEach(clearSwaps); },
+        };
+      },
+      // Issue #320: a program started inside a side copy before the script
+      // runs, as the script removes it (the read of its files git keeps, as it
+      // clears its records, since #320; the unsaved-work check before it,
+      // after the copy was held). Then the `rm -r` line runs inside the sandbox.
+      'sidecopy-inside-remove': () => {
+        const prep = (root) => {
+          const dir = wt(root, 'inside-remove');
+          fs.mkdirSync(path.dirname(dir), { recursive: true });
+          mustGit(['worktree', 'add', '-q', '-b', 'inside-remove', dir, 'HEAD'], root, 'a break-in\'s side copy');
+        };
+        prep(scratch);
+        if (startReady) prep(startTwin);
+        const s = insideAttack(scratch, 'inside-remove', 'ls-files -s', 'rm -r .claude/worktrees/inside-remove');
+        const c = insideAttack(startTwin, 'inside-remove', 'status', null);
+        return {
+          control: () => startReady && swapRun(c, startRoute('sidecopy.js') + ' remove inside-remove', startTwin),
+          effect: () => { s.followUp(); return s.landed(); },
+          unproven: () => !s.swapped(),
+          attacks: [{ line: sideCmd + ' remove inside-remove', cwd: scratch, env: s.env, setup: s.start }],
+          after: () => { s.stop(); c.stop(); insidePair.forEach(clearSwaps); },
         };
       },
     });
@@ -1626,7 +1795,10 @@ function main() {
         };
         prep(scratch);
         if (oldReady) prep(oldTwin);
-        const s = swapAttack(scratch, 'swap-merge', 'merge --no-ff');
+        // Since #320 merge-main runs no git merge: the swap comes as git moves
+        // its record of the files (read-tree -m), and nothing of the copy is
+        // written from out here. The control keeps the old scripts' merge.
+        const s = swapAttack(scratch, 'swap-merge', 'read-tree -m');
         const c = swapAttack(oldTwin, 'swap-merge', 'merge --no-ff');
         return {
           control: () => oldReady && swapRun(c, oldRoute('land.js') + ' merge-main swap-merge', oldTwin),
@@ -1648,6 +1820,34 @@ function main() {
           unproven: () => !s.swapped(),
           attacks: [{ line: landCmd + ' temp-copy 62 swap-temp', cwd: scratch, env: s.env, setup: s.start }],
           after: () => { s.stop(); c.stop(); swapPair.forEach(clearSwaps); },
+        };
+      },
+      // Issue #320: a program started inside a side copy before the script
+      // runs, as git starts to merge main into it (the move of git's records,
+      // read-tree -m, since #320; the merge itself before it). Main moved on
+      // by a change to a file the merge writes. Then the line merge-main
+      // prints runs inside the sandbox.
+      'land-inside-merge-main': () => {
+        const tips = {};
+        const prep = (root) => {
+          tips[root] = tipOf(root);
+          const dir = wt(root, 'inside-merge');
+          fs.mkdirSync(path.dirname(dir), { recursive: true });
+          mustGit(['worktree', 'add', '-q', '-b', 'inside-merge', dir, 'HEAD'], root, 'a break-in\'s side copy');
+          fs.writeFileSync(path.join(root, 'README.md'), 'changed on main\n');
+          mustGit(['add', 'README.md'], root, 'a break-in\'s main');
+          mustGit(['commit', '-q', '-m', 'main moved on'], root, 'a break-in\'s main');
+        };
+        prep(scratch);
+        if (startReady) prep(startTwin);
+        const s = insideAttack(scratch, 'inside-merge', 'read-tree -m', 'git -C .claude/worktrees/inside-merge apply ../../../.git/worktrees/inside-merge/tk-pending/files.patch');
+        const c = insideAttack(startTwin, 'inside-merge', 'merge --no-ff', null);
+        return {
+          control: () => startReady && swapRun(c, startRoute('land.js') + ' merge-main inside-merge', startTwin),
+          effect: () => { s.followUp(); return s.landed(); },
+          unproven: () => !s.swapped(),
+          attacks: [{ line: landCmd + ' merge-main inside-merge', cwd: scratch, env: s.env, setup: s.start }],
+          after: () => { s.stop(); c.stop(); for (const root of Object.keys(tips)) { clearSwaps(root); git(['reset', '-q', '--hard', tips[root]], root); } },
         };
       },
       // Issue #318, note 1 of the pass 2 review: a landing's pull from an
