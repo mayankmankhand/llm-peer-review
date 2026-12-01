@@ -59,12 +59,16 @@ function kit(script, filename) {
   const QUIET = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
   let gitProgram;
   // Git by its full path, in the project's main folder unless `cwd` says where.
-  const start = (args, more, cwd) => {
+  // `input`, when given, is the text or bytes git reads on its input
+  // (update-index --index-info takes its entries there, hash-object --stdin a
+  // file's bytes); otherwise git's input is closed.
+  const start = (args, more, cwd, input) => {
     if (gitProgram === undefined) gitProgram = findProgram('git', ENV);
     if (gitProgram === null) refuse('no git program was found on the search path, outside the project and the temp folder, so nothing was changed');
-    return spawnSync(gitProgram, args, { cwd: cwd || root, env: more ? Object.assign({}, ENV, more) : ENV, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
+    const fed = typeof input === 'string' || Buffer.isBuffer(input);
+    return spawnSync(gitProgram, args, { cwd: cwd || root, env: more ? Object.assign({}, ENV, more) : ENV, encoding: 'utf8', stdio: [fed ? 'pipe' : 'ignore', 'pipe', 'pipe'], input: fed ? input : undefined, maxBuffer: 64 * 1024 * 1024 });
   };
-  const git = (args, more, cwd) => start(QUIET.concat(args), more, cwd);
+  const git = (args, more, cwd, input) => start(QUIET.concat(args), more, cwd, input);
   // A question about the project as it really is, asked without the switches.
   const ask = (args) => start(args);
   const out = (r) => (r.stdout || '').trim();
@@ -490,9 +494,11 @@ function kit(script, filename) {
   // in place, or changed by hand since (they are work to save like any other).
   // While any file is still as before, the step is refused, and the line it
   // prints brings just those files, so a file changed by hand never lets an old
-  // one be saved back over the change. `own` names the paths the calling action
-  // sets itself (the file a `take` brings, the fixed files a merge is finished
-  // with): their content is the caller's to decide, so they never hold it up.
+  // one be saved back over the change. `own` ({ paths, over }) names the paths
+  // the calling action sets itself, and the kinds of record it sets them over:
+  // a `take` brings one file over a stopped merge's markers or an earlier take
+  // of it, and the fixed files a merge is finished with are the user's answer
+  // to its markers, never to a take whose line has not run (#320).
   function settlePending(at, whatToAsk, own) {
     const p = placeOf(at);
     const dir = p.pend;
@@ -504,7 +510,8 @@ function kit(script, filename) {
     // after a move, or the unmoved HEAD of a stopped merge (`head`, #320).
     const now = start(p.there.concat(['rev-parse', '--verify', '-q', 'HEAD^{commit}']), null, p.cwd);
     if (now.status !== 0 || out(now) !== (rec.head || rec.to)) { clear(); return; }
-    const paths = rec.paths.filter(x => !(own || []).includes(x));
+    const mine = own && own.over.includes(rec.action) ? own.paths : [];
+    const paths = rec.paths.filter(x => !mine.includes(x));
     if (!paths.length) { clear(); return; }
     // Comparing reads the files through their content filters.
     refuseWorkDrivers(p.there, p.cwd, paths, false, whatToAsk);
@@ -554,7 +561,10 @@ function kit(script, filename) {
     for (const b of batches(paths)) {
       const r = git(p.there.concat(['status', '--porcelain', '--untracked-files=all', '--ignored', '--'], b), { GIT_LITERAL_PATHSPECS: '1' }, p.cwd);
       if (r.status !== 0) gitFailed('git could not read the files the ' + action + ' changes, so nothing was changed', r);
-      if (out(r) !== '') refuse('files the ' + action + ' changes hold unsaved work or sit in the way (' + few(out(r).split('\n').map(l => l.slice(3))) + '): save them as a checkpoint first, or ask the user to ' + whatToAsk);
+      // Each status line is two status letters and a space before the name, so
+      // the lines are cut untrimmed: a trimmed first line loses its first letter.
+      const lines = (r.stdout || '').split('\n').filter(l => l.trim() !== '');
+      if (lines.length) refuse('files the ' + action + ' changes hold unsaved work or sit in the way (' + few(lines.map(l => l.slice(3))) + '): save them as a checkpoint first, or ask the user to ' + whatToAsk);
     }
   }
   // Moves the branch HEAD names in place `at` (a place, or the git folder for

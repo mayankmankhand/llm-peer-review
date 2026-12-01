@@ -679,7 +679,7 @@
     "tk/scripts/land.js": {
       "path": ".agents/tk/scripts/land.js",
       "tool": "all",
-      "sha256": "c3f05a9387668d28feb5241bff41b39fd23dcec3326cb1c2559f2bc7f6f13272"
+      "sha256": "ac8f181669485c39eef0228679ef98c9a432ca593a6da602edcc449bbc7b9c0f"
     },
     "tk/scripts/merge-check.js": {
       "path": ".agents/tk/scripts/merge-check.js",
@@ -699,7 +699,7 @@
     "tk/scripts/outside-git.js": {
       "path": ".agents/tk/scripts/outside-git.js",
       "tool": "all",
-      "sha256": "2fd493f2b7ac62de9476a27e3124998665a19b6d2fa8b4ebe6ebfcdf5905d1ed"
+      "sha256": "d345a8c729517dc5ea1b30514a6278ea711788507513de314db05fa01f83556c"
     },
     "tk/scripts/package-lock.json": {
       "path": ".agents/tk/scripts/package-lock.json",

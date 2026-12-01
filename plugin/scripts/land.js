@@ -54,14 +54,21 @@
 //   * A side copy is one git itself lists under .claude/worktrees/, reached
 //     through no linked folder, and git acts on it by its own records, never
 //     through the `.git` file inside it.
-//   * While an action works in a side copy, makes one or removes one, the copy
+//   * merge-main, take, abort-merge and finish-merge write no file of the side
+//     copy (issue #320): a program already working inside a side copy keeps
+//     write access to it wherever it is moved (measured on Codex 0.172.0), so
+//     they change only git's own records, as land and pull do in the main
+//     folder, and print `next, inside the sandbox: git -C .claude/worktrees/
+//     <name> apply <patch>`, which brings the files in from inside the sandbox.
+//     Until those files are in place, the next step in that side copy refuses
+//     and names the line again. A merge that stops on conflicts is the stopped
+//     merge git leaves, built from git's records alone.
+//   * While temp-copy makes a side copy, or drop-temp removes one, the copy
 //     sits inside git's own folder (.git/tk-held/<name>), which a command
-//     started in the sandbox cannot write (one already inside the copy still
-//     can; see the kit's holding section), and goes back to its place after
-//     (issue #318): a link a
-//     program left running inside the sandbox swaps in at the name gets
-//     nothing, and the copy stays held, with the run refused, when something
-//     new sits in its place.
+//     started in the sandbox cannot write, and goes back to its place after
+//     (issue #318): a link a program left running inside the sandbox swaps in
+//     at the name gets nothing, and the copy stays held, with the run refused,
+//     when something new sits in its place.
 //   * No hook runs: refused when the project has a hook a merge, a commit or a
 //     checkout would run, or keeps its hooks in a folder named by
 //     core.hooksPath; and git is started with hooks switched off as well.
@@ -106,7 +113,9 @@
 // removed: <folder>`, `branch deleted: <branch>`, `main moved to <commit>`,
 // `cut point: <commit>`, `landing mark: <commit>`, `landing style: <style>`),
 // or the lines of `where` and `help`; land and pull add a second line, `next,
-// inside the sandbox: git apply <patch>`, when files change; stderr = one line
+// inside the sandbox: git apply <patch>`, when files change, and merge-main,
+// take and abort-merge add `next, inside the sandbox: git -C <side copy> apply
+// <patch>` (issue #320); stderr = one line
 // that starts `land.js: `.
 // Exit 0 done (a merge that stopped on conflicts included: stdout says so); 1
 // git failed and nothing was landed; 2 refused (`land.js: refused: <why>`); 3
@@ -143,6 +152,7 @@ const HELP = [
   '  merge-check.js --mark <commit>                                   mark <commit>',
   '  merge-check.js --style <style>                                   style <style>',
   'land and pull change only git\'s own records in the main folder and end by printing `next, inside the sandbox: git apply .git/tk-pending/files.patch`: run that git apply next, as printed, on a line of its own (it runs inside the sandbox and needs no rule). Until the files are in place, the next land, pull, keep-note or checkpoint in the main folder refuses and prints it again.',
+  'merge-main, take and abort-merge do the same in the side copy and end by printing `next, inside the sandbox: git -C .claude/worktrees/<name> apply <patch>`: run it next, as printed, on a line of its own, from the main folder. A merge that stops on conflicts brings the files with their conflict markers that way. Until the files are in place, the next step in that side copy refuses and prints it again.',
   'A checkpoint inside the side copy (the changelog block, a rebuild) is saved with the checkpoint command and `--in <the side copy\'s folder>`. A fetch goes through host-read.js (`fetch`, or `fetch <branch>` for a branch this machine does not have yet). The push and the merge on the host are typed as plain git and gh commands and ask.',
 ];
 
@@ -388,49 +398,178 @@ function main() {
   }
 
   // --- the actions inside a side copy ---------------------------------------------
-  // Held inside git's own folder from here on (issue #318): every git call
-  // below acts on it there, where a link swapped in at its name cannot reach,
-  // and it goes back to its place when the action ends.
-  const copy = k.hold(gitDir, k.sideCopy(gitDir, sideName(args[1])));
-  const inCopy = (a, more) => git(copy.there.concat(a), more, copy.folder);
+  // None of them writes the side copy's files (issue #320). A program already
+  // working inside a side copy keeps write access to it wherever the copy is
+  // moved (measured on Codex 0.172.0), so, as in the main folder, these steps
+  // change only git's own records and leave the files to the one line they
+  // print, `git -C .claude/worktrees/<name> apply <patch>`, which runs inside
+  // the sandbox. Until it has run, the next step in that side copy refuses and
+  // prints it again (the shared module's settlePending). Reading the side
+  // copy's files stays here: the sandbox can read the whole disk anyway.
+  const copy = k.sideCopy(gitDir, sideName(args[1]));
+  const at = k.place(gitDir, copy);
+  const inCopy = (a, more, input) => git(copy.there.concat(a), more, copy.folder, input);
+  const LITERAL = { GIT_LITERAL_PATHSPECS: '1' };
   if (copy.branch === null && action !== 'abort-merge') refuse('.claude/worktrees/' + copy.name + ' is on no branch, so there is nothing to bring up to date');
   k.refuseFolderDrivers(copy.there, copy.folder, 'do this step of the landing');
+  // The object name git uses for "no file" in its record of the files.
+  const ZERO = '0'.repeat((copy.head || '').length === 64 ? 64 : 40);
+  // The files git keeps beside a stopped merge, in the side copy's records folder.
+  const MERGE_FILES = ['MERGE_HEAD', 'MERGE_MSG', 'MERGE_MODE', 'AUTO_MERGE'];
+  const listOf = (r) => (r.stdout || '').split('\0').filter(Boolean);
+
+  // A tree made from `baseTree` (or from nothing) with `changes` applied, each
+  // { path, entry } where entry is { mode, oid } or null for no file there.
+  // Built in an index file of this run's own inside git's folder, so git's
+  // record of the side copy's files is not touched; cleared before any refusal.
+  function treeFrom(baseTree, changes) {
+    const index = path.join(gitDir, 'tk-land-index-' + process.pid);
+    const own = Object.assign({ GIT_INDEX_FILE: index }, LITERAL);
+    let failure = null;
+    let tree = null;
+    try {
+      fs.rmSync(index, { force: true });
+      const read = git(['read-tree'].concat(baseTree ? [baseTree] : ['--empty']), own);
+      if (read.status !== 0) failure = ['git could not read the tree, so nothing was changed', read];
+      const lines = changes.map(c => (c.entry ? c.entry.mode + ' ' + c.entry.oid : '0 ' + ZERO) + '\t' + c.path);
+      if (!failure && lines.length) {
+        const u = git(['update-index', '-z', '--index-info'], own, null, lines.join('\0') + '\0');
+        if (u.status !== 0) failure = ['git could not record the files, so nothing was changed', u];
+      }
+      if (!failure) {
+        const w = git(['write-tree'], own);
+        if (w.status !== 0) failure = ['git could not write the tree, so nothing was changed', w]; else tree = out(w);
+      }
+    } finally {
+      try { fs.rmSync(index, { force: true }); } catch (e) { /* nothing to clear */ }
+      try { fs.rmSync(index + '.lock', { force: true }); } catch (e) { /* nothing to clear */ }
+    }
+    if (failure) gitFailed(failure[0], failure[1]);
+    return tree;
+  }
+  // The side copy's file at `rel` as git would save it, { mode, oid }, or null
+  // when there is none. Its bytes are read here and written to git's object
+  // store, never back to the side copy.
+  function workingEntry(rel) {
+    const abs = path.join(copy.folder, rel);
+    let st = null;
+    try { st = fs.lstatSync(abs); } catch (e) { return null; }
+    let bytes;
+    let mode;
+    if (st.isSymbolicLink()) { bytes = Buffer.from(fs.readlinkSync(abs)); mode = '120000'; }
+    else if (st.isFile()) { bytes = fs.readFileSync(abs); mode = (st.mode & 0o111) ? '100755' : '100644'; }
+    else return null;
+    const h = git(['hash-object', '-w', '--no-filters', '--stdin'], null, null, bytes);
+    if (h.status !== 0) gitFailed('git could not read ' + rel + ', so nothing was changed', h);
+    return { mode, oid: out(h) };
+  }
+  // The versions git records for a file of a stopped merge: stage -> { mode, oid }.
+  function stagesOf(rel) {
+    const r = inCopy(['ls-files', '-s', '-z', '--', rel], LITERAL);
+    if (r.status !== 0) gitFailed('git could not read its record of ' + rel + ', so nothing was changed', r);
+    const found = {};
+    for (const e of listOf(r)) {
+      const m = /^(\d+) ([0-9a-f]+) (\d)\t([\s\S]*)$/.exec(e);
+      if (m && m[4] === rel) found[m[3]] = { mode: m[1], oid: m[2] };
+    }
+    return found;
+  }
 
   if (action === 'merge-main') {
     if (args.length > 3 || (args.length === 3 && args[2] !== 'origin')) refuse('merge-main takes a side copy\'s folder name, and the word origin for origin\'s main: ' + USAGE);
     if (copy.branch === main) refuse('this side copy is on ' + main + ' itself');
     if (merging(copy)) refuse('a merge is already stopped in this side copy: fix its files and run finish-merge, or abort-merge');
     clean(copy.there, copy.folder, 'the side copy');
+    k.settlePending(at, 'merge main in');
     const theirs = commitOf(args[2] === 'origin' ? 'refs/remotes/origin/' + main : 'refs/heads/' + main);
     if (theirs === null) refuse('no ' + (args[2] === 'origin' ? 'origin/' : '') + main + ' in this project');
-    k.refuseTreeDrivers(gitDir, copy.head, true, 'merge main in');
+    const ours = copy.head;
+    k.refuseTreeDrivers(gitDir, ours, true, 'merge main in');
     k.refuseTreeDrivers(gitDir, theirs, true, 'merge main in');
-    k.refuseWorkDrivers(copy.there, copy.folder, k.changedPaths(copy.head, theirs), true, 'merge main in');
-    const merged = inCopy(['merge', '--no-ff', '--no-edit', theirs]);
-    if (merged.status !== 0) {
-      const stuck = out(inCopy(['diff', '--name-only', '--diff-filter=U'])).split('\n').filter(Boolean);
-      if (!merging(copy) || !stuck.length) gitFailed('git did not merge ' + main + ' into ' + copy.branch + ', so nothing was changed', merged);
-      copy.settle();
-      console.log('merge stopped on conflicts: ' + stuck.join(', '));
+    k.refuseWorkDrivers(copy.there, copy.folder, k.changedPaths(ours, theirs), true, 'merge main in');
+    // Main is already in the branch: nothing changes, as git merge says.
+    if (git(['merge-base', '--is-ancestor', theirs, ours]).status === 0) {
+      console.log('merged ' + main + ' into ' + copy.branch + ': ' + ours);
       process.exit(0);
     }
-    const now = out(inCopy(['rev-parse', 'HEAD']));
-    copy.settle();
-    console.log('merged ' + main + ' into ' + copy.branch + ': ' + now);
+    // Git's own merge, worked out with no working folder. HEAD is named
+    // through the side copy's own records, so a conflict's markers carry the
+    // labels `git merge` gives them (measured, #320).
+    const mt = inCopy(['merge-tree', '--write-tree', '-z', 'HEAD', theirs]);
+    const parts = (mt.stdout || '').split('\0');
+    const tree = parts[0];
+    if ((mt.status !== 0 && mt.status !== 1) || !/^[0-9a-f]{40,64}$/.test(tree)) {
+      refuse('this git cannot merge without writing the folder\'s files (git merge-tree --write-tree, in git 2.38 and later), so nothing was changed: ask the user to merge main in');
+    }
+    // The message `git merge --no-ff --no-edit <commit>` writes.
+    const message = 'Merge commit \'' + theirs + '\' into ' + copy.branch;
+    if (mt.status === 0) {
+      const made = git(['commit-tree', tree, '-p', ours, '-p', theirs, '-m', message]);
+      if (made.status !== 0 || !/^[0-9a-f]{40,64}$/.test(out(made))) gitFailed('git did not make the merge commit, so nothing was changed', made);
+      const next = k.moveBranch(at, ours, out(made), 'merge', 'merge main in');
+      console.log('merged ' + main + ' into ' + copy.branch + ': ' + out(made));
+      if (next) console.log(next);
+      process.exit(0);
+    }
+    // A conflict: the stopped merge `git merge` leaves, built from git's own
+    // records alone (measured against git's own, #320). The branch stays where
+    // it is; git's record of the files takes the merged tree, with each
+    // conflicted file's versions as its stages; MERGE_HEAD and the rest go in
+    // the side copy's records folder; the files, conflict markers included,
+    // come by the printed line.
+    const stages = [];
+    for (const e of parts.slice(1)) { if (e === '') break; stages.push(e); }
+    const conflicted = [...new Set(stages.map(e => e.slice(e.indexOf('\t') + 1)))].sort();
+    const changed = k.changedPaths(ours, tree);
+    k.refuseInTheWay(at, changed, 'merge', 'merge main in');
+    k.writePending(at, ours, tree, ours, changed, 'merge');
+    const undo = (what, r) => {
+      inCopy(['read-tree', ours]);
+      fs.rmSync(at.pend, { recursive: true, force: true });
+      for (const f of MERGE_FILES) fs.rmSync(path.join(copy.admin, f), { force: true });
+      gitFailed(what + ', so nothing was changed', r);
+    };
+    const read = inCopy(['read-tree', tree]);
+    if (read.status !== 0) undo('git could not record the merged files', read);
+    const info = conflicted.map(x => '0 ' + ZERO + '\t' + x).concat(stages).join('\0') + '\0';
+    const staged = inCopy(['update-index', '-z', '--index-info'], LITERAL, info);
+    if (staged.status !== 0) undo('git could not record the conflicted files', staged);
+    fs.writeFileSync(path.join(copy.admin, 'MERGE_HEAD'), theirs + '\n');
+    fs.writeFileSync(path.join(copy.admin, 'MERGE_MODE'), 'no-ff');
+    fs.writeFileSync(path.join(copy.admin, 'MERGE_MSG'), message + '\n\n# Conflicts:\n' + conflicted.map(x => '#\t' + x).join('\n') + '\n');
+    const orig = inCopy(['update-ref', 'ORIG_HEAD', ours]);
+    if (orig.status !== 0) undo('git could not record where the branch was', orig);
+    console.log('merge stopped on conflicts: ' + conflicted.join(', '));
+    console.log('next, inside the sandbox: ' + k.applyLine(at));
     process.exit(0);
   }
   if (action === 'abort-merge') {
     if (args.length !== 2) refuse('abort-merge takes a side copy\'s folder name: ' + USAGE);
     if (!merging(copy)) refuse('no merge is stopped in this side copy');
-    const r = inCopy(['merge', '--abort']);
-    if (r.status !== 0) gitFailed('git could not give the merge up', r);
-    copy.settle();
+    // The paths the stopped merge touched: those git's record of the files, or
+    // the files themselves, hold otherwise than HEAD. The files are put back
+    // to HEAD by the printed line, from what they hold now, so a merge whose
+    // own line never ran gives up with nothing to bring.
+    const headNow = out(inCopy(['rev-parse', 'HEAD']));
+    const headTree = out(git(['rev-parse', headNow + '^{tree}']));
+    const cached = inCopy(['diff', '--cached', '--name-only', '-z', '--no-renames', 'HEAD'], LITERAL);
+    const worked = inCopy(['diff', '--name-only', '-z', '--no-renames', 'HEAD'], LITERAL);
+    if (cached.status !== 0 || worked.status !== 0) gitFailed('git could not read the merge\'s files, so nothing was changed', cached.status !== 0 ? cached : worked);
+    const touched = [...new Set(listOf(cached).concat(listOf(worked)))].sort();
+    const now = treeFrom(headNow, touched.map(x => ({ path: x, entry: workingEntry(x) })));
+    const paths = now === headTree ? [] : k.changedPaths(now, headTree);
+    const reset = inCopy(['read-tree', '--reset', headNow]);
+    if (reset.status !== 0) gitFailed('git could not give the merge up', reset);
+    for (const f of MERGE_FILES) fs.rmSync(path.join(copy.admin, f), { force: true });
+    // Any earlier pending record (the merge's, a take's) goes with the merge.
+    k.writePending(at, now, headTree, headNow, paths, 'abort', true);
     console.log('merge given up');
+    if (paths.length) console.log('next, inside the sandbox: ' + k.applyLine(at));
     process.exit(0);
   }
   // Refused when git would run a filter on one of these files of the side copy.
   const refuseFilters = (files) => {
-    const r = inCopy(['check-attr', '-z', 'filter', '--'].concat(files), { GIT_LITERAL_PATHSPECS: '1' });
+    const r = inCopy(['check-attr', '-z', 'filter', '--'].concat(files), LITERAL);
     if (r.status !== 0) gitFailed('git could not read the attributes of the paths, so nothing was changed', r);
     const parts = (r.stdout || '').split('\0');
     for (let i = 0; i + 2 < parts.length; i += 3) {
@@ -440,30 +579,57 @@ function main() {
   if (action === 'take') {
     if (args.length !== 4 || !['ours', 'theirs', 'main'].includes(args[2])) refuse('take takes a side copy, one of ours, theirs or main, and one path: ' + USAGE);
     const file = k.heldPath(copy.folder, [gitDir, copy.admin], args[3], 'the path');
+    // This file is the take's to set, over a stopped merge's markers or an
+    // earlier take of it; any other file still waiting holds the take up.
+    k.settlePending(at, 'do this step of the landing', { paths: [file], over: ['merge', 'take'] });
     refuseFilters([file]);
-    const r = args[2] === 'main'
-      ? inCopy(['checkout', 'refs/heads/' + main, '--', file], { GIT_LITERAL_PATHSPECS: '1' })
-      : inCopy(['checkout', '--' + args[2], '--', file], { GIT_LITERAL_PATHSPECS: '1' });
-    if (r.status !== 0) gitFailed('git did not take that side of ' + file, r);
-    copy.settle();
+    let chosen = null;
+    if (args[2] === 'main') {
+      const t = git(['ls-tree', '-z', 'refs/heads/' + main, '--', file], LITERAL);
+      if (t.status !== 0) gitFailed('git could not read ' + main + '\'s ' + file + ', so nothing was changed', t);
+      const m = /^(\d+) (\w+) ([0-9a-f]+)\t/.exec(listOf(t)[0] || '');
+      if (m && m[2] !== 'blob') refuse(file + ' on ' + main + ' is not a file, so it is not taken from here: ask the user');
+      chosen = m ? { mode: m[1], oid: m[3] } : null;
+    } else {
+      const st = stagesOf(file);
+      if (!Object.keys(st).length || st['0']) refuse(file + ' holds no conflict, so there is no ' + args[2] + ' side to take');
+      chosen = st[args[2] === 'ours' ? '2' : '3'] || null;
+    }
+    // As `git checkout <main> -- <path>`, taking main's file also records it
+    // as git's version of the file; taking a side leaves the conflict to
+    // finish-merge, as `git checkout --ours|--theirs` does.
+    if (args[2] === 'main') {
+      const lines = ['0 ' + ZERO + '\t' + file].concat(chosen ? [chosen.mode + ' ' + chosen.oid + '\t' + file] : []);
+      const r = inCopy(['update-index', '-z', '--index-info'], LITERAL, lines.join('\0') + '\0');
+      if (r.status !== 0) gitFailed('git could not record ' + main + '\'s ' + file + ', so nothing was changed', r);
+    }
+    const now = workingEntry(file);
+    const from = treeFrom(null, now ? [{ path: file, entry: now }] : []);
+    const to = treeFrom(null, chosen ? [{ path: file, entry: chosen }] : []);
+    const headNow = out(inCopy(['rev-parse', 'HEAD']));
+    k.writePending(at, from, to, headNow, from === to ? [] : [file], 'take', true);
     console.log('kept ' + (args[2] === 'main' ? main + '\'s file' : args[2]) + ' of ' + file);
+    if (from !== to) console.log('next, inside the sandbox: ' + k.applyLine(at));
     process.exit(0);
   }
   // action === 'finish-merge'
   if (args.length > 2 && args[2] !== '--') refuse('finish-merge takes a side copy, then `--` and the fixed files: ' + USAGE);
   if (!merging(copy)) refuse('no merge is stopped in this side copy');
   const files = [...new Set(args.slice(3).map(p => k.heldPath(copy.folder, [gitDir, copy.admin], p, 'a fixed file')))];
+  // The fixed files are the user's answer to the merge's markers, never to a
+  // take whose line has not run: that one holds the finish up (#320).
+  k.settlePending(at, 'do this step of the landing', { paths: files, over: ['merge'] });
   if (files.length) {
     refuseFilters(files);
-    const add = inCopy(['add', '-A', '--'].concat(files), { GIT_LITERAL_PATHSPECS: '1' });
+    const add = inCopy(['add', '-A', '--'].concat(files), LITERAL);
     if (add.status !== 0) gitFailed('git could not stage the fixed files, so the merge is still stopped', add);
   }
   const stuck = out(inCopy(['diff', '--name-only', '--diff-filter=U'])).split('\n').filter(Boolean);
   if (stuck.length) refuse('these files still hold a conflict, so the merge is still stopped: ' + stuck.join(', '));
+  // Git's own commit: it reads the files only, and writes git's folder.
   const done = inCopy(['commit', '-q', '--no-edit']);
   if (done.status !== 0) gitFailed('git did not finish the merge', done);
   const finished = out(inCopy(['rev-parse', 'HEAD']));
-  copy.settle();
   console.log('merge finished: ' + finished);
   process.exit(0);
 }

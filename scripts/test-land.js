@@ -99,6 +99,14 @@ const refused = (r, why) => r.status === 2 && /^land\.js: refused: /m.test(r.std
 // as the agent runs it, inside the sandbox.
 const NEXT = /^next, inside the sandbox: (git apply \S+)$/m;
 const applyNext = (root, r) => { const m = NEXT.exec((r && r.stdout) || ''); return m ? git(root, m[1].split(' ').slice(1)) : { status: -1, out: '', err: 'no git apply line' }; };
+// The line a side-copy step prints (issue #320), `git -C <side copy> apply
+// <patch>`, run from the main folder as the agent runs it, inside the sandbox.
+const SIDE_NEXT = /^next, inside the sandbox: (git -C \S+ apply \S+)$/m;
+const applySide = (root, r) => { const m = SIDE_NEXT.exec((r && r.stdout) || ''); return m ? git(root, m[1].split(' ').slice(1)) : { status: -1, out: '', err: 'no git -C apply line' }; };
+const firstLine = (r) => String((r && r.stdout) || '').split('\n')[0];
+const adminOf = (root) => path.join(root, '.git', 'worktrees', 'worktree-1');
+// A side copy's named files by size and time, whatever git's record holds.
+const fileState = (dir, files) => files.map(f => { try { const st = fs.statSync(path.join(dir, f)); return f + ' ' + st.mtimeMs + ' ' + st.size; } catch (e) { return f + ' none'; } }).join('|');
 
 console.log('\nthe landing script');
 
@@ -107,10 +115,12 @@ console.log('\nthe landing script');
   const { root, side } = makeProject({ mainMoves: true });
   const before = head(side);
   const merged = run(root, ['merge-main', 'worktree-1']);
+  // The files come by the line it prints (issue #320).
+  const applied = applySide(root, merged);
   const parents = git(side, ['rev-list', '--parents', '-n', '1', 'HEAD']).out.split(' ');
   check('314: merge-main merges main into the side copy\'s branch',
-    merged.status === 0 && merged.stdout === 'merged main into worktree-1: ' + head(side) && parents.length === 3 && parents[1] === before && parents[2] === head(root) &&
-    read(side, 'b.txt') === 'b line, changed on main\n' && read(side, 'a.txt') === 'a line, changed in the side copy\n' && git(root, ['status', '--porcelain']).out === '', show(merged));
+    merged.status === 0 && firstLine(merged) === 'merged main into worktree-1: ' + head(side) && applied.status === 0 && parents.length === 3 && parents[1] === before && parents[2] === head(root) &&
+    read(side, 'b.txt') === 'b line, changed on main\n' && read(side, 'a.txt') === 'a line, changed in the side copy\n' && git(root, ['status', '--porcelain']).out === '', show(merged) + ' / apply ' + JSON.stringify(applied));
   const shapes = [['merge-main', '../..'], ['merge-main', 'worktree-1', '--no-verify'], ['merge-main', '-X', 'theirs'], ['merge-main', 'worktree-1', 'origin', 'x'], ['merge-main', 'worktree-9'], ['merge-main']];
   const off = shapes.map(a => [a, run(root, a)]).filter(([, r]) => !refused(r)).map(([a, r]) => a.join(' ') + ' -> ' + show(r));
   check('314: merge-main takes a side copy\'s folder name and nothing git could read as an option', off.length === 0, off.join(' | '));
@@ -187,14 +197,17 @@ console.log('\nthe landing script');
 {
   const { root, side } = makeProject({ mainMoves: 'conflict' });
   const stopped = run(root, ['merge-main', 'worktree-1']);
+  // The conflict's files, markers included, come by the line it prints (issue #320).
+  const appliedStop = applySide(root, stopped);
   const outside = path.join(tmpDir('land-outside-'), 'x.txt');
   fs.writeFileSync(outside, 'outside\n');
   const bad = [['take', 'worktree-1', 'theirs', outside], ['take', 'worktree-1', 'theirs', '../../../a.txt'], ['take', 'worktree-1', '--theirs', 'a.txt'], ['take', 'worktree-1', 'theirs', '-p'], ['take', 'worktree-1', 'theirs', 'a.txt', 'b.txt'], ['take', 'worktree-1', 'theirs', '.git']];
   const off = bad.map(a => [a, run(root, a)]).filter(([, r]) => !refused(r)).map(([a, r]) => a.join(' ') + ' -> ' + show(r));
   const early = run(root, ['finish-merge', 'worktree-1']);
   const took = run(root, ['take', 'worktree-1', 'theirs', 'a.txt']);
+  const appliedTake = applySide(root, took);
   check('314: take keeps one side of a named file inside the side copy',
-    stopped.status === 0 && stopped.stdout === 'merge stopped on conflicts: a.txt' && off.length === 0 && took.status === 0 && took.stdout === 'kept theirs of a.txt' &&
+    stopped.status === 0 && firstLine(stopped) === 'merge stopped on conflicts: a.txt' && appliedStop.status === 0 && off.length === 0 && took.status === 0 && firstLine(took) === 'kept theirs of a.txt' && appliedTake.status === 0 &&
     read(side, 'a.txt') === 'a line, changed on main\n' && fs.readFileSync(outside, 'utf8') === 'outside\n' && read(root, 'a.txt') === 'a line, changed on main\n',
     show(stopped) + ' / ' + off.join(' | ') + ' / ' + show(took));
   const done = run(root, ['finish-merge', 'worktree-1', '--', 'a.txt']);
@@ -206,9 +219,10 @@ console.log('\nthe landing script');
   // A stopped merge can be given up, back to the branch as it was.
   const again = makeProject({ mainMoves: 'conflict' });
   const tip = head(again.side);
-  run(again.root, ['merge-main', 'worktree-1']);
+  applySide(again.root, run(again.root, ['merge-main', 'worktree-1']));
   const gaveUp = run(again.root, ['abort-merge', 'worktree-1']);
-  check('314: abort-merge gives a stopped merge up', gaveUp.status === 0 && head(again.side) === tip && git(again.side, ['status', '--porcelain']).out === '', show(gaveUp));
+  const appliedAbort = applySide(again.root, gaveUp);
+  check('314: abort-merge gives a stopped merge up', gaveUp.status === 0 && appliedAbort.status === 0 && head(again.side) === tip && git(again.side, ['status', '--porcelain']).out === '', show(gaveUp) + ' / apply ' + JSON.stringify(appliedAbort));
 }
 
 // 5b. A merge stops, and then the agent adds an attributes line in the side
@@ -455,18 +469,22 @@ const heldAt = (root, name) => path.join(root, '.git', 'tk-held', name);
 // Done (a merge stopped on conflicts included), or refused with the side copy
 // named as held: either way, nothing outside.
 const doneOrHeld = (r, root, name) => r.status === 0 || (refused(r, /held/) && fs.existsSync(heldAt(root, name)));
+// Since #320 these three write no file of the side copy at all, so the swap
+// comes at a git call each makes on the way (the merge's tree, a take's tree,
+// a give-up's reset), and each ends done or refused, with nothing outside.
 {
   const tries = [
-    ['merge-main', { mainMoves: true }, null, ['merge-main', 'worktree-1'], 'merge'],
-    ['take', { mainMoves: 'conflict' }, ['merge-main', 'worktree-1'], ['take', 'worktree-1', 'ours', 'a.txt'], 'checkout'],
-    ['abort-merge', { mainMoves: 'conflict' }, ['merge-main', 'worktree-1'], ['abort-merge', 'worktree-1'], 'merge --abort'],
+    ['merge-main', { mainMoves: true }, null, ['merge-main', 'worktree-1'], 'merge-tree'],
+    ['take', { mainMoves: 'conflict' }, ['merge-main', 'worktree-1'], ['take', 'worktree-1', 'ours', 'a.txt'], 'write-tree'],
+    ['abort-merge', { mainMoves: 'conflict' }, ['merge-main', 'worktree-1'], ['abort-merge', 'worktree-1'], 'read-tree'],
   ].map(([label, how, first, args, trigger]) => {
     const { root, side } = makeProject(how);
     const ready = first ? run(root, first) : null;
+    if (ready) applySide(root, ready);
     const outside = tmpDir('land-outside-');
     const s = standinGit({ trigger, target: side, outside });
     const r = run(root, args, { env: s.env(BASE_ENV) });
-    const ok = s.calls().length > 0 && s.swapped() && fs.readdirSync(outside).length === 0 && doneOrHeld(r, root, 'worktree-1');
+    const ok = s.calls().length > 0 && s.swapped() && fs.readdirSync(outside).length === 0 && (r.status === 0 || refused(r));
     return { label, ok, detail: label + ': ' + (ready ? 'first ' + show(ready) + ', ' : '') + show(r) + ', outside holds ' + JSON.stringify(fs.readdirSync(outside)) + ', swapped ' + s.swapped() };
   });
   check('318: merge-main, take and abort-merge write nothing outside when the side copy is swapped for a link before git runs',
@@ -589,6 +607,114 @@ const trackedState = (root) => git(root, ['ls-files']).out.split('\n').filter(Bo
   check('318: pull when main is ahead of origin moves nothing and succeeds',
     r.status === 0 && head(root) === before && !NEXT.test(r.stdout) && /nothing moved/.test(r.stdout) && git(root, ['status', '--porcelain']).out === '',
     show(r));
+}
+
+// Issue #320: a program already working inside a side copy keeps write access
+// to it wherever it is moved (measured on Codex 0.172.0), so the side-copy
+// steps of a landing work like the main folder's: merge-main, take and
+// abort-merge change only git's own records and print one line, `git -C
+// <side copy> apply <patch>`, run inside the sandbox from the main folder.
+// The stand-in git records every call: none may write working files, and the
+// side copy's files stay as they were until that line runs.
+{
+  const { root, side } = makeProject({ mainMoves: true });
+  const before = head(side);
+  const state = fileState(side, ['a.txt', 'b.txt']);
+  const s = standinGit({});
+  const merged = run(root, ['merge-main', 'worktree-1'], { env: s.env(BASE_ENV) });
+  const writers = s.calls().filter(writesFiles);
+  const untouched = fileState(side, ['a.txt', 'b.txt']) === state;
+  const applied = applySide(root, merged);
+  const parents = git(side, ['rev-list', '--parents', '-n', '1', 'HEAD']).out.split(' ');
+  check('320: merge-main in a side copy writes no file until the printed line runs',
+    s.calls().length > 0 && merged.status === 0 && firstLine(merged) === 'merged main into worktree-1: ' + head(side) && writers.length === 0 && untouched && applied.status === 0 &&
+    parents.length === 3 && parents[1] === before && parents[2] === head(root) && read(side, 'b.txt') === 'b line, changed on main\n' &&
+    read(side, 'a.txt') === 'a line, changed in the side copy\n' && git(side, ['status', '--porcelain']).out === '' && !fs.existsSync(path.join(root, '.git', 'tk-held')),
+    show(merged) + ' / writers ' + writers.map(c => c.words).join(' | ') + ' / untouched ' + untouched + ' / apply ' + JSON.stringify(applied));
+  // Main already in the branch: nothing changes, as `git merge` says already up to date.
+  const tip = head(side);
+  const again = run(root, ['merge-main', 'worktree-1']);
+  check('320: merge-main when the branch already holds main changes nothing',
+    again.status === 0 && again.stdout === 'merged main into worktree-1: ' + tip && head(side) === tip, show(again));
+}
+{
+  const { root, side } = makeProject({ mainMoves: 'conflict' });
+  const tip = head(side);
+  const state = fileState(side, ['a.txt', 'b.txt']);
+  const s = standinGit({});
+  const stopped = run(root, ['merge-main', 'worktree-1'], { env: s.env(BASE_ENV) });
+  const writers = s.calls().filter(writesFiles);
+  const untouched = fileState(side, ['a.txt', 'b.txt']) === state;
+  const unmerged = git(side, ['diff', '--name-only', '--diff-filter=U']).out;
+  const stayed = head(side) === tip;
+  const applied = applySide(root, stopped);
+  const markers = exists(side, 'a.txt') ? read(side, 'a.txt') : '';
+  write(side, 'a.txt', 'a line, both\n');
+  const done = run(root, ['finish-merge', 'worktree-1', '--', 'a.txt']);
+  const parents = git(side, ['rev-list', '--parents', '-n', '1', 'HEAD']).out.split(' ');
+  check('320: a conflicted merge-main writes no file and leaves a stopped merge that finish-merge completes after the printed line runs',
+    stopped.status === 0 && firstLine(stopped) === 'merge stopped on conflicts: a.txt' && writers.length === 0 && untouched && unmerged === 'a.txt' && stayed &&
+    applied.status === 0 && /^<<<<<<< HEAD$/m.test(markers) && /^>>>>>>> [0-9a-f]{40}$/m.test(markers) &&
+    done.status === 0 && parents.length === 3 && parents[1] === tip && parents[2] === head(root) &&
+    git(side, ['log', '-1', '--format=%s']).out === 'Merge commit \'' + head(root) + '\' into worktree-1' && git(side, ['status', '--porcelain']).out === '',
+    show(stopped) + ' / writers ' + writers.map(c => c.words).join(' | ') + ' / untouched ' + untouched + ' / unmerged ' + JSON.stringify(unmerged) + ' / apply ' + JSON.stringify(applied) + ' / ' + show(done));
+}
+{
+  const { root, side } = makeProject({ mainMoves: 'conflict' });
+  applySide(root, run(root, ['merge-main', 'worktree-1']));
+  const state = fileState(side, ['a.txt', 'b.txt']);
+  const s = standinGit({});
+  const took = run(root, ['take', 'worktree-1', 'theirs', 'a.txt'], { env: s.env(BASE_ENV) });
+  const writers = s.calls().filter(writesFiles);
+  const untouched = fileState(side, ['a.txt', 'b.txt']) === state;
+  const appliedTake = applySide(root, took);
+  const tookOk = took.status === 0 && firstLine(took) === 'kept theirs of a.txt' && writers.length === 0 && untouched && appliedTake.status === 0 && read(side, 'a.txt') === 'a line, changed on main\n';
+  const again = makeProject({ mainMoves: 'conflict' });
+  const tip = head(again.side);
+  applySide(again.root, run(again.root, ['merge-main', 'worktree-1']));
+  const state2 = fileState(again.side, ['a.txt', 'b.txt']);
+  const s2 = standinGit({});
+  const gaveUp = run(again.root, ['abort-merge', 'worktree-1'], { env: s2.env(BASE_ENV) });
+  const writers2 = s2.calls().filter(writesFiles);
+  const untouched2 = fileState(again.side, ['a.txt', 'b.txt']) === state2;
+  const appliedAbort = applySide(again.root, gaveUp);
+  const abortOk = gaveUp.status === 0 && firstLine(gaveUp) === 'merge given up' && writers2.length === 0 && untouched2 && appliedAbort.status === 0 && head(again.side) === tip &&
+    read(again.side, 'a.txt') === 'a line, changed in the side copy\n' && git(again.side, ['status', '--porcelain']).out === '' && !fs.existsSync(path.join(adminOf(again.root), 'MERGE_HEAD'));
+  check('320: take and abort-merge write no file and print the line that brings the files in', tookOk && abortOk,
+    'take: ' + show(took) + ' writers ' + writers.map(c => c.words).join(' | ') + ' untouched ' + untouched + ' apply ' + JSON.stringify(appliedTake) +
+    ' / abort: ' + show(gaveUp) + ' writers ' + writers2.map(c => c.words).join(' | ') + ' untouched ' + untouched2 + ' apply ' + JSON.stringify(appliedAbort));
+}
+{
+  const { root, side } = makeProject({ mainMoves: 'conflict' });
+  applySide(root, run(root, ['merge-main', 'worktree-1']));
+  const took = run(root, ['take', 'worktree-1', 'theirs', 'a.txt']);
+  const tip = head(side);
+  const early = run(root, ['finish-merge', 'worktree-1', '--', 'a.txt']);
+  const waited = refused(early, /git -C \.claude\/worktrees\/worktree-1 apply /) && head(side) === tip;
+  applySide(root, took);
+  const done = run(root, ['finish-merge', 'worktree-1', '--', 'a.txt']);
+  check('320: finish-merge refuses while the files of a take are waiting and prints the line again',
+    took.status === 0 && waited && done.status === 0 && git(side, ['show', 'HEAD:a.txt']).out === 'a line, changed on main',
+    show(took) + ' / ' + show(early) + ' / ' + show(done));
+}
+// Every case git's own merge refuses stays refused, with nothing changed:
+// staged work, and a file sitting untracked where the merge brings one.
+{
+  const { root, side } = makeProject({ mainMoves: true });
+  const tip = head(side);
+  write(side, 'a.txt', 'staged, not saved\n');
+  git(side, ['add', 'a.txt']);
+  const staged = run(root, ['merge-main', 'worktree-1']);
+  const other = makeProject();
+  write(other.root, 'c.txt', 'a new file on main\n');
+  commit(other.root, 'main adds c');
+  const otherTip = head(other.side);
+  write(other.side, 'c.txt', 'untracked in the side copy\n');
+  const inTheWay = run(other.root, ['merge-main', 'worktree-1']);
+  check('320: merge-main refuses staged work and a file sitting where the merge brings one, and changes nothing',
+    refused(staged, /not saved as a checkpoint/) && head(side) === tip && refused(inTheWay, /sit in the way/) && head(other.side) === otherTip &&
+    read(other.side, 'c.txt') === 'untracked in the side copy\n' && !fs.existsSync(path.join(adminOf(other.root), 'MERGE_HEAD')),
+    show(staged) + ' / ' + show(inTheWay));
 }
 
 console.log('');
