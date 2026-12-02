@@ -190,6 +190,14 @@ Claude: [Gathers context → sends to ChatGPT → they debate up to 3 rounds]
 You: Yes
 ```
 
+**One debate, four fixes:**
+
+<img src="images/ask-gpt-summary.png" alt="ask-gpt verdict after three rounds: nine agreed points, two disagreed points, ten recommended actions ranked critical to minor, and key insights" width="700">
+
+*February 2026, before this repository went public. Claude and ChatGPT reviewed the whole codebase across three rounds and agreed on nine problems. The `Bash(bash:*)` permission that bypassed every other rule and the brittle `.env.local` parser were fixed the same day (commit 8302a9f); the setup script stopped overwriting a project's `.gitignore` three weeks later (f38a124). They disagreed on two. ChatGPT wanted a dry-run flag for the installer; Claude argued safe defaults were enough. The flag shipped anyway, in June, in v5.2.0. The same debate runs on a plan before any code exists; this one ran on the code before anyone installed it.*
+
+<!-- GIF: docs/images/ask-gpt.gif, recorded by the owner -->
+
 Full prompts: [`.claude/commands/ask-gpt.md`](../.claude/commands/ask-gpt.md) | [`.claude/commands/ask-gemini.md`](../.claude/commands/ask-gemini.md)
 
 ### `/error-analysis` - find out what you keep correcting
