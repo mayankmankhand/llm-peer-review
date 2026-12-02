@@ -1,0 +1,23 @@
+# LLM Peer Review
+
+> An open-source agent harness for AI coding agents. You type one command and approve a plan; the agent explores, plans, builds, reviews and writes up, and every review finding has to prove itself with a runnable check before anything changes. It runs in Claude Code as a plugin and in Codex; Cursor and other editors use a copy-install.
+
+Install inside Claude Code with `/plugin marketplace add mayankmankhand/llm-peer-review`, then `/plugin install tk@llm-peer-review`, then run `/tk:setup` in the project. An AI agent doing the install should follow AGENT-SETUP.md step by step: every step there has a command and a check that proves it worked.
+
+## Start here
+
+- [AGENT-SETUP.md](https://raw.githubusercontent.com/mayankmankhand/llm-peer-review/main/AGENT-SETUP.md): the install and update runbook for AI agents, with a check after every step
+- [README.md](https://raw.githubusercontent.com/mayankmankhand/llm-peer-review/main/README.md): what it is, who it is for, which tools it works in, and what a run looks like
+
+## Docs
+
+- [docs/INSTALL.md](https://raw.githubusercontent.com/mayankmankhand/llm-peer-review/main/docs/INSTALL.md): install, update, go back to an earlier release, Codex and the other agents, the copy-install
+- [docs/COMMANDS.md](https://raw.githubusercontent.com/mayankmankhand/llm-peer-review/main/docs/COMMANDS.md): how each command works, which review to use, and how the debates between models run
+- [docs/HOW-IT-WORKS.md](https://raw.githubusercontent.com/mayankmankhand/llm-peer-review/main/docs/HOW-IT-WORKS.md): the whole loop in pictures, one stop at a time
+- [docs/TROUBLESHOOTING.md](https://raw.githubusercontent.com/mayankmankhand/llm-peer-review/main/docs/TROUBLESHOOTING.md): what to do when an install, an update or a step fails
+- [docs/EXTENDING.md](https://raw.githubusercontent.com/mayankmankhand/llm-peer-review/main/docs/EXTENDING.md): keep your own workflow, extend a stage, and the file layout
+
+## Optional
+
+- [CHANGELOG.md](https://raw.githubusercontent.com/mayankmankhand/llm-peer-review/main/CHANGELOG.md): every release, newest first
+- [API-KEYS.md](https://raw.githubusercontent.com/mayankmankhand/llm-peer-review/main/API-KEYS.md): keys for the debates and the optional media generation

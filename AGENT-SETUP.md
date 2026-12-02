@@ -1,6 +1,6 @@
 # AI Agent Setup Instructions (v8.0.25)
 
-This file is written for AI agents with shell access (like Cursor or Claude Code). If a user asks you to set up this workflow toolkit in their project, follow the steps below exactly.
+This file is written for AI agents with shell access (like Claude Code, Codex or Cursor). If a user asks you to set up this toolkit in their project, follow the steps below exactly. It is a runbook: each step has a **Run:** block with the command and a **Check:** line with a command and the output that proves the step worked. Run the check before you move on, and stop and tell the user when its output differs.
 
 <rules>
 
@@ -14,7 +14,13 @@ This file is written for AI agents with shell access (like Cursor or Claude Code
 
 <reference>
 
-A set of slash commands, skills, and scripts that give AI agents a structured workflow: explore, plan, build, review, get a second opinion, document. Commands live in `.claude/commands/`, skills live in `.claude/skills/`, and both work in Cursor and Claude Code.
+An open-source agent harness for AI coding agents. The user types one command and approves a plan; the agent then explores, plans, builds, reviews and writes up, and every review finding has to prove itself with a runnable check before anything changes. Asking a second model (ChatGPT or Gemini) to debate a plan is one feature among many, started only by the user.
+
+Where it runs:
+- **Claude Code:** the plugin (Step 1, then Step 1b). Commands carry the `tk:` prefix (`/tk:explore`).
+- **Codex:** the same plugin install, plus one answer at Step 1b. Tested on Codex CLI 0.172.0. In Codex the commands start with a dollar sign (`$explore`).
+- **Antigravity and Gemini CLI:** the same answer writes a copy for them too. Generated, never run.
+- **Cursor and other editors without Claude Code plugins:** the copy-install (Step 1c).
 
 </reference>
 
@@ -42,6 +48,15 @@ The user's machine needs:
 - `node` (required - it runs the toolkit's dependency-free helper scripts: HTML rendering via `render-html.js`, the `/index` codebase scanner, the review's merge helper, and the session-startup aggregator)
 - `npm` (only needed for the optional `/ask-gpt`, `/ask-gemini`, and `/review-browser` dependencies in Step 2)
 
+**Run:**
+```bash
+node --version
+git --version
+claude --version
+```
+
+**Check:** `node` prints `v22` or newer (for example `v24.13.0`); `git` prints `git version` and a number (`git version 2.43.0`); `claude` prints a 2.x version (`2.1.333 (Claude Code)`). The last one matters for the plugin only; a copy-install needs no Claude Code.
+
 ### Windows note
 
 If the user is on Windows, choose one:
@@ -52,20 +67,26 @@ If the user is on Windows, choose one:
 
 Since v7.0.0 the toolkit is a Claude Code plugin. Nothing is copied into the project except a short rules file and a few seed files. From any terminal on the user's machine:
 
+**Run:**
 ```bash
 claude plugin marketplace add mayankmankhand/llm-peer-review
 claude plugin install tk@llm-peer-review -s user
 ```
 
+**Check:** `claude plugin list` prints `tk@llm-peer-review` with `Status: ✔ enabled` under it, beside its `Version:` and `Scope:` lines.
+
 Inside Claude Code the same two steps are `/plugin marketplace add mayankmankhand/llm-peer-review` and `/plugin install tk@llm-peer-review`. A restart, or `/reload-plugins`, registers the commands; they carry the plugin's prefix (`/tk:explore`, `/tk:review`). The plugin installs its own runtime packages from its lockfile, so `npm install` is not needed for the debate or browser commands, only the Chromium binary (Step 2).
 
 ### Step 1b: Seed the project
 
-If you are Claude Code, invoke the `tk:setup` skill from the project root: it runs the seed script, relays its report, and stops to ask the user (exit code 3) when a decision is needed. From any other shell, run the same script directly:
+If you are Claude Code, invoke the `tk:setup` skill from the project root: it runs the seed script, relays its report, and stops to ask the user (exit code 3) when a decision is needed. From any other shell, run the same script directly, from the project root:
 
+**Run:**
 ```bash
 node ~/.claude/plugins/data/tk-llm-peer-review/current/scripts/setup-project.js
 ```
+
+**Check:** the script exits 0 and its report ends with `Done.`; then `test -f .claude/rules/toolkit.md && grep -c -F 'tk@llm-peer-review' .claude/settings.json` prints `1`.
 
 (That `current` link is created when a Claude Code session starts; before the first session, use the versioned cache path `~/.claude/plugins/cache/llm-peer-review/tk/<version>/scripts/setup-project.js`.) Exit code 0 is done; 3 means it stopped before touching anything and printed what needs a human decision (a dirty git tree, a migration outside a git repository, locally modified toolkit files, a copy-install of unknown provenance, or a settings file it cannot read); rerun with `--force` only after the user decides. `--force` never replaces a settings file setup cannot read: it leaves that file as it is and sets up the rest.
 
@@ -73,19 +94,28 @@ On a fresh project it writes, when absent: `.claude/rules/toolkit.md` (the short
 
 **Codex, Antigravity or Gemini CLI.** These tools use the plugin install above, not the copy-install below. The `tk:setup` skill asks one question, "Also generate the toolkit for other agents? (codex, antigravity, gemini, none)". From any other shell, add `--agents codex` to the script call above (a comma-separated list, or `none`), and `--git-hook` to also write the toolkit's push check as a git pre-push hook when the repository has none. The script then writes a copy of the toolkit into the project for the tools named and lists every file. Only Codex has been run; what is written and what does not work there is in [docs/INSTALL.md](docs/INSTALL.md#other-agents-codex-antigravity-and-gemini-cli).
 
+**Run** (from the project root, for Codex):
+```bash
+node ~/.claude/plugins/data/tk-llm-peer-review/current/scripts/setup-project.js --agents codex
+```
+
+**Check:** the script exits 0 and its report lists the files it wrote under `.agents/` and `.codex/`, for the user to commit; then `grep -c -F '<!-- tk:begin -->' AGENTS.md` prints `1`.
+
 ### Step 1c: Copy-install for other editors (Cursor, any editor without Claude Code plugins)
 
 Use one of these commands. Replace `TARGET_PROJECT_PATH` with the absolute path to the user's project.
 
-**Bash (macOS/Linux/WSL):**
+**Run, in Bash (macOS/Linux/WSL):**
 ```bash
 bash -c 'TEMP_DIR=$(mktemp -d) && git clone --depth 1 https://github.com/mayankmankhand/llm-peer-review.git "$TEMP_DIR" && bash "$TEMP_DIR/scripts/setup/setup.sh" "TARGET_PROJECT_PATH" && rm -rf "$TEMP_DIR"'
 ```
 
-**PowerShell (native Windows):**
+**Or run, in PowerShell (native Windows):**
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$tmp=New-Item -ItemType Directory -Path ([System.IO.Path]::GetTempPath()) -Name ([System.Guid]::NewGuid()) ; git clone --depth 1 https://github.com/mayankmankhand/llm-peer-review.git $tmp.FullName ; powershell -ExecutionPolicy Bypass -File `"$($tmp.FullName)\scripts\setup\setup.ps1`" -Target `"TARGET_PROJECT_PATH`" ; Remove-Item -Recurse -Force $tmp.FullName"
 ```
+
+**Check:** `test -f "TARGET_PROJECT_PATH/.claude/commands/explore.md" && test -f "TARGET_PROJECT_PATH/.claude/.toolkit-manifest.json" && echo installed` prints `installed`.
 
 If the command fails partway through, it is safe to rerun. Leftover `/tmp/tmp.*` directories are harmless and can be deleted.
 
@@ -96,6 +126,14 @@ Setup also writes `.claude/.toolkit-manifest.json` at the end of every real run:
 ### Updating an Existing Project
 
 **On the plugin:** run `claude plugin marketplace update llm-peer-review`, then `claude plugin update tk@llm-peer-review` as a separate command (add `--scope project` to the second for a plugin installed for one project only; `claude plugin update` alone does not fetch the marketplace, so it would not see a new release), restart or `/reload-plugins` (until a session starts on the new release, the stable `current` link under `~/.claude/plugins/data/tk-llm-peer-review/` still points at the previous one; the session-start hook moves it, and only a session start fires it, which a restart does and a reload in a running session does not), then invoke the `tk:upgrade` skill in every project on the plugin (the session notice asks for it in each project that is behind; a project with nothing behind is told so in one line). It audits the project's own `.claude/` files and `CLAUDE.md`, plus `.claude/settings.local.json`, `.gitignore`, `.gitattributes`, `artifacts/README.md`, and a migration record git still tracks, against the conventions that changed since the project's last audited version (`docs/CONVENTIONS.md`); eleven of its checks run on every upgrade whatever version the project came from, and `docs/CONVENTIONS.md` lists them; C-15 and C-16 edit files the toolkit seeded once, so their fixes wait for the batch page's tick. Findings go through the normal M2 audit and auto-fix loop, and it stops once to ask before editing any prompt file. The update itself never touches the project.
+
+**Run** (the plugin update, from the user's home folder):
+```bash
+claude plugin marketplace update llm-peer-review
+claude plugin update tk@llm-peer-review
+```
+
+**Check:** `claude plugin list` prints `tk@llm-peer-review` with a `Version:` line that matches the newest release at the top of [CHANGELOG.md](CHANGELOG.md).
 
 **Going back to an earlier release:** follow "Going back to an earlier release" in docs/INSTALL.md step by step: in each project, while the newer release is still installed, run `node ~/.claude/plugins/data/tk-llm-peer-review/current/scripts/upgrade-audit.js --rollback-to <version>` and commit `.claude/.toolkit-state.json`; then uninstall with `--keep-data`, remove the marketplace, add it pinned to the release tag (`mayankmankhand/llm-peer-review@v<version>`), and install again. Run the uninstall, marketplace and install commands from the user's home folder, not from the project: run inside a project, they also delete the toolkit's marketplace and plugin entries from that project's `.claude/settings.json` (for a project-scope install, run them in the project and then restore that file with `git checkout -- .claude/settings.json`). Relay each command's output to the user.
 
@@ -139,7 +177,7 @@ If the user wants a completely fresh `CLAUDE.md` template, they can delete their
 
 ### Step 2: Install dependencies (optional)
 
-**On the plugin** the runtime packages are installed with the plugin; the only thing left is the Chromium binary for `/tk:review-browser`: `npx --prefix ~/.claude/plugins/data/tk-llm-peer-review/current playwright-core install chromium` (plus `sudo npx playwright-core install-deps chromium` on Linux and WSL). Skip the rest of this step.
+**On the plugin** the runtime packages are installed with the plugin; the only thing left is the Chromium binary for `/tk:review-browser`: `npx --prefix ~/.claude/plugins/data/tk-llm-peer-review/current playwright-core install chromium` (plus `sudo npx playwright-core install-deps chromium` on Linux and WSL). Skip the copy-install commands below and go to this step's **Check:** line.
 
 **On a copy-install** all toolkit runtime packages live inside `.claude/scripts/` so they don't pollute the user's root `package.json`. One install covers both feature groups:
 
@@ -162,6 +200,8 @@ On Linux/WSL, install the system libraries Chromium depends on. This step uses a
 sudo npx playwright-core install-deps chromium
 ```
 
+**Check:** on the plugin, on Linux and WSL, `ls ~/.cache/ms-playwright` lists a `chromium-` folder followed by a build number (for example `chromium-1234`). On a copy-install, `test -d "TARGET_PROJECT_PATH/.claude/scripts/node_modules/openai" && echo installed` prints `installed`.
+
 The user's project does NOT need a root `package.json` for the toolkit to work. Skip the install entirely if the user doesn't need `/ask-gpt`, `/ask-gemini`, or `/review-browser` - the rest of the toolkit (`/explore`, `/create-plan`, `/execute`, `/review-code`, etc.) works without any npm dependencies.
 
 ### Step 3: Set up API keys (optional, requires user input)
@@ -181,6 +221,8 @@ Tell the user to open `.env.local` and paste their API keys:
 
 Do NOT fill in API keys yourself. The user must do this manually.
 
+**Check:** once the user says the keys are in, `grep -c -E '^OPENAI_API_KEY=.' .env.local` prints `1` (and the same with `GEMINI_API_KEY`); an empty line prints `0`. Run only the count: never print the file or a key. When the user keeps keys in `~/.claude/plugins/.env.local` or in their shell instead, run the count on that file, or skip it for a shell variable.
+
 ### Step 4: Customize CLAUDE.md
 
 If `CLAUDE.md` was newly created (not skipped), tell the user they should edit it to describe their project. The sections to update:
@@ -191,6 +233,8 @@ If `CLAUDE.md` was newly created (not skipped), tell the user they should edit i
 
 The short toolkit rules are in `.claude/rules/toolkit.md` (auto-loaded, seeded by the toolkit - no need to edit); the full manual is the plugin's `toolkit-reference` fragment.
 
+**Check:** `grep -c -E '^## About This Project' CLAUDE.md` prints `1`. Whether the user has filled the sections in is theirs to confirm.
+
 </procedure>
 
 ---
@@ -199,7 +243,7 @@ The short toolkit rules are in `.claude/rules/toolkit.md` (auto-loaded, seeded b
 
 <reference>
 
-The user can now open their project in Cursor or Claude Code and type `/` to see the available commands. The recommended workflow order is:
+The user can now open their project in Claude Code (or Cursor, on a copy-install) and type `/` to see the available commands; in Codex they type `$`. The recommended workflow order is:
 
 ```
 /explore  →  /create-plan  →  [user approves]  →  /execute  →  /review  →  /document
