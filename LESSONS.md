@@ -640,3 +640,9 @@
 - **A live check of a judge needs a claim that holds on its own merits, or a refusal proves nothing about the route.**
 - **Read a judge's whole reply: a verdict it takes back on the next line still parses as its verdict.**
 - **A receipt with a backtick inside double quotes is refused unrun; search for backtick text in single quotes.**
+
+## Issue 308 and the v8.1.0 release review
+
+- **Git run outside the sandbox works inside any nested repository under its own settings: refuse while one is there.**
+- **A guard over the scripts a rule trusts covers the whole copy: one script starts another as its own program.**
+- **A receipt's pattern is read as a JavaScript pattern: `(?i)` is refused, so its finding goes untested.**
