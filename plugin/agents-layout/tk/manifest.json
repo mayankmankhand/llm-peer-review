@@ -704,7 +704,7 @@
     "tk/scripts/package-lock.json": {
       "path": ".agents/tk/scripts/package-lock.json",
       "tool": "all",
-      "sha256": "021211b4d380ee16567653c03036d4b6c02678bf2a2b2ba9284642f8f29cc607"
+      "sha256": "215bbd488af8c79d50792c9e906586d4b7aa6c106c76ef3674b65a38fc1ee4e4"
     },
     "tk/scripts/package.json": {
       "path": ".agents/tk/scripts/package.json",
