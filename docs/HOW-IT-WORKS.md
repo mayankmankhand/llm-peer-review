@@ -1,6 +1,6 @@
 # How LLM Peer Review works
 
-LLM Peer Review is a general-purpose toolkit for building with Claude Code. You type `/tk:explore`, answer a few questions and approve one plan; the rest runs as a line, and at every stop a model that did not do the work checks it. This page shows that line, each stop on it, the hooks that guard it, and where every file lives. Each picture has a short text version under it.
+LLM Peer Review is an open-source agent harness for AI coding agents, in Claude Code and Codex. You type `/tk:explore`, answer a few questions and approve one plan; the rest runs as a line, and at every stop a model that did not do the work checks it. This page shows that line, each stop on it, the hooks that guard it, and where every file lives. Each picture has a short text version under it.
 
 **How to read the pictures.** The thick blue line runs on its own. A dotted line is a step you start. A blue-tinted shape is a check the work must pass: a fresh-eyes judge (a model that sees the work without having done it), a test, or a question the step settles before it moves on. Solid blue is you approving, or the next command taking over (outlined when it waits for you). Amber marks a loop that repeats work (its limit is written on it), a side trip off the line, or a notice to you. A dashed box is a hook. Red means the line stops or asks you; green means done. The files picture uses its own three: blue-tinted for the toolkit's files, green for yours, grey for files made as you work.
 

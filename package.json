@@ -1,7 +1,7 @@
 {
   "name": "llm-peer-review",
   "version": "8.0.25",
-  "description": "LLM Peer Review - multi-model AI debate for your project lifecycle",
+  "description": "LLM Peer Review: an open-source agent harness for AI coding agents. Explore, plan, build, review and write up, in Claude Code and Codex.",
   "author": "Mayank Mankhand",
   "license": "MIT",
   "repository": {
@@ -18,7 +18,11 @@
     "code-review",
     "chatgpt",
     "claude",
-    "developer-tools"
+    "developer-tools",
+    "agent-harness",
+    "coding-agent",
+    "codex",
+    "claude-code-plugin"
   ],
   "private": true,
   "scripts": {

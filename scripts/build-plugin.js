@@ -791,7 +791,7 @@ function build(src, version, opts) {
   }
   put('.claude-plugin/plugin.json', JSON.stringify({
     name: PLUGIN_NAME,
-    description: 'LLM Peer Review toolkit: explore, plan, execute, review, document, with the review skills and their finder agents. Generated from the toolkit repository by scripts/build-plugin.js; never edit these files by hand.',
+    description: 'LLM Peer Review, an open-source agent harness for AI coding agents: explore, plan, execute, review, document, with the review skills and their finder agents. Generated from the toolkit repository by scripts/build-plugin.js; never edit these files by hand.',
     version,
     author: { name: 'Mayank Mankhand' },
   }, null, 2) + '\n');
