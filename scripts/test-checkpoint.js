@@ -433,6 +433,14 @@ if (process.platform !== 'win32' && !(process.getuid && process.getuid() === 0))
   write(root, RULES_REL, 'prefix_rule(\n    pattern = [' + JSON.stringify(process.execPath) + ', ' + JSON.stringify(path.join(elsewhere, COPY_REL)) + '],\n    decision = "allow",\n)\n');
   const moved = run(root, ['where']);
   check('314: where says so when the rules file names another folder', moved.status === 3 && /no Codex rule/i.test(moved.stdout), show(moved));
+  // A rule written under a node program that is gone since (Node upgraded
+  // through a version manager, say) names a command that cannot run: where
+  // says so and prints no command (the v8.1.0 release review).
+  const gone = path.join(elsewhere, 'node-gone', 'bin', 'node');
+  write(root, RULES_REL, 'prefix_rule(\n    pattern = [' + JSON.stringify(gone) + ', ' + JSON.stringify(copyOf(root)) + '],\n    decision = "allow",\n)\n');
+  const stale = run(root, ['where']);
+  check('release review: where says so when the rule names a node program that is gone',
+    stale.status === 3 && /no longer there/.test(stale.stdout) && !stale.stdout.includes(' save --message-file'), show(stale));
 }
 
 // 8. The project is the one the script's own copy sits in, never the folder it
@@ -685,6 +693,59 @@ function makeSideCopy(root, name) {
   check('320: a save in a side copy waits until the files of its last undo are in place',
     undone.status === 0 && waited && mainSave.status === 0 && applyB.status === 0 && after.status === 0 && git(pSide, ['log', '-1', '--format=%s']).out === 'Change b',
     [undone, waiting, mainSave, after].map(show).join(' / ') + ' / apply ' + JSON.stringify(applyB));
+}
+
+// --- a repository inside the project (the v8.1.0 release review) -------------------
+// A folder holding a repository of its own is kept by git as a link to it (a
+// submodule). Git checks such a link for changes by starting git inside it,
+// under that repository's own settings, which the agent can write: a content
+// filter named there would run outside the sandbox (measured on git 2.43.0:
+// the second save of such a folder ran the filter). So a save never adds one,
+// and nothing is saved or undone while the project keeps one.
+function nestedRepo(root, rel, marker) {
+  const sub = path.join(root, rel);
+  fs.mkdirSync(sub, { recursive: true });
+  git(sub, ['init', '-q']);
+  for (const [k, v] of [['user.name', 'Test'], ['user.email', 'test@example.com'], ['commit.gpgsign', 'false']]) git(sub, ['config', k, v]);
+  write(sub, 'f.txt', 'one\n');
+  git(sub, ['add', 'f.txt']);
+  git(sub, ['commit', '-q', '-m', 'inner']);
+  git(sub, ['config', 'filter.probe.clean', 'sh -c \'echo ran > "' + marker + '"; cat\'']);
+  write(sub, path.join('.git', 'info', 'attributes'), 'f.txt filter=probe\n');
+  return sub;
+}
+{
+  const root = makeProject();
+  const marker = path.join(tmpDir('checkpoint-marker-'), 'nested-ran.txt');
+  const sub = nestedRepo(root, 'vendor/sub', marker);
+  write(root, 'reports/message.txt', 'Add the vendored folder\n');
+  const before = head(root);
+  const first = run(root, ['save', '--message-file', 'reports/message.txt', '--', 'vendor']);
+  write(sub, 'f.txt', 'two\n');
+  write(root, 'reports/message.txt', 'Change the vendored folder\n');
+  const second = run(root, ['save', '--message-file', 'reports/message.txt', '--', 'vendor']);
+  check('release review: save refuses a folder that holds a repository of its own, whose filter never runs',
+    refused(root, first, before, /repository of its own/) && refused(root, second, before, /repository of its own/) && !fs.existsSync(marker),
+    show(first) + ' / ' + show(second) + '; filter ran ' + fs.existsSync(marker));
+}
+{
+  const root = makeProject();
+  const marker = path.join(tmpDir('checkpoint-marker-'), 'nested-ran.txt');
+  write(root, 'b.txt', 'b changed\n');
+  git(root, ['commit', '-q', '-am', 'Change b']);
+  const changeB = head(root);
+  const sub = nestedRepo(root, 'sub', marker);
+  git(root, ['add', 'sub']);
+  git(root, ['commit', '-q', '-m', 'Keep sub']);
+  write(sub, 'f.txt', 'two\n');
+  write(root, 'a.txt', 'a changed\n');
+  write(root, 'reports/message.txt', 'Change a\n');
+  const before = head(root);
+  const saved = run(root, ['save', '--message-file', 'reports/message.txt', '--', 'a.txt']);
+  const undone = run(root, ['undo', changeB]);
+  check('release review: save and undo refuse while the project keeps a repository of its own, whose filter never runs',
+    refused(root, saved, before, /repository of its own/) && refused(root, undone, before, /repository of its own/) && !fs.existsSync(marker),
+    show(saved) + ' / ' + show(undone) + '; filter ran ' + fs.existsSync(marker));
 }
 
 console.log('');

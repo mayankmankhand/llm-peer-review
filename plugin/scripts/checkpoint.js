@@ -56,6 +56,11 @@
 //     planted where the sandbox can write is never the one started. Git itself
 //     is started by its full path, found on that PATH, never by its bare name,
 //     which Windows would look for in the project folder first.
+//   * No repository inside the project is read. Git checks a folder it keeps
+//     as a link to a repository of its own (a submodule) by starting git
+//     inside it, under that repository's own settings, which the agent can
+//     write. So nothing is saved or undone while the folder's records keep
+//     one, and a save never stages a folder that holds one.
 //   * No hook runs. It refuses when the project has a hook git would run at a
 //     commit, or keeps its hooks in a folder named by core.hooksPath, because a
 //     hook is project code and would run out here; and it starts git with hooks
@@ -107,6 +112,12 @@ function inside(outer, inner) {
   return rel === '' || (!rel.startsWith('..' + path.sep) && rel !== '..' && !path.isAbsolute(rel));
 }
 function realOrNull(p) { try { return fs.realpathSync(p); } catch (e) { return null; } }
+// What a `where` prints when this machine's rule names a node program that is
+// no longer there: the rule is written per machine, under the node setup ran
+// with, so a Node upgrade through a version manager leaves it naming nothing.
+function staleNodeLine(node) {
+  return 'The Codex rule in this folder names a node program that is no longer there (' + node + '), most likely because Node was upgraded or moved since the rule was written, so the command it names would fail. Run the plugin\'s setup command again in Claude Code in this project\'s main folder: it writes the rule for the node program in use now. Until then Codex asks before this step: run the usual command and let the user approve it.';
+}
 
 // The environment this script's child programs get. Every GIT_ and NODE_
 // variable is dropped, PATH keeps only full paths outside the project and
@@ -205,6 +216,12 @@ function main() {
       console.log('No Codex rule names this script in this folder, so Codex will ask before each checkpoint: save one with git as usual and let the user approve it. The plugin\'s setup command, run in Claude Code in this folder, writes the rule (it is written per machine and kept out of git).');
       process.exit(3);
     }
+    // A rule written under a node program that is gone since (Node upgraded or
+    // moved, as a version manager does) names a command that cannot run.
+    if (realOrNull(words[0]) === null) {
+      console.log(staleNodeLine(words[0]));
+      process.exit(3);
+    }
     const command = typed(words[0]) + ' ' + typed(words[1]);
     console.log('Save a checkpoint: write the commit message into a file inside this project (reports/checkpoint-message.txt, say), then type this command as it is printed, with that file and the paths to save. Paths are read from the project\'s top folder, whatever folder the command is started in.');
     console.log('  ' + command + ' save --message-file <file> -- <path> [<path> ...]');
@@ -216,7 +233,7 @@ function main() {
 
   // --- the repository, and the hooks it would run ---------------------------------
   // The shared module's checks, the same ones the other three scripts make. It
-  // is loaded here, not at the top, because it loads this file back for four
+  // is loaded here, not at the top, because it loads this file back for five
   // helpers, which are set before main runs.
   const k = require('./outside-git.js').kit('checkpoint.js', __filename);
   const gitDir = k.repoFolder();
@@ -297,6 +314,12 @@ function main() {
     // already knows and the new ones it does not ignore.
     const covered = git(['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--'].concat(paths));
     if (covered.status !== 0) gitFailed('git could not list the paths, so nothing was saved', covered);
+    // A folder holding a repository of its own, listed with a slash at the end:
+    // staging would keep it as a link that git checks by starting git inside
+    // it, under settings the agent can write (the shared module's refuseNested
+    // refuses every step once one is kept).
+    const repos = (covered.stdout || '').split('\0').filter(e => e.endsWith('/'));
+    if (repos.length) refuse(repos.slice(0, 3).join(', ') + ' holds a repository of its own, which a save would keep as a link that git then checks by starting git inside it, outside Codex\'s sandbox: ask the user to save this checkpoint');
     refuseDrivers((covered.stdout || '').split('\0').filter(Boolean));
     refuseFolderFilters();
     const add = git(['add', '-A', '--'].concat(paths));
@@ -355,6 +378,6 @@ function main() {
 }
 
 // Set before main runs: the side-copy form loads the shared module, which loads
-// this file back for these four helpers.
-module.exports = { childEnv, findProgram, inside, realOrNull };
+// this file back for these five helpers.
+module.exports = { childEnv, findProgram, inside, realOrNull, staleNodeLine };
 if (require.main === module) main();

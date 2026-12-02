@@ -275,10 +275,10 @@ console.log('\nthe host-read script');
   const root = makeProject(GITHUB);
   const none = run(root, ['where']);
   const script = path.join(root, COPY_DIR, 'host-read.js');
-  write(root, '.codex/rules/tk-host-reads.rules', 'prefix_rule(\n    pattern = ["/usr/bin/node", ' + JSON.stringify(script) + '],\n    decision = "allow",\n)\n');
+  write(root, '.codex/rules/tk-host-reads.rules', 'prefix_rule(\n    pattern = [' + JSON.stringify(process.execPath) + ', ' + JSON.stringify(script) + '],\n    decision = "allow",\n)\n');
   const printed = run(root, ['where']);
   check('314: where prints the full command for each read',
-    none.status === 3 && printed.status === 0 && ['issue <n>', 'pr <n>', 'pr-list', 'pr-diff <n>', 'merged', 'fetch [<branch>]', 'audit'].every(f => printed.stdout.includes('  /usr/bin/node ' + script + ' ' + f)), show(none) + ' / ' + show(printed).slice(0, 300));
+    none.status === 3 && printed.status === 0 && ['issue <n>', 'pr <n>', 'pr-list', 'pr-diff <n>', 'merged', 'fetch [<branch>]', 'audit'].every(f => printed.stdout.includes('  ' + process.execPath + ' ' + script + ' ' + f)), show(none) + ' / ' + show(printed).slice(0, 300));
 }
 
 console.log('');

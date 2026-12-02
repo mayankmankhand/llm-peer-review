@@ -62,7 +62,7 @@ You type `/explore`, approve the plan, and the rest chains (M14): `/explore` -> 
 ### Git
 
 - Commit after each green logical unit (M4). Messages start with a verb and keep the first line under 50 characters.
-- Every push Claude makes runs the pre-push tripwire first, for that push's destination (M11); a hit blocks the push and pages you. A push you type into a terminal yourself is not checked.
+- Every push Claude makes runs the pre-push tripwire first, for that push's destination (M11); a hit blocks the push and pages you. Setup also put the same check in a git pre-push hook, unless the project already had one, so a push typed into a terminal is checked too.
 - Releases, version bumps, prompt-file edits, deletions of user data, outward sends, and force pushes always ask (M9).
 
 ### Self-Service

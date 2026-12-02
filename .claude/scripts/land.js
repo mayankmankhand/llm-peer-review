@@ -633,6 +633,7 @@ function main() {
   k.settlePending(at, 'do this step of the landing', { paths: files, over: ['merge'] });
   if (files.length) {
     refuseFilters(files);
+    k.refuseNewNested(copy.there, copy.folder, files, LITERAL, 'do this step of the landing');
     const add = inCopy(['add', '-A', '--'].concat(files), LITERAL);
     if (add.status !== 0) gitFailed('git could not stage the fixed files, so the merge is still stopped', add);
   }

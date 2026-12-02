@@ -29,7 +29,7 @@ allowed-tools:
 
 1. **Guard.** The script makes the toolkit's-own-repository check itself, as its first act (rule 3): exit 1 with a message beginning `setup-project: this is the toolkit's own repository` means relay it and stop (M16); you never open the JSON yourself.
 
-2. **Ask about other agents, then run the script** from the project root, once. Unless the user already said, ask one question first: "Also generate the toolkit for other agents? (codex, antigravity, gemini, none)", and say with it that naming a tool also adds the toolkit's push check as a git pre-push hook when the repository has none, so every push from this clone is checked, including ones typed by hand. None is the default.
+2. **Ask about other agents, then run the script** from the project root, once. Unless the user already said, ask one question first: "Also generate the toolkit for other agents? (codex, antigravity, gemini, none)", and say with it that Codex is tested; the Antigravity and Gemini CLI copies are generated but have never been run. Say too that naming a tool also adds the toolkit's push check as a git pre-push hook when the repository has none, so every push from this clone is checked, including ones typed by hand. None is the default.
 
    ```bash
    node .claude/scripts/setup-project.js

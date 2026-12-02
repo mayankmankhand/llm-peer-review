@@ -239,15 +239,21 @@ console.log('\nthe side-copy script');
   const root = makeProject();
   const none = run(root, ['where']);
   const script = path.join(root, COPY_DIR, 'sidecopy.js');
-  write(root, '.codex/rules/tk-side-copies.rules', 'prefix_rule(\n    pattern = ["/usr/bin/node", ' + JSON.stringify(script) + '],\n    decision = "allow",\n)\n');
+  write(root, '.codex/rules/tk-side-copies.rules', 'prefix_rule(\n    pattern = [' + JSON.stringify(process.execPath) + ', ' + JSON.stringify(script) + '],\n    decision = "allow",\n)\n');
   const printed = run(root, ['where']);
-  write(root, '.codex/rules/tk-side-copies.rules', 'prefix_rule(\n    pattern = ["/usr/bin/node", "/elsewhere/.agents/tk/scripts/sidecopy.js"],\n    decision = "allow",\n)\n');
+  write(root, '.codex/rules/tk-side-copies.rules', 'prefix_rule(\n    pattern = [' + JSON.stringify(process.execPath) + ', "/elsewhere/.agents/tk/scripts/sidecopy.js"],\n    decision = "allow",\n)\n');
   const moved = run(root, ['where']);
   const junk = run(root, ['paint']);
   check('314: where prints the full command for this project',
-    none.status === 3 && /No Codex rule names this script/.test(none.stdout) && printed.status === 0 && printed.stdout.includes('  /usr/bin/node ' + script + ' add <n>') &&
+    none.status === 3 && /No Codex rule names this script/.test(none.stdout) && printed.status === 0 && printed.stdout.includes('  ' + process.execPath + ' ' + script + ' add <n>') &&
     printed.stdout.includes(script + ' rename <n> <branch>') && printed.stdout.includes(script + ' remove <name>') && /--in <the side copy's folder>/.test(printed.stdout) &&
     moved.status === 3 && refused(junk), show(none) + ' / ' + show(printed).slice(0, 200) + ' / ' + show(moved) + ' / ' + show(junk));
+  // A rule written under a node program that is gone since names a command
+  // that cannot run: where says so and prints none (the v8.1.0 release review).
+  write(root, '.codex/rules/tk-side-copies.rules', 'prefix_rule(\n    pattern = [' + JSON.stringify(path.join(root, 'node-gone', 'node')) + ', ' + JSON.stringify(script) + '],\n    decision = "allow",\n)\n');
+  const stale = run(root, ['where']);
+  check('release review: where says so when the rule names a node program that is gone',
+    stale.status === 3 && /no longer there/.test(stale.stdout) && !stale.stdout.includes(' add <n>'), show(stale));
   // A side copy whose folder was deleted by hand leaves a record behind: prune
   // clears that record, and a live side copy stays listed with its folder.
   run(root, ['add', '2']);
@@ -398,6 +404,32 @@ const runDelete = (root, r) => { const m = DELETE_NEXT.exec((r && r.stdout) || '
     refused(withSub, /submodule/) && sideCopies(root) === 1 && exists(root, '.claude/worktrees/worktree-1/a.txt') &&
     refused(locked, /locked/) && sideCopies(other) === 1 && exists(other, '.claude/worktrees/worktree-2/a.txt'),
     show(withSub) + ' / ' + show(locked));
+}
+// A side copy that keeps a repository of its own (the v8.1.0 release review):
+// git checks that link by starting git inside it, under settings the agent can
+// write, so remove refuses before git reads the side copy and the filter named
+// there never runs.
+{
+  const root = makeProject();
+  run(root, ['add', '1']);
+  const side = path.join(root, '.claude', 'worktrees', 'worktree-1');
+  const marker = path.join(tmpDir('sidecopy-marker-'), 'nested-ran.txt');
+  const sub = path.join(side, 'sub');
+  fs.mkdirSync(sub);
+  git(sub, ['init', '-q']);
+  for (const [k, v] of [['user.name', 'Test'], ['user.email', 'test@example.com'], ['commit.gpgsign', 'false']]) git(sub, ['config', k, v]);
+  write(sub, 'f.txt', 'one\n');
+  git(sub, ['add', 'f.txt']);
+  git(sub, ['commit', '-q', '-m', 'inner']);
+  git(side, ['add', 'sub']);
+  git(side, ['commit', '-q', '-m', 'Keep sub']);
+  git(sub, ['config', 'filter.probe.clean', 'sh -c \'echo ran > "' + marker + '"; cat\'']);
+  write(sub, path.join('.git', 'info', 'attributes'), 'f.txt filter=probe\n');
+  write(sub, 'f.txt', 'two\n');
+  const r = run(root, ['remove', 'worktree-1']);
+  check('release review: remove refuses a side copy that keeps a repository of its own, whose filter never runs',
+    refused(r, /repository of its own/) && sideCopies(root) === 1 && !fs.existsSync(marker),
+    show(r) + '; filter ran ' + fs.existsSync(marker));
 }
 // While the files of an undo in the side copy are still waiting, remove names
 // the line that brings them in rather than asking for a save: git's record

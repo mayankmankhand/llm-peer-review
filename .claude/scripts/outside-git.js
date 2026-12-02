@@ -33,7 +33,7 @@
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
-const { childEnv, findProgram, inside, realOrNull } = require('./checkpoint.js');
+const { childEnv, findProgram, inside, realOrNull, staleNodeLine } = require('./checkpoint.js');
 
 const COPY_PARTS = ['.agents', 'tk', 'scripts'];
 const BUILT_IN = { filter: ['unspecified', 'unset'], merge: ['unspecified', 'set', 'unset', 'text', 'binary', 'union'] };
@@ -85,7 +85,15 @@ function kit(script, filename) {
     const named = /^\s*pattern\s*=\s*\[\s*("(?:[^"\\]|\\.)*")\s*,\s*("(?:[^"\\]|\\.)*")\s*\]\s*,?\s*$/m.exec(rules);
     let words = null;
     try { words = named ? [JSON.parse(named[1]), JSON.parse(named[2])] : null; } catch (e) { words = null; }
-    return words !== null && realOrNull(words[1]) === self ? words : null;
+    if (words === null || realOrNull(words[1]) !== self) return null;
+    // Only a `where` asks this. A rule written under a node program that is gone
+    // since (Node upgraded or moved, as a version manager does) names a command
+    // that cannot run, so none is printed.
+    if (realOrNull(words[0]) === null) {
+      console.log(staleNodeLine(words[0]));
+      process.exit(3);
+    }
+    return words;
   }
   // A word as it is typed in a shell line: bare when it needs no quoting.
   const typed = (word) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : "'" + word.split("'").join("'\\''") + "'");
@@ -429,12 +437,38 @@ function kit(script, filename) {
     }
   }
 
+  // A folder holding a repository of its own, which git keeps as a link to it
+  // (a submodule). Git checks such a link for changes by starting git inside
+  // it, under that repository's own settings and attribute files, which the
+  // agent can write, so a content filter named there would run outside
+  // Codex's sandbox (measured on git 2.43.0: a save, a status and a diff each
+  // ran one). The switches these scripts hand git reach that inner git, but
+  // they turn off hooks and the file monitor only. So nothing goes on in a
+  // folder whose records keep one. Listing the records reads no file.
+  function refuseNested(there, cwd, whatToAsk) {
+    const r = git((there || []).concat(['ls-files', '-s', '-z']), null, cwd);
+    if (r.status !== 0) gitFailed('git could not list the files it keeps, so nothing was changed', r);
+    const links = [...new Set((r.stdout || '').split('\0').filter(e => e.startsWith('160000 ')).map(e => e.slice(e.indexOf('\t') + 1)))];
+    if (links.length) refuse('git keeps ' + few(links) + ' as a link to a repository of its own (a submodule), which git checks by starting git inside it under that repository\'s own settings, outside Codex\'s sandbox: ask the user to ' + whatToAsk);
+  }
+  // The same for paths about to be staged: staging a folder that holds a
+  // repository of its own keeps it as such a link. Git lists one that is not
+  // kept yet as its folder name with a slash at the end. `more` is the
+  // environment the staging call itself gets, so both read the paths alike.
+  function refuseNewNested(there, cwd, paths, more, whatToAsk) {
+    const r = git((there || []).concat(['ls-files', '-z', '--others', '--exclude-standard', '--'], paths), more, cwd);
+    if (r.status !== 0) gitFailed('git could not list the paths, so nothing was changed', r);
+    const repos = (r.stdout || '').split('\0').filter(e => e.endsWith('/'));
+    if (repos.length) refuse(few(repos) + ' holds a repository of its own, which staging would keep as a link that git then checks by starting git inside it, outside Codex\'s sandbox: ask the user to ' + whatToAsk);
+  }
+
   // Every file git keeps in a folder, against that folder's attribute files.
   // A status, a commit, a merge or a revert rereads any kept file whose time
   // changed (the agent can touch one) and passes it through its content
   // filter, so a filter named by an attributes file never saved in git is
   // refused before any of them runs there. Listing the files reads nothing.
   function refuseFolderDrivers(there, cwd, whatToAsk) {
+    refuseNested(there, cwd, whatToAsk);
     const r = git((there || []).concat(['ls-files', '-z']), null, cwd);
     if (r.status !== 0) gitFailed('git could not list the files it keeps, so nothing was changed', r);
     refuseWorkDrivers(there, cwd, (r.stdout || '').split('\0').filter(Boolean), false, whatToAsk);
@@ -520,6 +554,8 @@ function kit(script, filename) {
   // to its markers, never to a take whose line has not run (#320).
   function settlePending(at, whatToAsk, own) {
     const p = placeOf(at);
+    // Every step that goes on here reads the folder's files next.
+    refuseNested(p.there, p.cwd, whatToAsk);
     const dir = p.pend;
     const clear = () => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* nothing to clear */ } };
     let rec = null;
@@ -662,7 +698,7 @@ function kit(script, filename) {
     return rel;
   }
 
-  return { root, self, scriptsDir, ENV, refuse, gitFailed, git, ask, out, start, ruleWords, typed, mainFolder, repoFolder, refuseHooks, base, holdBase, listed, adminFor, sideCopy, holdNew, dropRecords, refuseWaitingRemoval, refuseTreeDrivers, changedPaths, refuseWorkDrivers, refuseFolderDrivers, lockedChanges, few, heldPath, originForFetch, NO_PROGRAM_TRANSPORT, settlePending, mergeTree, moveBranch, applyLine, place, writePending, refuseInTheWay };
+  return { root, self, scriptsDir, ENV, refuse, gitFailed, git, ask, out, start, ruleWords, typed, mainFolder, repoFolder, refuseHooks, base, holdBase, listed, adminFor, sideCopy, holdNew, dropRecords, refuseWaitingRemoval, refuseTreeDrivers, changedPaths, refuseWorkDrivers, refuseFolderDrivers, refuseNested, refuseNewNested, lockedChanges, few, heldPath, originForFetch, NO_PROGRAM_TRANSPORT, settlePending, mergeTree, moveBranch, applyLine, place, writePending, refuseInTheWay };
 }
 
 module.exports = { kit };

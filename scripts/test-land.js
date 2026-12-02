@@ -452,11 +452,11 @@ console.log('\nthe landing script');
   const { root } = makeProject();
   const none = run(root, ['where']);
   const script = path.join(root, COPY_DIR, 'land.js');
-  write(root, '.codex/rules/tk-landing.rules', 'prefix_rule(\n    pattern = ["/usr/bin/node", ' + JSON.stringify(script) + '],\n    decision = "allow",\n)\n');
+  write(root, '.codex/rules/tk-landing.rules', 'prefix_rule(\n    pattern = [' + JSON.stringify(process.execPath) + ', ' + JSON.stringify(script) + '],\n    decision = "allow",\n)\n');
   const printed = run(root, ['where']);
   const help = run(root, ['help']);
   check('314: where prints the full command and help lists an action for each git command of a landing',
-    none.status === 3 && printed.status === 0 && printed.stdout.includes('  /usr/bin/node ' + script + ' help') && help.status === 0 &&
+    none.status === 3 && printed.status === 0 && printed.stdout.includes('  ' + process.execPath + ' ' + script + ' help') && help.status === 0 &&
     ['merge-main <name>', 'take <name> theirs|ours <path>', 'finish-merge <name>', 'land <branch> --message-file <file>', 'keep-note --message-file <file>', 'temp-copy <N> <branch>', 'drop-temp <N>', 'drop-branch <branch>', 'pull', 'record-cut <branch>', 'mark <commit>', 'style <style>'].every(a => help.stdout.includes(a)) &&
     refused(run(root, ['paint'])), show(none) + ' / ' + show(printed).slice(0, 200));
 }

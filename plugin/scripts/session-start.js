@@ -16,6 +16,8 @@
 //      (.agents/tk/version.json) with the running plugin: an older copy is
 //      rewritten by /tk:setup; a newer one means this plugin is behind, and
 //      setup would put an older copy back for every agent.
+//      And when a landing, pull or undo that Codex made here still has its
+//      files waiting (see pendingApply), say so before anything is committed.
 //
 //   node "${CLAUDE_PLUGIN_ROOT}/scripts/session-start.js"
 //
@@ -47,6 +49,7 @@
 //
 // Dependency-free, like every script under .claude/scripts/.
 
+const { spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -373,8 +376,44 @@ function copyInstallBeside(startDir, state) {
 
 // The plain-text notices for this project, or [] when nothing applies. Both
 // versions are validated before use, so neither can carry text of its own.
+// A landing, pull or undo made in Codex moves git's records first and leaves
+// its files to one `git apply` line that Codex runs next (outside-git.js, issues
+// #318 and #320). Until that line runs, git shows those files as changed back
+// to their old version, so an ordinary commit here would save the old files
+// back over the change, and only the Codex scripts know they are waiting. So a
+// session that opens here is told. Asked of git: its folder, HEAD, and whether
+// the patch still applies, the check docs/INSTALL.md gives for doing it by
+// hand. Returns the line to run, or null. Only fixed text and a side copy name
+// of a checked shape are ever printed, since this output lands in Claude's
+// context.
+function pendingApply(projectDir) {
+  const git = (args, cwd) => spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
+  const where = git(['rev-parse', '--show-toplevel', '--absolute-git-dir'], projectDir);
+  if (where.status !== 0) return null;
+  const [top, gitDir] = String(where.stdout).trim().split('\n');
+  if (!top || !gitDir) return null;
+  const pend = path.join(gitDir, 'tk-pending');
+  const rec = readJson(path.join(pend, 'record.json'));
+  if (!rec || !Array.isArray(rec.paths) || !rec.paths.length) return null;
+  const head = git(['rev-parse', '--verify', '-q', 'HEAD^{commit}'], top);
+  if (head.status !== 0 || String(head.stdout).trim() !== (rec.head || rec.to)) return null;
+  if (git(['apply', '--check', path.join(pend, 'files.patch')], top).status !== 0) return null;
+  if (path.resolve(gitDir) === path.resolve(top, '.git')) return '`git apply .git/tk-pending/files.patch` in the project\'s main folder';
+  const name = path.basename(gitDir);
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/.test(name)
+    ? 'the `git -C .claude/worktrees/' + name + ' apply ...` line Codex printed for this side copy'
+    : 'the `git apply` line Codex printed for this side copy';
+}
+
 function notices(projectDir, runningRaw) {
   const out = [];
+  const waiting = pendingApply(projectDir);
+  if (waiting !== null) {
+    out.push('Codex landing notice - tell the user this in plain words at the start of your reply: '
+      + 'a landing, pull or undo that Codex made here moved git\'s records, but its files are not in place yet, '
+      + 'so git shows them as changed back to their old version. Commit nothing here until they are: '
+      + 'run ' + waiting + ' first.');
+  }
   const state = readStateUp(projectDir);
   const reference = referenceVersion(state);
   const running = validVersion(runningRaw);

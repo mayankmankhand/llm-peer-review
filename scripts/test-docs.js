@@ -264,6 +264,28 @@ function docCountProblems(texts, counts) {
   check('306: a doc copy without a count phrase fails by the phrase\'s name', lost.some(p => /^AGENT-SETUP\.md: count phrase not found/.test(p)), lost.join('; ') || 'nothing reported');
 })();
 
+// ---- the docs index for AI agents (llms.txt) ------------------------------------
+// llms.txt links each doc by its address on GitHub's main branch, which the
+// relative-link check above never reads (it reads markdown only). So each of
+// its links must name a file in this repository, and every doc the README's
+// Docs list links must be in it, since the README sends agents there for the
+// docs (the v8.1.0 release review).
+{
+  const LLMS = path.join(REPO, 'llms.txt');
+  const RAW = 'https://raw.githubusercontent.com/mayankmankhand/llm-peer-review/main/';
+  const llms = fs.existsSync(LLMS) ? fs.readFileSync(LLMS, 'utf8') : '';
+  const linked = Array.from(llms.matchAll(/\]\(([^)\s]+)\)/g), m => m[1]);
+  const off = linked.filter(u => !u.startsWith(RAW) || !fs.existsSync(path.join(REPO, u.slice(RAW.length))));
+  check('release review: every llms.txt link names a file in this repository on main',
+    linked.length > 0 && off.length === 0, off.length ? off.join(', ') : 'no links in llms.txt');
+  const readme = fs.readFileSync(path.join(REPO, 'README.md'), 'utf8');
+  const docsList = (/^## Docs\n([\s\S]*?)(?=^## )/m.exec(readme) || [null, ''])[1];
+  const listed = new Set(linked.filter(u => u.startsWith(RAW)).map(u => u.slice(RAW.length)));
+  const missing = Array.from(docsList.matchAll(/\]\(([^)#\s]+\.md)\)/g), m => m[1]).filter(rel => !listed.has(rel));
+  check('release review: llms.txt lists every doc the README\'s Docs list links',
+    docsList !== '' && missing.length === 0, missing.length ? 'missing ' + missing.join(', ') : 'no Docs list in README.md');
+}
+
 // ---- summary -------------------------------------------------------------------
 
 console.log('');

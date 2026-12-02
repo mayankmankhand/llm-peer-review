@@ -8,7 +8,7 @@
 
 **Try it:** [install the plugin in two minutes](#try-it-in-two-minutes).
 
-**AI agent doing the install?** Follow [AGENT-SETUP.md](AGENT-SETUP.md), a runbook with a check after every step. [llms.txt](llms.txt) lists every doc.
+**AI agent doing the install?** Follow [AGENT-SETUP.md](AGENT-SETUP.md), a runbook with a check after every step. [llms.txt](llms.txt) lists the docs.
 
 **Status:** the [latest release](https://github.com/mayankmankhand/llm-peer-review/releases) is the version in the badge above; every change is in [CHANGELOG.md](CHANGELOG.md).
 
@@ -92,6 +92,7 @@ Needs Claude Code 2.x with plugin support and Node.js 22 or newer. Also use Code
 
 - **January 2026:** a way to stop copying feedback between Claude and ChatGPT by hand, inspired by [Zevi Arnovitz's workflow on Lenny's Podcast](https://www.youtube.com/watch?v=1em64iUFt3U).
 - **February 2026:** the first full debate reviewed this codebase before it went public; two of its fixes landed the same day.
+- **v5.2.0, June 2026:** lessons from past runs feed into later ones.
 - **v6.0.0, August 2026:** the loop runs by itself. A review fixes what it found and checks its own fixes.
 - **v7.0.0, September 2026:** a Claude Code plugin instead of copied files.
 - **v8.0.0, October 2026:** every build step proves itself with a check that fails first, and `/tk:merge` lands work checked for anything lost.
@@ -120,7 +121,7 @@ Only work that has an open issue:
 - [API-KEYS.md](API-KEYS.md): keys for the debates and the optional media generation
 - [docs/SETUP.md](docs/SETUP.md): a new computer from scratch, on Windows or Mac
 - [AGENT-SETUP.md](AGENT-SETUP.md): for an AI agent doing the install
-- [llms.txt](llms.txt): every doc in one list, for AI agents
+- [llms.txt](llms.txt): the docs in one list, for AI agents
 - [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md)
 
 ## Prior art

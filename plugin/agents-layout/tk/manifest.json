@@ -5,7 +5,7 @@
       "path": "AGENTS.md",
       "tool": "all",
       "block": true,
-      "sha256": "efe919309ae6010a7c6231cdb1c5756966d8ce3afbb73e31c9d8f07193a27db0"
+      "sha256": "fcdb4b3dfb13359e51f0dd1f90f2c593857509299304c5626689dae2976ac1cd"
     },
     "antigravity/agents/audit-skeptic.md": {
       "path": ".agents/agents/audit-skeptic.md",
@@ -649,7 +649,7 @@
     "tk/scripts/checkpoint.js": {
       "path": ".agents/tk/scripts/checkpoint.js",
       "tool": "all",
-      "sha256": "ddc51c0ebbeaea0e22af064f4f3460896b6c07573351a3abf455cab1eb1372c8"
+      "sha256": "2c1100bf97979e220f7bc9dfe56b75e975e26f12b5c9d42b9526221724b1c5da"
     },
     "tk/scripts/doc-check.js": {
       "path": ".agents/tk/scripts/doc-check.js",
@@ -679,7 +679,7 @@
     "tk/scripts/land.js": {
       "path": ".agents/tk/scripts/land.js",
       "tool": "all",
-      "sha256": "033b1768c048c3858b2a7d27af2abaa647ea5fdf3054760a69db77cea64df028"
+      "sha256": "9de6fde6ca5b0a345fcdf322761d6566feb5874a189085bf26d00d3e0325be71"
     },
     "tk/scripts/merge-check.js": {
       "path": ".agents/tk/scripts/merge-check.js",
@@ -699,7 +699,7 @@
     "tk/scripts/outside-git.js": {
       "path": ".agents/tk/scripts/outside-git.js",
       "tool": "all",
-      "sha256": "699d82742915665e006ecbf3f97ae86ebcb953d5afe3ce70cce6f9c499d0752c"
+      "sha256": "b6aae9c2443a2e0e4f36ad489561aab5a9a3ee4a1c990ad55aacc62565e0fa4c"
     },
     "tk/scripts/package-lock.json": {
       "path": ".agents/tk/scripts/package-lock.json",

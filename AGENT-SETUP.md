@@ -221,7 +221,7 @@ Tell the user to open `.env.local` and paste their API keys:
 
 Do NOT fill in API keys yourself. The user must do this manually.
 
-**Check:** once the user says the keys are in, `grep -c -E '^OPENAI_API_KEY=.' .env.local` prints `1` (and the same with `GEMINI_API_KEY`); an empty line prints `0`. Run only the count: never print the file or a key. When the user keeps keys in `~/.claude/plugins/.env.local` or in their shell instead, run the count on that file, or skip it for a shell variable.
+**Check:** once the user says the keys are in, count only the keys they chose: `grep -c -E '^OPENAI_API_KEY=.' .env.local` prints `1` when they want `/ask-gpt`, and the same with `GEMINI_API_KEY` when they want `/ask-gemini`; an empty line prints `0`. A key the user chose not to set is not a failed check. Run only the count: never print the file or a key. When the user keeps keys in `~/.claude/plugins/.env.local` or in their shell instead, run the count on that file, or skip it for a shell variable.
 
 ### Step 4: Customize CLAUDE.md
 
@@ -233,7 +233,7 @@ If `CLAUDE.md` was newly created (not skipped), tell the user they should edit i
 
 The short toolkit rules are in `.claude/rules/toolkit.md` (auto-loaded, seeded by the toolkit - no need to edit); the full manual is the plugin's `toolkit-reference` fragment.
 
-**Check:** `grep -c -E '^## About This Project' CLAUDE.md` prints `1`. Whether the user has filled the sections in is theirs to confirm.
+**Check:** only when setup created `CLAUDE.md` in this run, `grep -c -E '^## About This Project' CLAUDE.md` prints `1`. When setup kept a `CLAUDE.md` the user already had, skip this check: that file is theirs and may use other headings. Whether the user has filled the sections in is theirs to confirm.
 
 </procedure>
 

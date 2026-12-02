@@ -867,6 +867,15 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
     why(String(L('AGENTS.md').split('\n').find(l => l.includes('--batch <name>,<name>'))).slice(0, 420)));
 }
 
+// The v8.1.0 release review: naming another agent at setup also writes a git
+// pre-push hook that runs the push check, so the copy's rules say a push typed
+// by hand is checked, where Claude Code's own rules say it is not. The owner
+// approved this sentence on 2026-12-01.
+check('release review: the copy\'s rules say the git hook checks a push typed by hand',
+  L('AGENTS.md').includes(' Setup also put the same check in a git pre-push hook, unless the project already had one, so a push typed into a terminal is checked too.')
+    && !L('AGENTS.md').includes('A push you type into a terminal yourself is not checked.'),
+  why(String(L('AGENTS.md').split('\n').find(l => l.includes('pre-push tripwire'))).slice(0, 300)));
+
 // Every rewrite the layout could not settle is listed by the build, never shipped silently.
 check('287: the live layout builds with nothing unresolved', !loadError && live.unresolved.length === 0, why(live.unresolved.slice(0, 4).join(' | ')));
 

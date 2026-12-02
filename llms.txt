@@ -16,8 +16,11 @@ Install inside Claude Code with `/plugin marketplace add mayankmankhand/llm-peer
 - [docs/HOW-IT-WORKS.md](https://raw.githubusercontent.com/mayankmankhand/llm-peer-review/main/docs/HOW-IT-WORKS.md): the whole loop in pictures, one stop at a time
 - [docs/TROUBLESHOOTING.md](https://raw.githubusercontent.com/mayankmankhand/llm-peer-review/main/docs/TROUBLESHOOTING.md): what to do when an install, an update or a step fails
 - [docs/EXTENDING.md](https://raw.githubusercontent.com/mayankmankhand/llm-peer-review/main/docs/EXTENDING.md): keep your own workflow, extend a stage, and the file layout
+- [docs/SETUP.md](https://raw.githubusercontent.com/mayankmankhand/llm-peer-review/main/docs/SETUP.md): a new computer from scratch, on Windows or Mac, before the install
 
 ## Optional
 
 - [CHANGELOG.md](https://raw.githubusercontent.com/mayankmankhand/llm-peer-review/main/CHANGELOG.md): every release, newest first
 - [API-KEYS.md](https://raw.githubusercontent.com/mayankmankhand/llm-peer-review/main/API-KEYS.md): keys for the debates and the optional media generation
+- [docs/DEMO-SCRIPT.md](https://raw.githubusercontent.com/mayankmankhand/llm-peer-review/main/docs/DEMO-SCRIPT.md): a five-minute walkthrough
+- [CONTRIBUTING.md](https://raw.githubusercontent.com/mayankmankhand/llm-peer-review/main/CONTRIBUTING.md): how to propose a change to the toolkit itself
