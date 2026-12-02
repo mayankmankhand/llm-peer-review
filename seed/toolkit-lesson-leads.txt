@@ -14,6 +14,7 @@ A JSON escape for an apostrophe does not survive a model typing the command: the
 A Mermaid SVG stretches to the page column on GitHub: give each docs `<img>` the picture's natural width.
 A PreCompact hook runs before Claude Code writes the newest record lines; wait for that write before reading.
 A `--stable` render reads the page it replaces, so a trial render is not free: give it every input the first time.
+A `.gitattributes` in the working folder, saved or not, makes git status, commit, merge and revert run its filters.
 A `cd` inside one Bash call persists into the next; start every chained command from the repo root.
 A ban written as "X stays in the receipt" needs its scope in the same sentence.
 A ban written as "X stays in the receipt" needs its scope in the same sentence: unscoped, the rule's 14 copies read as forbidding file names in a plan, which the plan critic requires.
@@ -60,6 +61,8 @@ A gate that lists the signals it cares about is another silent middle; read the 
 A guard built only from hostile fixtures refuses real input; run the first live receipts through it before it ships.
 A guard keyed on commit ancestry must survive squash and rebase landings.
 A guard keyed on commit ancestry must survive squash and rebase landings: both rewrite the commit, so "is it in my history" never turns true and the guarded item never closes.
+A guard over a set of files judges each file: one changed by hand must not release the others.
+A guard over the scripts a rule trusts covers the whole copy: one script starts another as its own program.
 A guard reading shell text needs a hostile case for every place a command can start, not just wrappers.
 A guard that judges one text and runs another is a bypass by construction: execute the tokens you judged.
 A guard that reads a file its own step creates has no before state: aim it at a file that exists, or make it a target.
@@ -72,6 +75,7 @@ A judge validated on the fallback agent is not validated as shipped: the fallbac
 A judge with no edit tools still tries scratch experiments, and Claude Code's denial invalidates the whole harness run.
 A leading wildcard in a permission row widens what the row trusts, not just where the file lives; measure the hostile form before shipping the row.
 A line telling one stage to read a field from another stage's output is a claim: check the producer's template has that field.
+A live check of a judge needs a claim that holds on its own merits, or a refusal proves nothing about the route.
 A live check on the friendliest fixture proves the friendly case; write the check against the row the rules actually allow.
 A lone `cd` call, then plain commands, matches the permission rows; a subshell, a `cd` joined with `&&`, `git -C` and `env -C` ask every time.
 A loop step that needs to know the last iteration in advance cannot be honored; attach it to every iteration.
@@ -111,10 +115,14 @@ A prompt's example is read as the rule: `/create-plan`'s stated-failure example 
 A prompt's example is read as the rule: use one any project produces, or say what in it is repo-specific.
 A prompt's user-facing message is not enforcement.
 A prose sweep needs the wordings that actually occur, not the one you remember writing.
+A read-only mount locks paths, not folders: a program inside a folder before it moves under the lock keeps writing.
 A reader that takes an unknown first word as plain text lets every shell keyword through: write a guard's hostile cases from where the shell can start a command, not only from the wrapper programs.
 A receipt that checks a record exists can be closed by making the record late; check what the record says.
 A receipt that cites line numbers stops proving anything once a fix moves the code; re-verify the claim, not the old range.
+A receipt with a backtick inside double quotes is refused unrun; search for backtick text in single quotes.
+A receipt's pattern is read as a JavaScript pattern: `(?i)` is refused, so its finding goes untested.
 A record that suppresses findings must be keyed on the text a finding is about; a key that names only the file silences that check for good.
+A records-only step leaves the files behind git on purpose: check for waiting files before calling the gap unsaved work.
 A release needs one review of the whole range, not the sum of its per-issue reviews.
 A removal that makes a consumer refuse a form breaks every producer of that form: sweep the producers before it lands.
 A replay sandbox must hold everything the replayed agent will reach for: the range's git history and every file its inputs cite.
@@ -129,7 +137,9 @@ A rule written from one case keeps that case's detail: reread it for a noun only
 A runner mode several callers share changes only behind a flag the new caller passes.
 A safety baseline must check what the test can change, not the bytes of files the owner's own sessions also write.
 A score that wobbles a point on unchanged input cannot drive a loop; the gaps it returns can.
+A script let out of a sandbox refuses any change to the files that let it out.
 A script let out of a sandbox starts every program by its full path, never by a bare name.
+A script standing in for a git command keeps every case that command accepts, such as already up to date.
 A second mode that needs the same context as an existing walk should call that walk, not copy it.
 A security control passes its own happy-path tests and still fails open - probe it with hostile inputs before trusting its exit code.
 A self-run consistency check passes while the scoped thing is missing entirely.
@@ -232,6 +242,7 @@ Check the login token's remaining life before promising a harness run.
 Check the login token's remaining life before promising a harness run: the harness refuses to start with under 105 minutes left, and the direct-run probe this cycle owed was refused twice.
 Check the permission allow-list before designing a mechanism out of shell commands.
 Check which read of a page is right against the page itself, not against the other read: the `.md` copy taken as truth left out a section the real page has.
+Checking a folder and then handing git its name leaves a gap: a link swapped in between wins.
 Commit by who verifies it: a revert a screenshot judge decides must only take changes a screenshot can show.
 Confirm a passing test case by grepping the test file for its name, not by the release gate's output.
 Copying a script and permitting it are two edits, and only the missing copy is loud.
@@ -267,12 +278,15 @@ Fixing a drift finding means moving mechanics INTO the shared rule, not adding t
 GPT and Gemini peer review caught things standard reviews missed.
 Generate a long report from parts with one script; never append into a file that is also its own source.
 Git accepts any unambiguous prefix of a long option, so a permission row on the full word misses the short spellings.
+Git run outside the sandbox works inside any nested repository under its own settings: refuse while one is there.
 Give a finder a neutral copy of what it judges, with no telling names or comments and the plan out of reach.
 Give a finder a neutral copy of what it judges: a fixture's name and comments state the answer, and a finder with Grep will read the plan.
 Give a sentence-break rule an abbreviation exception; any false positive a critic names is tested first.
 Give an agent role that must stay on the session model an explicit `model: inherit` line.
 Give every check Claude reads a printed answer, never a bare exit code.
 Give every check Claude reads a printed answer, never a bare exit code: a model reported a missing file's `test -e` as exit 0.
+Give every retry loop a cap on tries, and wait for the reset of the limit that was actually hit.
+Give the owner a command for another folder as two lines, the cd and the command, and name the output it must show.
 Guard the symptom, not the one syntax that shipped; and mutation-test the test's own anchors, not just the bug.
 HTML output is useless if the user only gets a file link - it opens as source in the editor.
 Hand a non-technical owner the decision as yes-or-no questions and one recommendation, not the rows.
@@ -361,6 +375,7 @@ Profile a slow suite by section before speeding it up: one fixture check can be 
 Prove a harness with the thing it will be used for, not with a trivial prompt.
 Prove a test stub takes before trusting the checks built on it; a read-only property swallows a plain assignment.
 Reach a folder outside the repo by absolute path, never by `cd`: the session's working folder moves with it.
+Read a judge's whole reply: a verdict it takes back on the next line still parses as its verdict.
 Read every fixture case before writing an "all N" bar: "all 7 deletion fixes read removed" counted a fix that hollows a feature out with a new stub.
 Read the skeptic's split lines: a refuted row often carries the real defect in a narrower claim.
 Reasoning models share their token budget between reasoning and output.
@@ -477,6 +492,7 @@ When inserting a numbered step, grep for every "step N" reference before and aft
 When merging findings, match same-file findings on their claim, not only on their dedup key.
 When older releases can receive a new call, name the answer they give and test the fix against one of them.
 When one plan step reads a file another step writes, put the writing step first and name the file.
+When prose stands in for a script, carry over the script's limits: how long it waits, how often, and when it stops.
 When releases that predate a new call can receive it, name the answer they give: a fix tested only against builds that know the call misses them.
 When reviewing ledger work, say in each agent's dispatch that the ledger's files are off limits.
 When storage is append-only, validate the whole batch before writing any of it.
@@ -502,6 +518,7 @@ XML tags in prompts are a real thing, not just hype.
 `failglob` beats `nullglob`, so a nullglob guard does not stop an empty-directory abort.
 `for i in "${!array[@]}"` is the idiomatic Bash way to iterate parallel indexed arrays.
 `gh pr list --state merged --limit 1` sorts by CREATION date, not merge date.
+`git branch -d` checks a branch against its upstream, so it deletes a pushed branch that main does not hold.
 `git worktree list` names the main copy first only when that entry holds a `.git`; test it before sending anyone there.
 `npm test -- --suites X` still runs the plugin build check: a step that edits a file under `.claude/` rebuilds `plugin/` before its after run, or every suite reads red.
 `plugin update` follows a pointer that `marketplace update` moves; one without the other is a no-op.
