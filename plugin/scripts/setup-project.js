@@ -526,7 +526,7 @@ function fillLayoutTemplate(source, project) {
 // last copy wrote that this layout no longer carries; `unchosen`, files for a
 // tool no longer chosen that the last copy wrote. Both are left in place.
 function planAgentsLayout(project, pluginRoot, agents, anyVersion, leaving) {
-  const plan = { layout: false, version: null, newer: null, manifest: null, files: [], stale: [], unchosen: [], problems: [], sideCopy: [], ignoreAdd: [], ignoreDrop: [], oldProfile: null, warnings: [],
+  const plan = { layout: false, version: null, newer: null, manifest: null, files: [], stale: [], rulesGone: [], unchosen: [], problems: [], sideCopy: [], ignoreAdd: [], ignoreDrop: [], oldProfile: null, warnings: [],
     ownFound: 0, ownSkipped: [], ownGone: [], ownStale: [], ownLeft: [], ownRecord: null };
   if (!agents || !agents.length) return plan;
   const root = path.join(pluginRoot, LAYOUT_DIR);
@@ -593,9 +593,27 @@ function planAgentsLayout(project, pluginRoot, agents, anyVersion, leaving) {
     else if (current === null) status = 'new';
     else if (last !== null && sha256Lf(current) === last.sha256) status = 'update';
     else status = 'kept';
-    plan.files.push({ rel, dest, next, status, block: entry.block === true, local: entry.local === true });
+    plan.files.push({ rel, dest, next, status, block: entry.block === true, local: entry.local === true, template: entry.template === true });
     // The permission profile issue #287 shipped, still in the settings file.
     if (dest === CODEX_SETTINGS && current !== null && /^default_permissions\s*=\s*"tk"/m.test(current.toString('utf8')) && status !== 'same') plan.oldProfile = status === 'kept' ? 'kept' : 'rewritten';
+  }
+  // A rule lets the copy's scripts run outside Codex's sandbox with no question:
+  // the one it names, and every script that one loads or starts as a program of
+  // its own. So no rule is written while any script in the copy differs from
+  // the plugin's (kept, as setup keeps any hand edit: a teammate's pull, a clone
+  // of an edited project), and a rule an earlier run wrote here goes, since
+  // setup writes that file per machine and owns it. Every script counts, not
+  // only the ones a rule reaches: which script starts which is read from no file.
+  const changedScripts = plan.files.filter(f => f.status === 'kept' && /^tk\/scripts\/.+\.(c?js|mjs|sh)$/.test(f.rel)).map(f => f.rel.slice('tk/scripts/'.length));
+  if (changedScripts.length) {
+    const shown = changedScripts.slice(0, 3).join(', ') + (changedScripts.length > 3 ? ' and ' + (changedScripts.length - 3) + ' more' : '');
+    plan.files = plan.files.filter(f => {
+      if (!f.template) return true;
+      const there = readIfFile(path.join(project, f.dest)) !== null;
+      if (there) plan.rulesGone.push(f.dest);
+      plan.problems.push(f.dest + ' (' + shown + ' in the copy here differs from the plugin\'s, and a rule would let the copy\'s scripts run outside the sandbox, so no rule is written' + (there ? ', the one here is removed,' : '') + ' and Codex asks first)');
+      return false;
+    });
   }
   for (const rel of Object.keys(oldFiles).sort()) {
     const last = oldEntry(rel);
@@ -702,6 +720,9 @@ function applyAgentsLayout(project, plan) {
     fs.writeFileSync(path.join(project, f.dest), f.next);
     written.push(f.dest);
   }
+  // A rule while a script in the copy was changed by hand (planAgentsLayout says
+  // why). The file is kept out of git, so nothing is left to commit.
+  for (const dest of plan.rulesGone) fs.rmSync(path.join(project, dest), { force: true });
   for (const dest of plan.ownGone) {
     fs.rmSync(path.join(project, dest), { force: true });
     // The entry's own folder goes with it, when nothing else is left inside.

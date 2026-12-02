@@ -2222,19 +2222,25 @@ fs.rmSync(layoutRepo, { recursive: true, force: true });
   const hash = (t) => crypto.createHash('sha256').update(t).digest('hex');
   const template = (script) => '# A route\'s rule.\nprefix_rule(\n    pattern = [{{node}}, {{script:' + script + '}}],\n    decision = "allow",\n)\n';
   const SENDS = '# The same on every machine.\nprefix_rule(\n    pattern = ["git", "push"],\n    decision = "prompt",\n    justification = "This leaves the machine, so the user decides each time.",\n)\n';
-  const ROUTE_SCRIPT = '// a route script\n';
+  const ROUTE_SCRIPT = '// a route script\nrequire(\'./shared-helper.js\');\n';
+  const HELPER = '// a helper every route script loads\n';
+  const STARTED = '// a script a route script starts as its own program\n';
   const plugin = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-layout-routes-plugin-'));
   fs.cpSync(layoutPlugin, plugin, { recursive: true });
   write(plugin, 'agents-layout/codex/rules/tk-side-copies.rules', template('sidecopy.js'));
   write(plugin, 'agents-layout/codex/rules/tk-landing.rules', template('land.js'));
   write(plugin, 'agents-layout/codex/rules/tk-sends.rules', SENDS);
   write(plugin, 'agents-layout/tk/scripts/sidecopy.js', ROUTE_SCRIPT);
+  write(plugin, 'agents-layout/tk/scripts/shared-helper.js', HELPER);
+  write(plugin, 'agents-layout/tk/scripts/started.js', STARTED);
   const mf = JSON.parse(read(plugin, 'agents-layout/tk/manifest.json'));
   mf.files['codex/rules/tk-side-copies.rules'] = { path: '.codex/rules/tk-side-copies.rules', tool: 'codex', local: true, template: true, sha256: hash(template('sidecopy.js')) };
   // The landing route's template with no landing script in the copy.
   mf.files['codex/rules/tk-landing.rules'] = { path: '.codex/rules/tk-landing.rules', tool: 'codex', local: true, template: true, sha256: hash(template('land.js')) };
   mf.files['codex/rules/tk-sends.rules'] = { path: '.codex/rules/tk-sends.rules', tool: 'codex', sha256: hash(SENDS) };
   mf.files['tk/scripts/sidecopy.js'] = { path: '.agents/tk/scripts/sidecopy.js', tool: 'all', sha256: hash(ROUTE_SCRIPT) };
+  mf.files['tk/scripts/shared-helper.js'] = { path: '.agents/tk/scripts/shared-helper.js', tool: 'all', sha256: hash(HELPER) };
+  mf.files['tk/scripts/started.js'] = { path: '.agents/tk/scripts/started.js', tool: 'all', sha256: hash(STARTED) };
   write(plugin, 'agents-layout/tk/manifest.json', JSON.stringify(mf, null, 2) + '\n');
   const ignoredByGit = (root, rel) => spawnSync('git', ['check-ignore', '-q', rel], { cwd: root }).status;
 
@@ -2256,6 +2262,41 @@ fs.rmSync(layoutRepo, { recursive: true, force: true });
     readOr(project, '.codex/rules/tk-sends.rules') === SENDS && ignoredByGit(project, '.codex/rules/tk-sends.rules') === 1
       && !(readOr(project, '.gitignore') || '').split(/\r?\n/).includes('/.codex/rules/tk-sends.rules'),
     'text ' + JSON.stringify((readOr(project, '.codex/rules/tk-sends.rules') || '').slice(0, 80)) + ' ignored ' + ignoredByGit(project, '.codex/rules/tk-sends.rules'));
+  // A route script changed by hand here (a teammate's pull, a clone of an
+  // edited project) gets no rule, since the rule would let the changed copy
+  // run outside the sandbox with no question; the one an earlier run wrote
+  // here goes (the v8.1.0 release review). The plugin's copy back, it returns.
+  write(project, '.agents/tk/scripts/sidecopy.js', '// changed by hand\n');
+  const changed = run(project, plugin);
+  const ruleAfterChange = exists(project, '.codex/rules/tk-side-copies.rules');
+  write(project, '.agents/tk/scripts/sidecopy.js', ROUTE_SCRIPT);
+  const restored = run(project, plugin);
+  check('release review: setup writes no rule for a route script changed by hand, and removes the one already here',
+    changed.status === 0 && !ruleAfterChange && /not copied:[^\n]*\.codex\/rules\/tk-side-copies\.rules[^\n]*sidecopy\.js[^\n]*differs/.test(changed.out)
+      && read(project, '.agents/tk/scripts/sidecopy.js') === ROUTE_SCRIPT && restored.status === 0 && exists(project, '.codex/rules/tk-side-copies.rules'),
+    'rule after change ' + ruleAfterChange + ' | ' + changed.out.slice(-400));
+  // A script the route script loads runs outside the sandbox too, so a hand
+  // change to it keeps the rule out the same way (the release review, round 2).
+  write(project, '.agents/tk/scripts/shared-helper.js', '// a helper changed by hand\n');
+  const helperChanged = run(project, plugin);
+  const ruleAfterHelper = exists(project, '.codex/rules/tk-side-copies.rules');
+  write(project, '.agents/tk/scripts/shared-helper.js', HELPER);
+  const helperRestored = run(project, plugin);
+  check('release review: setup writes no rule when a script the route script loads was changed by hand',
+    helperChanged.status === 0 && !ruleAfterHelper && /not copied:[^\n]*\.codex\/rules\/tk-side-copies\.rules[^\n]*shared-helper\.js[^\n]*differs/.test(helperChanged.out)
+      && helperRestored.status === 0 && exists(project, '.codex/rules/tk-side-copies.rules'),
+    'rule after helper change ' + ruleAfterHelper + ' | ' + helperChanged.out.slice(-400));
+  // Any script in the copy, too: a route script can start another as its own
+  // program, which no reading of its code finds (the release review, round 3).
+  write(project, '.agents/tk/scripts/started.js', '// started, and changed by hand\n');
+  const startedChanged = run(project, plugin);
+  const ruleAfterStarted = exists(project, '.codex/rules/tk-side-copies.rules');
+  write(project, '.agents/tk/scripts/started.js', STARTED);
+  const startedRestored = run(project, plugin);
+  check('release review: setup writes no rule while any script in the copy was changed by hand',
+    startedChanged.status === 0 && !ruleAfterStarted && /not copied:[^\n]*\.codex\/rules\/tk-side-copies\.rules[^\n]*started\.js[^\n]*differs/.test(startedChanged.out)
+      && startedRestored.status === 0 && exists(project, '.codex/rules/tk-side-copies.rules'),
+    'rule after started change ' + ruleAfterStarted + ' | ' + startedChanged.out.slice(-400));
   // A side copy gets the plain rules file and neither per-machine one.
   commitAll(project, 'set up');
   const side = path.join(os.tmpdir(), 'setup-routes-side-' + process.pid);
