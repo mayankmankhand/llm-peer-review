@@ -646,3 +646,7 @@
 - **Git run outside the sandbox works inside any nested repository under its own settings: refuse while one is there.**
 - **A guard over the scripts a rule trusts covers the whole copy: one script starts another as its own program.**
 - **A receipt's pattern is read as a JavaScript pattern: `(?i)` is refused, so its finding goes untested.**
+
+## Issue 325 (v8.1.1, Codex support made safe to rely on)
+
+- **After changing a command's arguments, rerun every caller that throws its output away: its failure is silent.**
