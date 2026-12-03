@@ -2537,6 +2537,75 @@ fs.rmSync(layoutRepo, { recursive: true, force: true });
   }
 }
 {
+  // Issue #325, Step 6: setup never writes through a link or outside the
+  // project. A linked AGENTS.md (a common way to share one file with
+  // CLAUDE.md) gets no block, and a copy file reached through a linked folder
+  // is not written, each named in the report; a migration never deletes or
+  // backs up a path from an old record that leaves the project; a failed hook
+  // write does not end the run before its report and its recorded state; and a
+  // command of the project's own in a subfolder of .claude/commands/ gets its
+  // Codex entry (issue 317).
+  const made = [];
+  const fresh = (prefix) => { const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix))); made.push(d); initRepo(d); write(d, 'README.md', '# app\n'); return d; };
+  try {
+    const p1 = fresh('setup-325-linked-agents-');
+    write(p1, 'CLAUDE.md', '# Our notes\n');
+    fs.symlinkSync('CLAUDE.md', path.join(p1, 'AGENTS.md'));
+    commitAll(p1, 'init');
+    const r1 = run(p1, layoutPlugin, ['--agents', 'codex']);
+    check('325: a linked AGENTS file is never written through',
+      r1.status === 0 && fs.lstatSync(path.join(p1, 'AGENTS.md')).isSymbolicLink() && read(p1, 'CLAUDE.md') === '# Our notes\n'
+        && /AGENTS\.md[^\n]*link[^\n]*file of its own/.test(r1.out),
+      'status ' + r1.status + ' CLAUDE.md ' + JSON.stringify(read(p1, 'CLAUDE.md').slice(0, 80)) + ' | ' + r1.out.split('\n').filter(l => /AGENTS|link/.test(l)).join(' / ').slice(0, 300));
+
+    const p2 = fresh('setup-325-linked-codex-');
+    const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'setup-325-outside-')));
+    made.push(outside);
+    fs.symlinkSync(outside, path.join(p2, '.codex'));
+    commitAll(p2, 'init');
+    const r2 = run(p2, layoutPlugin, ['--agents', 'codex']);
+    check('325: a copy file reached through a linked folder is refused',
+      r2.status === 0 && fs.readdirSync(outside).length === 0 && /\.codex[^\n]*link/.test(r2.out),
+      'status ' + r2.status + ' outside holds ' + JSON.stringify(fs.readdirSync(outside)) + ' | ' + r2.out.split('\n').filter(l => /codex|link/.test(l)).join(' / ').slice(0, 300));
+
+    const repo = makeCopyInstall(true);
+    made.push(repo);
+    const victimName = 'setup-325-victim-' + process.pid + '.txt';
+    const victim = path.join(path.dirname(repo), victimName);
+    fs.writeFileSync(victim, 'not the toolkit\'s\n');
+    made.push(victim);
+    const mf = JSON.parse(read(repo, '.claude/.toolkit-manifest.json'));
+    mf.files['../' + victimName] = sha(path.dirname(repo), victimName);
+    write(repo, '.claude/.toolkit-manifest.json', JSON.stringify(mf, null, 2) + '\n');
+    commitAll(repo, 'copy install');
+    const r3 = run(repo, pluginRoot, ['--force']);
+    const copies = fileList(repo).filter(rel => rel.endsWith(victimName));
+    check('325: a migration never deletes or backs up outside the project',
+      fs.existsSync(victim) && fs.readFileSync(victim, 'utf8') === 'not the toolkit\'s\n' && copies.length === 0,
+      'status ' + r3.status + ' victim there ' + fs.existsSync(victim) + ' copies ' + JSON.stringify(copies) + ' | ' + r3.out.slice(-300));
+
+    const p4 = fresh('setup-325-hook-fails-');
+    commitAll(p4, 'init');
+    fs.rmSync(path.join(p4, '.git', 'hooks'), { recursive: true, force: true });
+    fs.writeFileSync(path.join(p4, '.git', 'hooks'), 'not a folder\n');
+    const r4 = run(p4, layoutPlugin, ['--agents', 'codex', '--git-hook']);
+    check('325: a failed hook write still ends with the report and the recorded state',
+      r4.status === 0 && /Done\./.test(r4.out) && exists(p4, '.claude/.toolkit-state.json') && /pre-push hook[^\n]*could not be written/.test(r4.out),
+      'status ' + r4.status + ' state ' + exists(p4, '.claude/.toolkit-state.json') + ' | ' + r4.out.slice(-400));
+
+    const p5 = fresh('setup-325-subfolder-');
+    write(p5, '.claude/commands/team/report.md', '---\ndescription: Build the team report\n---\n\nBuild it.\n');
+    commitAll(p5, 'init');
+    const r5 = run(p5, layoutPlugin, ['--agents', 'codex']);
+    const pointer = readOr(p5, '.agents/skills/report/SKILL.md') || '';
+    check("325: a command of the project's own in a subfolder gets an entry",
+      r5.status === 0 && pointer.includes('description: "Build the team report"') && pointer.includes('`.claude/commands/team/report.md`'),
+      'status ' + r5.status + ' pointer ' + JSON.stringify(pointer.slice(0, 160)));
+  } finally {
+    for (const d of made) fs.rmSync(d, { recursive: true, force: true });
+  }
+}
+{
   // Issue #314: two of Codex's limits that fail without a word. Codex stops
   // reading project instructions at project_doc_max_bytes, 32 KiB by default
   // (its AGENTS.md page), and gives its list of skills 8,000 characters when it

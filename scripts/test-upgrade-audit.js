@@ -2324,6 +2324,18 @@ if (OWN('7')) {
     'status ' + s325.status + ' still there: ' + left.join(', ') + ' | ' + s325.stderr.slice(-600));
 }
 {
+  // Issue #325, Step 6: the upgrade never writes through a link, as setup does
+  // not: a linked AGENTS.md gets no block and keeps what it points at as it was.
+  const proj = path.join(TMP, 'stamp-325-linked');
+  write(proj, '.claude/.toolkit-state.json', JSON.stringify({ version: '7.0.0', auditedVersion: '7.0.0', path: 'plugin', agents: ['codex'] }));
+  write(proj, 'CLAUDE.md', '# Our notes\n');
+  fs.symlinkSync('CLAUDE.md', path.join(proj, 'AGENTS.md'));
+  const sl = spawnSync('node', stampWithRows([SCRIPT, '--project', proj, '--plugin-root', PLUGIN, '--stamp']), { encoding: 'utf8' });
+  check('325: the upgrade never writes through a linked file',
+    sl.status === 0 && fs.lstatSync(path.join(proj, 'AGENTS.md')).isSymbolicLink() && read(path.join(proj, 'CLAUDE.md')) === '# Our notes\n' && /AGENTS\.md[^\n]*link/.test(sl.stderr),
+    'status ' + sl.status + ' CLAUDE.md ' + JSON.stringify(read(path.join(proj, 'CLAUDE.md')).slice(0, 80)) + ' | ' + sl.stderr.split('\n').filter(l => /AGENTS|link/.test(l)).join(' / ').slice(0, 300));
+}
+{
   // Issue #325: the upgrade writes the rules Codex keeps the way setup does,
   // naming four fixed words (node, the plugin's own copy of the script,
   // `--project`, this project), and drops the rules as v8.1.0 wrote them, which

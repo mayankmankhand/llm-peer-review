@@ -463,6 +463,17 @@ function ownEntries(project, manifest, agents, going) {
   // A skill first: where an own command has the name of an own skill, the skill's file is the one pointed at.
   for (const d of list('.claude/skills')) if (d.isDirectory()) entry(d.name, '.claude/skills/' + d.name + '/SKILL.md');
   for (const d of list('.claude/commands')) if (d.isFile() && d.name.endsWith('.md')) entry(d.name.slice(0, -3), '.claude/commands/' + d.name);
+  // A command in a subfolder of .claude/commands/ (issue #325, from #317):
+  // Claude Code names it by its file name and shows the subfolder in its
+  // description, so its entry here takes the file name too, after the ones at
+  // the top. A folder reached through a link is not walked.
+  const walkCommands = (rel, depth) => {
+    for (const d of list(rel)) {
+      if (d.isDirectory() && depth < 4) walkCommands(rel + '/' + d.name, depth + 1);
+      else if (d.isFile() && d.name.endsWith('.md')) entry(d.name.slice(0, -3), rel + '/' + d.name);
+    }
+  };
+  for (const d of list('.claude/commands')) if (d.isDirectory()) walkCommands('.claude/commands/' + d.name, 1);
   if (agents.includes('codex')) {
     for (const d of list('.claude/agents')) {
       if (!d.isFile() || !d.name.endsWith('.md')) continue;
@@ -500,6 +511,25 @@ function sha256Lf(buf) {
 // no drive, and no empty, `.` or `..` part.
 function safeLayoutPath(rel) {
   return typeof rel === 'string' && rel !== '' && !rel.startsWith('/') && !/\\|^[A-Za-z]:/.test(rel) && rel.split('/').every(s => s !== '' && s !== '.' && s !== '..');
+}
+// Why `rel`, a path of the project, cannot be written or deleted from here
+// (issue #325), or null when it can: it does not stay inside the project by its
+// text, or a folder on the way to it is a link, which would carry the write or
+// the delete somewhere else. With `self`, the path itself being a link counts
+// too, since a write through it lands where it points; a delete of a link
+// removes the link only, so a delete passes self false. A part that does not
+// exist yet ends the walk: nothing past it can be a link.
+function linkedPart(project, rel, self) {
+  if (!safeLayoutPath(rel)) return rel + ' is not a path inside the project';
+  const parts = rel.split('/');
+  let at = project;
+  for (let i = 0; i < parts.length; i++) {
+    at = path.join(at, parts[i]);
+    let st = null;
+    try { st = fs.lstatSync(at); } catch (e) { return null; }
+    if (st.isSymbolicLink() && (self || i < parts.length - 1)) return parts.slice(0, i + 1).join('/') + ' is a link';
+  }
+  return null;
 }
 // The toolkit block in a file's text, [start, end) from its begin marker to the
 // end of its end marker, or null when the text holds no whole block.
@@ -581,7 +611,12 @@ const MACHINE_RULES = ['checkpoint', 'host-reads', 'side-copies', 'landing'].map
 function dropMachineRules(project, plan, why, only) {
   for (const dest of only || MACHINE_RULES) {
     if (plan.rulesGone.some(g => g.dest === dest)) continue;
-    if (readIfFile(path.join(project, dest)) !== null) plan.rulesGone.push({ dest, why });
+    if (readIfFile(path.join(project, dest)) === null) continue;
+    // Never a delete through a linked folder (issue #325): it would land
+    // outside the project. The rule stays, and the report says why.
+    const linked = linkedPart(project, dest, false);
+    if (linked) { if (!plan.linked.some(l => l.dest === dest)) plan.linked.push({ dest, why: linked, block: false }); continue; }
+    plan.rulesGone.push({ dest, why });
   }
 }
 // What copying the plugin's layout would do for the chosen tools:
@@ -596,7 +631,7 @@ function dropMachineRules(project, plan, why, only) {
 // last copy wrote that this layout no longer carries; `unchosen`, files for a
 // tool no longer chosen that the last copy wrote. Both are left in place.
 function planAgentsLayout(project, pluginRoot, agents, anyVersion, leaving) {
-  const plan = { layout: false, version: null, newer: null, manifest: null, files: [], stale: [], rulesGone: [], unchosen: [], problems: [], sideCopy: [], ignoreAdd: [], ignoreDrop: [], oldProfile: null, warnings: [],
+  const plan = { layout: false, version: null, newer: null, manifest: null, files: [], stale: [], rulesGone: [], linked: [], manifestLinked: null, unchosen: [], problems: [], sideCopy: [], ignoreAdd: [], ignoreDrop: [], oldProfile: null, warnings: [],
     ownFound: 0, ownSkipped: [], ownGone: [], ownStale: [], ownLeft: [], ownRecord: null };
   // Codex no longer chosen (another tool, or none): a rule an earlier run wrote
   // here would still let a script out of its sandbox (issue #325).
@@ -644,6 +679,10 @@ function planAgentsLayout(project, pluginRoot, agents, anyVersion, leaving) {
       continue;
     }
     if (entry.local === true && dotGit !== null && dotGit.isFile()) { plan.sideCopy.push(dest); continue; }
+    // Never written through a link (issue #325): a linked AGENTS.md (shared with
+    // CLAUDE.md, say) or a linked .codex folder would carry the write elsewhere.
+    const linked = linkedPart(project, dest, true);
+    if (linked) { plan.linked.push({ dest, why: linked, block: entry.block === true }); continue; }
     const source = readIfFile(path.join(root, rel));
     if (source === null) { plan.problems.push(rel + ' (missing from the plugin\'s layout)'); continue; }
     let next = source;
@@ -717,6 +756,8 @@ function planAgentsLayout(project, pluginRoot, agents, anyVersion, leaving) {
     const toolkitDests = new Set(plan.files.map(f => f.dest));
     const next = {};
     for (const e of found.entries) {
+      const linkedHere = linkedPart(project, e.dest, true);
+      if (linkedHere) { plan.linked.push({ dest: e.dest, why: linkedHere, block: false }); if (lastOf(e.dest) !== null) next[e.dest] = lastOf(e.dest); continue; }
       const current = readIfFile(path.join(project, e.dest));
       const bytes = Buffer.from(e.text, 'utf8');
       const last = lastOf(e.dest);
@@ -748,6 +789,10 @@ function planAgentsLayout(project, pluginRoot, agents, anyVersion, leaving) {
     const text = Buffer.from(JSON.stringify({ note: OWN_POINTERS_NOTE, pointers: Object.fromEntries(Object.keys(next).sort().map(k => [k, next[k]])) }, null, 2) + '\n', 'utf8');
     const have = readIfFile(path.join(project, OWN_POINTERS));
     if ((Object.keys(next).length || have !== null) && (have === null || !have.equals(text))) plan.ownRecord = text;
+    // A pointer that goes, through a linked folder, would be deleted outside.
+    plan.ownGone = plan.ownGone.filter(dest => { const l = linkedPart(project, dest, false); if (l) plan.linked.push({ dest, why: l, block: false }); return !l; });
+    const recordLinked = plan.ownRecord !== null ? linkedPart(project, OWN_POINTERS, true) : null;
+    if (recordLinked) { plan.linked.push({ dest: OWN_POINTERS, why: recordLinked, block: false }); plan.ownRecord = null; }
   }
   if (agents.includes('codex')) {
     // What the project will hold once this plan is applied: a file the plan
@@ -783,11 +828,17 @@ function planAgentsLayout(project, pluginRoot, agents, anyVersion, leaving) {
   // unless it was edited here and is kept as it is.
   const localHere = plan.files.filter(f => f.local && f.status !== 'kept').map(f => f.dest);
   const wasLocal = plan.files.filter(f => !f.local && f.status !== 'kept' && isJsonObject(oldFiles[f.rel]) && oldFiles[f.rel].local === true).map(f => f.dest);
-  if ((localHere.length || wasLocal.length) && dotGit !== null) {
+  if ((localHere.length || wasLocal.length) && dotGit !== null && linkedPart(project, '.gitignore', true)) plan.linked.push({ dest: '.gitignore', why: linkedPart(project, '.gitignore', true), block: false });
+  else if ((localHere.length || wasLocal.length) && dotGit !== null) {
     const ignore = readIfFile(path.join(project, '.gitignore'));
     const lines = ignore === null ? [] : ignore.toString('utf8').split(/\r?\n/).map(l => l.trim());
     plan.ignoreAdd = localHere.filter(d => !lines.includes('/' + d) && !lines.includes(d)).map(d => '/' + d);
     plan.ignoreDrop = wasLocal.map(d => '/' + d).filter(l => lines.includes(l));
+  }
+  // The copy's own record of what it wrote, never written through a link.
+  if (plan.layout) {
+    plan.manifestLinked = linkedPart(project, PROJECT_LAYOUT_MANIFEST, true);
+    if (plan.manifestLinked) plan.linked.push({ dest: PROJECT_LAYOUT_MANIFEST, why: plan.manifestLinked, block: false });
   }
   return plan;
 }
@@ -802,6 +853,8 @@ function applyAgentsLayout(project, plan) {
   if (plan.newer) return written;
   for (const f of plan.files) {
     if (f.status !== 'new' && f.status !== 'update') continue;
+    // Checked again at the write: the plan named every link it saw (issue #325).
+    if (linkedPart(project, f.dest, true)) continue;
     fs.mkdirSync(path.dirname(path.join(project, f.dest)), { recursive: true });
     fs.writeFileSync(path.join(project, f.dest), f.next);
     written.push(f.dest);
@@ -817,7 +870,7 @@ function applyAgentsLayout(project, plan) {
     fs.writeFileSync(path.join(project, OWN_POINTERS), plan.ownRecord);
     written.push(OWN_POINTERS);
   }
-  if (plan.layout) {
+  if (plan.layout && !plan.manifestLinked) {
     const abs = path.join(project, PROJECT_LAYOUT_MANIFEST);
     const current = readIfFile(abs);
     if (current === null || !current.equals(plan.manifest)) {
@@ -906,6 +959,12 @@ function agentsLayoutReport(plan, agents, recorded, done) {
     const ownKept = own.filter(f => f.status === 'kept').map(f => f.dest).concat(plan.ownLeft);
     if (ownKept.length) lines.push('      kept as they are, edited here or not written by setup: ' + ownKept.join(', '));
     for (const why of [...new Set(plan.ownSkipped.map(x => x.why))]) lines.push('      skipped, ' + why + ': ' + plan.ownSkipped.filter(x => x.why === why).map(x => x.source).join(', '));
+  }
+  // Each link the copy would have written through, by reason (issue #325).
+  for (const why of [...new Set(plan.linked.map(l => l.why))]) {
+    const these = plan.linked.filter(l => l.why === why);
+    lines.push('    not written, ' + why + ': ' + these.map(l => l.dest).join(', ')
+      + (these.some(l => l.block) ? ' (a linked file gets no toolkit block: make ' + these.filter(l => l.block).map(l => l.dest).join(' and ') + ' a file of its own, then run this again)' : ' (make it a plain file or folder of this project, then run this again)'));
   }
   if (plan.problems.length) lines.push('    not copied: ' + plan.problems.join(', '));
   for (const warning of plan.warnings) lines.push('    warning: ' + warning + '.');
