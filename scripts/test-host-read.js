@@ -226,6 +226,50 @@ console.log('\nthe host-read script');
     [fetched, branch, program, uploadPack, hooked].map(show).join(' / '));
 }
 
+// Issue #325: fetch takes a plain branch name, and never moves a branch this
+// machine has: it fetches into origin's copy, and makes the local branch only
+// when there is none. HEAD and a full ref name are refused.
+{
+  const origin = path.join(tmpDir('host-read-origin-'), 'origin.git');
+  const root = makeProject(null);
+  git(root, ['clone', '-q', '--bare', root, origin]);
+  git(root, ['remote', 'add', 'origin', origin]);
+  const start = git(root, ['rev-parse', 'HEAD']).out;
+  git(root, ['branch', 'feature', start]);
+  const other = path.join(tmpDir('host-read-other-'), 'clone');
+  git(path.dirname(other), ['clone', '-q', origin, 'clone']);
+  for (const [k, v] of [['user.name', 'Test'], ['user.email', 'test@example.com'], ['commit.gpgsign', 'false']]) git(other, ['config', k, v]);
+  write(other, 'a.txt', 'made elsewhere\n');
+  git(other, ['commit', '-q', '-am', 'made elsewhere']);
+  git(other, ['push', '-q', 'origin', 'HEAD:feature']);
+  git(other, ['push', '-q', 'origin', 'HEAD:fresh']);
+  const tip = git(other, ['rev-parse', 'HEAD']).out;
+  const kept = run(root, ['fetch', 'feature']);
+  const made = run(root, ['fetch', 'fresh']);
+  const odd = [run(root, ['fetch', 'HEAD']), run(root, ['fetch', 'refs/heads/main'])];
+  check('325: fetch takes a plain branch name and never moves a branch this machine has',
+    kept.status === 0 && git(root, ['rev-parse', 'feature']).out === start && git(root, ['rev-parse', 'refs/remotes/origin/feature']).out === tip
+      && made.status === 0 && git(root, ['rev-parse', 'fresh']).out === tip
+      && odd.every(x => refused(x)) && git(root, ['show-ref', '--verify', '--quiet', 'refs/heads/HEAD']).status !== 0,
+    [kept, made].concat(odd).map(show).join(' / ') + ' feature ' + git(root, ['rev-parse', 'feature']).out);
+}
+
+// Issue #325 (and #317): `audit toolkit` scans the toolkit copy's own packages,
+// .agents/tk/scripts/package.json and its lock, a second fixed target; any other
+// word after audit is refused.
+{
+  const root = makeProject(GITHUB);
+  write(root, '.agents/tk/scripts/package.json', '{"name":"tk-scripts","version":"8.1.1","dependencies":{"toolkit-dep":"1.0.0"}}\n');
+  write(root, '.agents/tk/scripts/package-lock.json', '{"name":"tk-scripts","lockfileVersion":3,"packages":{}}\n');
+  forget();
+  const got = run(root, ['audit', 'toolkit']);
+  const c = calls()[0] || { pkg: null, cwd: '' };
+  const other = run(root, ['audit', 'elsewhere']);
+  check("325: audit scans the toolkit copy's own packages as a second fixed target",
+    got.status === 0 && typeof c.pkg === 'string' && c.pkg.includes('toolkit-dep') && !c.pkg.includes('moment') && !c.cwd.startsWith(root) && refused(other),
+    show(got) + ' / ' + JSON.stringify({ pkg: c.pkg, cwd: c.cwd }) + ' / ' + show(other));
+}
+
 // 6 and 7. audit: npm runs on copies of the two package files, in a fresh
 //    folder under the home folder, and never in the project.
 {

@@ -248,12 +248,16 @@ function main() {
   // Git by its full path (see findProgram), looked up at its first use, so
   // `where`, which starts nothing, never needs it.
   let gitProgram;
-  const start = (args) => {
+  const findGit = () => {
     if (gitProgram === undefined) gitProgram = findProgram('git', ENV);
     if (gitProgram === null) refuse('no git program was found on the search path, outside the project and the temp folder, so nothing was changed');
-    return spawnSync(gitProgram, there.concat(args), { cwd: work, env: ENV, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
+    return gitProgram;
   };
-  const git = (args) => start(QUIET.concat(args));
+  const start = (args) => spawnSync(findGit(), there.concat(args), { cwd: work, env: ENV, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
+  // The fixed tree every git call of a save or an undo reads attributes from
+  // (issue #325), set below once the folder is known.
+  let attrSource = [];
+  const git = (args) => start(QUIET.concat(attrSource, args));
   // A question about the project as it really is, asked without the two
   // switches above: with them, git would name /dev/null as the hooks folder.
   const ask = (args) => start(args);
@@ -321,9 +325,35 @@ function main() {
     at = k.place(gitDir, copy);
   }
   const place = sideFolder === null ? 'the project' : 'the side copy';
+  const whatToAsk = action === 'save' ? 'save this checkpoint' : 'undo this checkpoint';
+  // A merge, cherry-pick, revert or rebase stopped in this folder (issue #325):
+  // a save would replace its conflict stages, and an undo would work against a
+  // half-made state, so nothing is done until the user finishes or stops it.
+  for (const [name, what] of [['MERGE_HEAD', 'merge'], ['CHERRY_PICK_HEAD', 'cherry-pick'], ['REVERT_HEAD', 'revert'], ['rebase-merge', 'rebase'], ['rebase-apply', 'rebase']]) {
+    const p = ask(['rev-parse', '--git-path', name]);
+    if (p.status === 0 && out(p) && fs.existsSync(path.resolve(work, out(p)))) refuse('a ' + what + ' is stopped in ' + place + ', and this would change it: ask the user to finish or stop the ' + what + ' first, then to ' + whatToAsk);
+  }
+  // Git settings included from a file inside the project, which the agent can
+  // write (issue #325): a setting there could name a program git starts.
+  k.refuseProjectSettings(there, work, gitDirs, whatToAsk);
+  // Every git call from here on, this script's and the shared module's, reads
+  // attributes from one fixed tree, this folder's last checkpoint (the empty
+  // tree before the first), and never from the working folder (issue #325). So
+  // a .gitattributes line written after the checks below cannot reach the
+  // save, the undo, or a diff they start: the checks and git read the same
+  // attributes. That needs git 2.40 or later (git --attr-source).
+  const version = /git version (\d+)\.(\d+)/.exec(out(ask(['version'])));
+  if (!version || Number(version[1]) < 2 || (Number(version[1]) === 2 && Number(version[2]) < 40)) {
+    refuse('this git is older than 2.40, which cannot read attributes from a fixed tree (git --attr-source), so a filter named after the checks could still run: ask the user to ' + whatToAsk);
+  }
+  const headTree = ask(['rev-parse', '--verify', '-q', 'HEAD^{tree}']);
+  const fixedTree = headTree.status === 0 ? out(headTree) : out(ask(['hash-object', '-t', 'tree', '/dev/null']));
+  if (!/^[0-9a-f]{40,64}$/.test(fixedTree)) gitFailed('git could not name the tree to read attributes from, so nothing was changed', headTree);
+  attrSource = ['--attr-source=' + fixedTree];
+  k.fixAttributes(fixedTree);
   // The files of an earlier landing, pull or undo in this folder must be in
   // place before anything more is saved or undone here (#318, #320).
-  k.settlePending(at, action === 'save' ? 'save this checkpoint' : 'undo this checkpoint');
+  k.settlePending(at, whatToAsk);
 
   // A path as the user wrote it, held to the project or the side copy, by the
   // shared module's check: its name from that folder's top, with forward
@@ -348,14 +378,27 @@ function main() {
     }
   }
 
+  // The names a git listing gives, read as bytes (issue #325). Refused when one
+  // is not valid UTF-8: every check here hands git the name decoded, and a byte
+  // that does not decode turns it into another name, whose attributes git would
+  // look up instead, while git itself stages the real file.
+  function namesOf(args, what) {
+    const r = spawnSync(findGit(), there.concat(QUIET, attrSource, args), { cwd: work, env: ENV, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
+    if (r.status !== 0) gitFailed(what, { stderr: String(r.stderr || '') });
+    const names = [];
+    let from = 0;
+    for (let i = 0; i < r.stdout.length; i++) if (r.stdout[i] === 0) { names.push(r.stdout.subarray(from, i)); from = i + 1; }
+    if (from < r.stdout.length) names.push(r.stdout.subarray(from));
+    const bad = names.filter(b => !Buffer.from(b.toString('utf8'), 'utf8').equals(b));
+    if (bad.length) refuse(bad.length + ' file name' + (bad.length > 1 ? 's' : '') + ' in ' + place + ' (' + JSON.stringify(bad[0].toString('utf8')) + (bad.length > 1 ? ' and more' : '') + ') are not valid UTF-8, so git would hand the checks another name: rename ' + (bad.length > 1 ? 'them' : 'it') + ', or ask the user to ' + whatToAsk);
+    return names.map(b => b.toString('utf8')).filter(Boolean);
+  }
   // Every file git keeps in this folder, for its content filter only: a commit
   // or a revert rereads any kept file whose time changed (the agent can touch
   // one) and passes it through that filter, so a filter named by an attributes
   // file never saved in git is refused before either runs. Listing reads nothing.
   function refuseFolderFilters() {
-    const kept = git(['ls-files', '-z']);
-    if (kept.status !== 0) gitFailed('git could not list the files it keeps, so nothing was changed', kept);
-    refuseDrivers((kept.stdout || '').split('\0').filter(Boolean), ['filter']);
+    refuseDrivers(namesOf(['ls-files', '-z'], 'git could not list the files it keeps, so nothing was changed'), ['filter']);
   }
 
   if (action === 'save') {
@@ -373,21 +416,34 @@ function main() {
     if (message === '' || message.includes('\0')) refuse('the message file holds no message');
     // Every file the paths cover, a folder's files included: the ones git
     // already knows and the new ones it does not ignore.
-    const covered = git(['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--'].concat(paths));
-    if (covered.status !== 0) gitFailed('git could not list the paths, so nothing was saved', covered);
+    const covered = namesOf(['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--'].concat(paths), 'git could not list the paths, so nothing was saved');
     // A folder holding a repository of its own, listed with a slash at the end:
     // staging would keep it as a link that git checks by starting git inside
     // it, under settings the agent can write (the shared module's refuseNested
     // refuses every step once one is kept).
-    const repos = (covered.stdout || '').split('\0').filter(e => e.endsWith('/'));
+    const repos = covered.filter(e => e.endsWith('/'));
     if (repos.length) refuse(repos.slice(0, 3).join(', ') + ' holds a repository of its own, which a save would keep as a link that git then checks by starting git inside it, outside Codex\'s sandbox: ask the user to save this checkpoint');
-    refuseDrivers((covered.stdout || '').split('\0').filter(Boolean));
+    refuseDrivers(covered);
     refuseFolderFilters();
     const add = git(['add', '-A', '--'].concat(paths));
     if (add.status !== 0) {
       // Nothing half staged: the paths go back to what the last checkpoint holds.
       git(['reset', '-q', '--'].concat(paths));
       gitFailed('git could not stage the paths, so nothing was saved', add);
+    }
+    // A folder that became a repository of its own after the listing above (a
+    // program left running inside the sandbox can make one in that moment) is
+    // now staged as a link to it, which the commit and every later git call
+    // would check by starting git inside it (issue #325). Its entry is taken
+    // out of git's record without reading the folder, the rest go back to the
+    // last checkpoint, and the save is refused.
+    const stagedNow = git(['ls-files', '-s', '-z', '--'].concat(paths));
+    const links = (stagedNow.stdout || '').split('\0').filter(e => e.startsWith('160000 ')).map(e => e.slice(e.indexOf('\t') + 1));
+    if (stagedNow.status !== 0 || links.length) {
+      if (links.length) git(['update-index', '--force-remove', '--'].concat(links));
+      git(['reset', '-q', '--'].concat(paths));
+      if (stagedNow.status !== 0) gitFailed('git could not list what it staged, so nothing was saved', stagedNow);
+      refuse(links.slice(0, 3).join(', ') + ' holds a repository of its own, made after the check, which a save would keep as a link that git then checks by starting git inside it, outside Codex\'s sandbox; it was unstaged and nothing was saved: ask the user to save this checkpoint');
     }
     const commit = git(['commit', '-q', '--only', '-m', message, '--'].concat(paths));
     if (commit.status !== 0) {
@@ -407,9 +463,11 @@ function main() {
   if (resolved.status !== 0) refuse('no commit ' + given + ' in this project');
   const commit = out(resolved);
   if (git(['merge-base', '--is-ancestor', commit, 'HEAD']).status !== 0) refuse('commit ' + given + ' is not on this branch');
-  const changed = git(['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', '--root', commit]);
-  if (changed.status !== 0) gitFailed('git could not read commit ' + given, changed);
-  const names = (changed.stdout || '').split('\0').filter(Boolean);
+  // A merge checkpoint lists no changed file to the checks below, which would
+  // let its undo past them (issue #325), so it is not undone from here.
+  const parentsOf = out(git(['rev-list', '--parents', '-n', '1', commit])).split(' ').filter(Boolean);
+  if (parentsOf.length > 2) refuse('commit ' + given + ' is a merge, which is not undone from here (the checks cannot list what a merge changed): ask the user to undo it');
+  const names = namesOf(['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', '--root', commit], 'git could not read commit ' + given);
   // In the main folder, the files under .agents/ and .codex/ are the toolkit's
   // scripts and Codex's rules, which the rules trust: undoing a change to one
   // would put an older script or rule back in its place.

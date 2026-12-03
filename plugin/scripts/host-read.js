@@ -27,6 +27,8 @@
 //   ... host-read.js merged           the merge commit of the most recently merged pull request
 //   ... host-read.js fetch [<branch>] git fetch origin, or one branch of it
 //   ... host-read.js audit            npm audit --json for this project's lock file
+//   ... host-read.js audit toolkit    the same for the toolkit copy's own packages,
+//                                     .agents/tk/scripts/ (issue #325, from #317)
 //
 // Each prints what the matching `gh`, `glab`, `git fetch` or `npm audit --json`
 // call prints. The host is read from the `origin` remote, as the host table
@@ -51,7 +53,12 @@
 //   * fetch talks only to `origin`, refuses a remote whose address would run a
 //     program (a transport such as ext::, an upload-pack program named in the
 //     settings, an address that starts with a dash), and starts git with hooks,
-//     the file-system monitor and those transports switched off.
+//     the file-system monitor and those transports switched off. It takes a
+//     plain branch name (not HEAD, not a full ref name), fetches it into
+//     origin's copy only, and makes the local branch of that name only when
+//     there is none, so a branch this machine has never moves (issue #325).
+//   * A read or a fetch refuses while git's settings include a settings file
+//     inside the project, which an agent inside the sandbox can write (#325).
 //   * audit never runs npm in the project. It copies package.json and the lock
 //     file, each a plain file of this project and never a link, into a fresh
 //     folder under the user's home folder, where the sandbox cannot write, and
@@ -84,7 +91,7 @@ const RULES_REL = '.codex/rules/tk-host-reads.rules';
 const NUMBER = /^[1-9][0-9]{0,8}$/;
 const BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$/;
 const MAX_PACKAGE_FILE_BYTES = 64 * 1024 * 1024;
-const FORMS = ['issue <n>', 'pr <n>', 'pr-list', 'pr-diff <n>', 'merged', 'fetch [<branch>]', 'audit'];
+const FORMS = ['issue <n>', 'pr <n>', 'pr-list', 'pr-diff <n>', 'merged', 'fetch [<branch>]', 'audit', 'audit toolkit'];
 const USAGE = 'the forms are `where`, ' + FORMS.map(f => '`' + f + '`').join(', ');
 // What each read asks the host for, fixed here: [gh arguments, glab arguments].
 const READS = {
@@ -160,6 +167,8 @@ function main() {
     if (args.length !== (takesNumber ? 2 : 1)) refuse(action + (takesNumber ? ' takes one number and nothing else: ' : ' takes no other word: ') + USAGE);
     if (takesNumber && !NUMBER.test(args[1])) refuse(action + ' takes a number in digits: ' + (args[1].startsWith('-') ? 'an argument may not start with a dash' : args[1]));
     k.mainFolder(null);
+    // gh and glab start git in the project, which reads its settings.
+    k.refuseProjectSettings([], root, [k.repoFolder()], 'run this read');
     // The host, read from the origin remote as the host table says.
     const url = out(ask(['config', '--get', 'remote.origin.url']));
     let host = /github\.com/i.test(url) ? 'gh' : /gitlab\.com/i.test(url) ? 'glab' : null;
@@ -183,29 +192,45 @@ function main() {
     if (branch !== undefined && (!BRANCH.test(branch) || branch.includes('..') || branch.includes('//') || branch.endsWith('/') || branch.endsWith('.lock') || branch.endsWith('.'))) {
       refuse('fetch takes a branch name in letters, digits, dots, dashes, underscores and slashes: ' + (branch.startsWith('-') ? 'an argument may not start with a dash' : branch));
     }
-    k.mainFolder(['reference-transaction'], 'fetch');
+    // A plain branch name: not HEAD or another of git's own names, and not a
+    // full ref name, which would write wherever it names (issue #325).
+    if (branch !== undefined && (/^refs\//.test(branch) || /^[A-Z_]*HEAD$/.test(branch))) refuse('fetch takes a plain branch name, not HEAD or a full ref name: ' + branch);
+    const gitDir = k.mainFolder(['reference-transaction'], 'fetch');
+    k.refuseProjectSettings([], root, [gitDir], 'fetch');
     k.originForFetch('fetch');
-    // A branch this machine does not have yet is fetched under its own name,
-    // as the landing skill fetches it; one it has moves only origin's copy.
-    const local = branch !== undefined && ask(['show-ref', '--verify', '--quiet', 'refs/heads/' + branch]).status === 0;
-    const spec = branch === undefined ? [] : [local ? branch : branch + ':' + branch];
+    // The branch goes into origin's copy only (refs/remotes/origin/<branch>), as
+    // a plain fetch puts it. The local branch of that name is made from it, as
+    // the landing skill needs, only when there is none: update-ref with an
+    // empty old value refuses a branch that exists, so none ever moves.
+    const spec = branch === undefined ? [] : ['+refs/heads/' + branch + ':refs/remotes/origin/' + branch];
     const r = git(k.NO_PROGRAM_TRANSPORT.concat(['fetch', '--no-recurse-submodules', 'origin'], spec));
     if (r.status !== 0) failed('git fetch failed', r);
     process.stdout.write((r.stdout || '') + (r.stderr || ''));
+    if (branch !== undefined && ask(['show-ref', '--verify', '--quiet', 'refs/heads/' + branch]).status !== 0) {
+      const fetched = out(ask(['rev-parse', '--verify', '-q', 'refs/remotes/origin/' + branch + '^{commit}']));
+      if (/^[0-9a-f]{40,64}$/.test(fetched)) git(['update-ref', '-m', 'tk: fetch', 'refs/heads/' + branch, fetched, '']);
+    }
     console.log('fetched: origin' + (branch !== undefined ? ' ' + branch : ''));
     process.exit(0);
   }
 
   // action === 'audit'
-  if (args.length !== 1) refuse('audit takes no other word: ' + USAGE);
+  if (args.length > 2 || (args.length === 2 && args[1] !== 'toolkit')) refuse('audit takes no other word but toolkit: ' + USAGE);
   k.mainFolder(null);
-  // The folder whose packages are scanned: the side copy this was started in,
-  // when git lists it as this repository's, else the project's main folder.
+  // The folder whose packages are scanned: with `toolkit`, the toolkit copy's
+  // own scripts folder in the main folder (issue #325, from #317), reached
+  // through no link; else the side copy this was started in, when git lists it
+  // as this repository's, else the project's main folder.
   let folder = root;
-  const here = realOrNull(process.cwd());
-  if (here !== null && here !== root && inside(k.base, here)) {
-    const copy = k.listed().map(w => realOrNull(w.dir)).find(dir => dir !== null && dir !== root && inside(dir, here));
-    if (copy) folder = copy;
+  if (args[1] === 'toolkit') {
+    folder = path.join(root, '.agents', 'tk', 'scripts');
+    if (realOrNull(folder) !== folder) refuse('.agents/tk/scripts is not a plain folder of this project (a linked folder is refused), so there is no toolkit copy to scan');
+  } else {
+    const here = realOrNull(process.cwd());
+    if (here !== null && here !== root && inside(k.base, here)) {
+      const copy = k.listed().map(w => realOrNull(w.dir)).find(dir => dir !== null && dir !== root && inside(dir, here));
+      if (copy) folder = copy;
+    }
   }
   // A plain file of that folder, never a link: its bytes, or null when absent.
   const plainFile = (name) => {

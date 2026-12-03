@@ -78,7 +78,15 @@ function kit(script, filename, proj) {
     const fed = typeof input === 'string' || Buffer.isBuffer(input);
     return spawnSync(gitProgram, args, { cwd: cwd || root, env: more ? Object.assign({}, ENV, more) : ENV, encoding: 'utf8', stdio: [fed ? 'pipe' : 'ignore', 'pipe', 'pipe'], input: fed ? input : undefined, maxBuffer: 64 * 1024 * 1024 });
   };
-  const git = (args, more, cwd, input) => start(QUIET.concat(args), more, cwd, input);
+  // The fixed tree git reads attributes from (issue #325), once the caller has
+  // named it with fixAttributes: every git call of the run then reads the same
+  // attributes its checks read, and none from the working folder.
+  let attrWords = [];
+  const fixAttributes = (tree) => { attrWords = ['--attr-source=' + tree]; };
+  const git = (args, more, cwd, input) => start(QUIET.concat(attrWords, args), more, cwd, input);
+  // Git with the switches but no fixed attribute tree, for a check that reads
+  // one commit's own attributes (refuseTreeDrivers).
+  const gitOwnAttrs = (args, more, cwd, input) => start(QUIET.concat(args), more, cwd, input);
   // A question about the project as it really is, asked without the switches.
   const ask = (args) => start(args);
   const out = (r) => (r.stdout || '').trim();
@@ -175,15 +183,21 @@ function kit(script, filename, proj) {
   // keep in git's folder, where the sandbox cannot write), never by the `.git`
   // file inside the copy. Null when there is none.
   function adminFor(gitDir, folder) {
+    return adminsFor(gitDir, folder)[0] || null;
+  }
+  // Every such records folder: more than one for a folder means a stale record
+  // sits beside the live one, and git may act by either (issue #325).
+  function adminsFor(gitDir, folder) {
     let ids = [];
-    try { ids = fs.readdirSync(path.join(gitDir, 'worktrees')); } catch (e) { ids = []; }
+    try { ids = fs.readdirSync(path.join(gitDir, 'worktrees')).sort(); } catch (e) { ids = []; }
+    const found = [];
     for (const id of ids) {
       let pointer = '';
       try { pointer = fs.readFileSync(path.join(gitDir, 'worktrees', id, 'gitdir'), 'utf8').trim(); } catch (e) { continue; }
       const at = path.dirname(pointer);
-      if (at === folder || realOrNull(at) === folder) return path.join(gitDir, 'worktrees', id);
+      if (at === folder || realOrNull(at) === folder) found.push(path.join(gitDir, 'worktrees', id));
     }
-    return null;
+    return found;
   }
   // The side copy at .claude/worktrees/<name>, as git lists it: its folder, its
   // branch and head, the folder of git's own that holds its records (`admin`),
@@ -200,7 +214,9 @@ function kit(script, filename, proj) {
     if (st === null || !st.isDirectory()) refuse('.claude/worktrees/' + name + ' is not a folder of this project (a linked folder is refused)');
     const entry = listed().find(w => realOrNull(w.dir) === folder);
     if (!entry) refuse('.claude/worktrees/' + name + ' is not a side copy of this repository, so it is left alone');
-    const admin = adminFor(gitDir, folder);
+    const admins = adminsFor(gitDir, folder);
+    if (admins.length > 1) refuse('git holds ' + admins.length + ' records for .claude/worktrees/' + name + ' (' + admins.map(a => path.basename(a)).join(', ') + '), and could act by a stale one: ask the user to clear the stale record (git worktree prune) and then to run this again');
+    const admin = admins[0] || null;
     if (admin === null) refuse('git holds no records for .claude/worktrees/' + name);
     return { name, folder, place: folder, st, branch: entry.branch, head: entry.head, admin, there: ['--git-dir=' + admin, '--work-tree=' + folder] };
   }
@@ -397,12 +413,12 @@ function kit(script, filename, proj) {
     let failure = null;
     let driver = null;
     try {
-      const read = git(['read-tree', commit], own);
+      const read = gitOwnAttrs(['read-tree', commit], own);
       if (read.status !== 0) failure = ['git could not read the commit, so nothing was changed', read];
-      const files = failure ? [] : (git(['ls-files', '-z'], own).stdout || '').split('\0').filter(Boolean);
+      const files = failure ? [] : (gitOwnAttrs(['ls-files', '-z'], own).stdout || '').split('\0').filter(Boolean);
       const attrs = merge ? ['filter', 'merge'] : ['filter'];
       for (let at = 0; at < files.length && !failure && !driver; at += 200) {
-        const r = git(['check-attr', '--cached', '-z'].concat(attrs, ['--'], files.slice(at, at + 200)), own);
+        const r = gitOwnAttrs(['check-attr', '--cached', '-z'].concat(attrs, ['--'], files.slice(at, at + 200)), own);
         if (r.status !== 0) { failure = ['git could not read the attributes of the files, so nothing was changed', r]; break; }
         const parts = (r.stdout || '').split('\0');
         for (let i = 0; i + 2 < parts.length && !driver; i += 3) {
@@ -605,7 +621,7 @@ function kit(script, filename, proj) {
   const gitBytes = (args) => {
     if (gitProgram === undefined) gitProgram = findProgram('git', ENV);
     if (gitProgram === null) refuse('no git program was found on the search path, outside the project and the temp folder, so nothing was changed');
-    return spawnSync(gitProgram, QUIET.concat(args), { cwd: root, env: ENV, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1024 * 1024 * 1024 });
+    return spawnSync(gitProgram, QUIET.concat(attrWords, args), { cwd: root, env: ENV, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1024 * 1024 * 1024 });
   };
   // The pending patch and its record, written for place `p`: the change to the
   // files from `from` to `to` (commits or trees) at `paths`, every path the two
@@ -660,6 +676,25 @@ function kit(script, filename, proj) {
     return paths.length ? 'next, inside the sandbox: ' + applyLine(p) : null;
   }
 
+  // Refused when git's settings for this folder include a settings file inside
+  // the project, outside git's own folders (an include.path that points into the
+  // working tree, issue #325): an agent inside the sandbox can write that file,
+  // and a setting there (a signing program, a filter, a credential helper, a
+  // command for fetching) would start a program outside it. `there` and `cwd`
+  // are as for git; `gitDirs` the git folders a file may sit in.
+  function refuseProjectSettings(there, cwd, gitDirs, whatToAsk) {
+    const r = start((there || []).concat(['config', '--list', '--show-origin', '-z']), null, cwd);
+    if (r.status !== 0) gitFailed('git could not list its settings, so nothing was changed', r);
+    const parts = (r.stdout || '').split('\0');
+    for (let i = 0; i + 1 < parts.length; i += 2) {
+      if (!parts[i].startsWith('file:')) continue;
+      const abs = path.resolve(cwd || root, parts[i].slice('file:'.length));
+      const real = realOrNull(abs) || abs;
+      if (inside(root, real) && !gitDirs.some(g => inside(g, real))) {
+        refuse('git\'s settings include ' + path.relative(root, real).split(path.sep).join('/') + ', a settings file inside the project, which an agent inside Codex\'s sandbox can write: ask the user to ' + whatToAsk);
+      }
+    }
+  }
   // The `origin` remote's address, when fetching from it starts no program of
   // the project's choosing. Refused for an address with a transport of its own
   // (ext::, fd::, a helper) or a leading dash, and when git's settings name a
@@ -707,7 +742,7 @@ function kit(script, filename, proj) {
     return rel;
   }
 
-  return { root, self, scriptsDir, ENV, refuse, gitFailed, git, ask, out, start, ruleWords, typed, mainFolder, repoFolder, refuseHooks, base, holdBase, listed, adminFor, sideCopy, holdNew, dropRecords, refuseWaitingRemoval, refuseTreeDrivers, changedPaths, refuseWorkDrivers, refuseFolderDrivers, refuseNested, refuseNewNested, lockedChanges, few, heldPath, originForFetch, NO_PROGRAM_TRANSPORT, settlePending, mergeTree, moveBranch, applyLine, place, writePending, refuseInTheWay };
+  return { root, self, scriptsDir, ENV, refuse, gitFailed, git, ask, out, start, ruleWords, fixAttributes, refuseProjectSettings, typed, mainFolder, repoFolder, refuseHooks, base, holdBase, listed, adminFor, sideCopy, holdNew, dropRecords, refuseWaitingRemoval, refuseTreeDrivers, changedPaths, refuseWorkDrivers, refuseFolderDrivers, refuseNested, refuseNewNested, lockedChanges, few, heldPath, originForFetch, NO_PROGRAM_TRANSPORT, settlePending, mergeTree, moveBranch, applyLine, place, writePending, refuseInTheWay };
 }
 
 // --- the sandbox self-test (issue #325) ---------------------------------------

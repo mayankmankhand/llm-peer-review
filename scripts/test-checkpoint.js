@@ -338,11 +338,15 @@ console.log('\nthe checkpoint script, run from a project\'s toolkit copy');
 
 // A content filter is a program git runs on a file as it is saved, chosen by a
 // .gitattributes line, which a sandboxed agent can write: refused, never run.
+// Since issue #325 git reads attributes only from the last checkpoint's tree,
+// so the line is one saved in git (an unsaved one is never read: next case).
 {
   const root = makeProject();
   const marker = path.join(tmpDir('checkpoint-marker-'), 'filter-ran.txt');
-  git(root, ['config', 'filter.probe.clean', 'sh -c \'echo ran > "' + marker + '"; cat\'']);
   write(root, '.gitattributes', 'a.txt filter=probe\n');
+  git(root, ['add', '.gitattributes']);
+  git(root, ['commit', '-q', '-m', 'Name a filter']);
+  git(root, ['config', 'filter.probe.clean', 'sh -c \'echo ran > "' + marker + '"; cat\'']);
   write(root, 'a.txt', 'a changed\n');
   write(root, 'reports/message.txt', 'Change a\n');
   const before = head(root);
@@ -350,10 +354,12 @@ console.log('\nthe checkpoint script, run from a project\'s toolkit copy');
   check('314: save refuses a file that passes through a content filter', refused(root, r, before, /filter/) && !fs.existsSync(marker), show(r) + '; filter ran ' + fs.existsSync(marker));
 }
 
-// The same kind of filter, named only by an attributes file never saved in git,
-// for a kept file that is not being saved: once that file's time has changed,
-// a commit or a revert rereads it through the filter. So a save and an undo are
-// both refused before git starts, and the filter never runs.
+// The same kind of filter, for a kept file that is not being saved: once that
+// file's time has changed, a commit or a revert rereads it through the filter.
+// Named by an attributes file never saved in git, it is never read since issue
+// #325 (git reads attributes from the last checkpoint's tree), so the save goes
+// on and the filter never runs. Named by one saved in git, a save and an undo
+// are both refused before git starts, and the filter never runs.
 {
   const root = makeProject();
   const marker = path.join(tmpDir('checkpoint-marker-'), 'filter-ran.txt');
@@ -369,7 +375,26 @@ console.log('\nthe checkpoint script, run from a project\'s toolkit copy');
   write(root, 'reports/message.txt', 'Change a again\n');
   const saved = run(root, ['save', '--message-file', 'reports/message.txt', '--', 'a.txt']);
   const undone = run(root, ['undo', change]);
-  check('314: save and undo refuse a kept file that an unsaved attributes file passes through a filter',
+  check('314: save and undo never run a filter that an unsaved attributes file names, for a kept file',
+    saved.status === 0 && SAVED.test(saved.stdout) && [0, 1].includes(undone.status) && !fs.existsSync(marker),
+    show(saved) + ' / ' + show(undone) + '; filter ran ' + fs.existsSync(marker));
+}
+{
+  const root = makeProject();
+  const marker = path.join(tmpDir('checkpoint-marker-'), 'filter-ran.txt');
+  write(root, '.gitattributes', 'b.txt filter=probe\n');
+  write(root, 'a.txt', 'a changed\n');
+  git(root, ['add', '-A']);
+  git(root, ['commit', '-q', '-m', 'change a, name a filter for b']);
+  const change = head(root);
+  git(root, ['config', 'filter.probe.clean', 'sh -c \'echo ran > "' + marker + '"; cat\'']);
+  const old = new Date('2020-01-01T00:00:00Z');
+  fs.utimesSync(path.join(root, 'b.txt'), old, old);
+  write(root, 'a.txt', 'a changed again\n');
+  write(root, 'reports/message.txt', 'Change a again\n');
+  const saved = run(root, ['save', '--message-file', 'reports/message.txt', '--', 'a.txt']);
+  const undone = run(root, ['undo', change]);
+  check('314: save and undo refuse a kept file that a saved attributes file passes through a filter',
     refused(root, saved, change, /content filter/) && refused(root, undone, change, /content filter/) && !fs.existsSync(marker),
     show(saved) + ' / ' + show(undone) + '; filter ran ' + fs.existsSync(marker));
 }
@@ -901,6 +926,141 @@ const changeA = (root, text) => { write(root, 'a.txt', text + '\n'); write(root,
   const r = run(root, ['--project', root].concat(saveA), { script: path.join(plugin, 'scripts', 'checkpoint.js'), env: sc.env(BASE_ENV) });
   check("325: a self-test record planted in git's folder is never read",
     refused(root, r, before, /self-test/) && sc.sandboxCalls().length === 1, show(r) + ' tests ' + sc.sandboxCalls().length);
+}
+
+// --- issue 325, Step 5: what the save and the undo let through ----------------------
+// A stand-in git that, at the first git call holding the word `add`, does one
+// thing a program left running inside the sandbox could do in that moment,
+// then runs the real git: 'attr' appends a line to a .gitattributes file,
+// 'nest' makes a repository with one commit in a folder. It sits under
+// ~/.cache/llm-peer-review/tests/, outside the temp folder, where the script
+// looks for git, and a case puts its folder first on the search path.
+const REAL_GIT = String(spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout || '').trim();
+const sq = (s) => "'" + String(s).split("'").join("'\\''") + "'";
+function atAddGit(action, target, line) {
+  fs.mkdirSync(TESTS_HOME, { recursive: true });
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(TESTS_HOME, 'checkpoint-git-')));
+  tempPaths.push(dir);
+  const done = path.join(dir, 'done');
+  const act = action === 'attr'
+    ? 'printf \'%s\\n\' ' + sq(line) + ' >> ' + sq(target)
+    : sq(REAL_GIT) + ' init -q ' + sq(target) + ' && ' + sq(REAL_GIT) + ' -C ' + sq(target) + ' -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m inner';
+  write(dir, 'git', '#!/bin/sh\ncase " $* " in *" add "*) if [ ! -e ' + sq(done) + ' ]; then : > ' + sq(done) + '; ' + act + '; fi;; esac\nexec ' + sq(REAL_GIT) + ' "$@"\n', 0o755);
+  return { env: (base) => Object.assign({}, base, { PATH: dir + path.delimiter + base.PATH }), done: () => fs.existsSync(done) };
+}
+const probeFilter = (root, marker) => git(root, ['config', 'filter.probe.clean', 'sh -c \'echo ran > "' + marker + '"; cat\'']);
+{
+  // A merge checkpoint lists no changed file to the checks a plain one passes.
+  const root = makeProject();
+  git(root, ['checkout', '-q', '-b', 'topic']);
+  write(root, 'c.txt', 'c on topic\n');
+  git(root, ['add', '-A']);
+  git(root, ['commit', '-q', '-m', 'Add c on topic']);
+  git(root, ['checkout', '-q', 'main']);
+  write(root, 'b.txt', 'b on main\n');
+  git(root, ['commit', '-q', '-am', 'Change b on main']);
+  git(root, ['merge', '-q', '--no-ff', '-m', 'Merge topic', 'topic']);
+  const merge = head(root);
+  const r = run(root, ['undo', merge]);
+  check('325: undo refuses a merge checkpoint', refused(root, r, merge, /merge/), show(r));
+}
+{
+  // An undo in a side copy is worked out by git in the main folder, so an
+  // unsaved .gitattributes line there naming a merge driver must not reach it.
+  const root = makeProject();
+  const marker = path.join(tmpDir('checkpoint-marker-'), 'driver-ran.txt');
+  git(root, ['config', 'merge.probe.driver', 'sh -c \'echo ran > "' + marker + '"; exit 1\'']);
+  const side = makeSideCopy(root);
+  write(side, 'a.txt', 'one\na committed\n');
+  git(side, ['commit', '-q', '-am', 'First']);
+  const first = head(side);
+  write(side, 'a.txt', 'one\na committed\ntwo\n');
+  git(side, ['commit', '-q', '-am', 'Second']);
+  write(root, '.gitattributes', 'a.txt merge=probe\n');
+  const before = head(side);
+  const r = run(root, ['--in', '.claude/worktrees/worktree-1', 'undo', first]);
+  // Refused or worked out without it, the driver never runs.
+  check('325: undo in a side copy checks the folder the undo is worked out in',
+    (r.status === 0 || r.status === 1 || r.status === 2) && !fs.existsSync(marker) && (r.status === 0 || head(side) === before),
+    show(r) + '; driver ran ' + fs.existsSync(marker));
+}
+{
+  // A name git cannot hand over as UTF-8 reads as another name to every check.
+  const root = makeProject();
+  const marker = path.join(tmpDir('checkpoint-marker-'), 'odd-ran.txt');
+  probeFilter(root, marker);
+  fs.mkdirSync(path.join(root, 'src'));
+  fs.writeFileSync(Buffer.concat([Buffer.from(path.join(root, 'src', 'bad')), Buffer.from([0xff]), Buffer.from('.txt')]), 'x\n');
+  fs.writeFileSync(path.join(root, '.gitattributes'), Buffer.concat([Buffer.from('*'), Buffer.from([0xff]), Buffer.from('* filter=probe\n')]));
+  write(root, 'reports/message.txt', 'Add src\n');
+  const before = head(root);
+  const r = run(root, ['save', '--message-file', 'reports/message.txt', '--', 'src']);
+  check('325: a file name that is not valid UTF-8 is refused before any filter check',
+    refused(root, r, before, /UTF-8/) && !fs.existsSync(marker), show(r) + '; filter ran ' + fs.existsSync(marker));
+}
+{
+  // A save while a merge is stopped would replace its conflict stages.
+  const root = makeProject();
+  git(root, ['checkout', '-q', '-b', 'topic']);
+  write(root, 'a.txt', 'a on topic\n');
+  git(root, ['commit', '-q', '-am', 'a on topic']);
+  git(root, ['checkout', '-q', 'main']);
+  write(root, 'a.txt', 'a on main\n');
+  git(root, ['commit', '-q', '-am', 'a on main']);
+  git(root, ['merge', '-q', 'topic']);
+  const before = head(root);
+  const stages = git(root, ['ls-files', '-s']).out;
+  write(root, 'a.txt', 'a fixed by hand\n');
+  write(root, 'reports/message.txt', 'Fix a\n');
+  const r = run(root, saveA);
+  check('325: a save during a stopped merge changes nothing',
+    r.status === 2 && /refused: [^\n]*merge/.test(r.stderr) && head(root) === before && git(root, ['ls-files', '-s']).out === stages && exists(root, '.git/MERGE_HEAD'),
+    show(r) + '; stages kept ' + (git(root, ['ls-files', '-s']).out === stages));
+}
+{
+  // A folder that becomes a repository between the check and the staging.
+  const root = makeProject();
+  write(root, 'vendor/v.txt', 'vendored\n');
+  write(root, 'reports/message.txt', 'Add vendor\n');
+  const sg = atAddGit('nest', path.join(root, 'vendor'));
+  const before = head(root);
+  const r = run(root, ['save', '--message-file', 'reports/message.txt', '--', 'vendor'], { env: sg.env(BASE_ENV) });
+  check('325: a folder that became a repository after its check is unstaged and refused',
+    sg.done() && refused(root, r, before, /repository of its own/), show(r) + '; acted ' + sg.done() + '; staged ' + JSON.stringify(staged(root)));
+}
+{
+  // Git settings the agent can write, included from a file inside the project.
+  const root = makeProject();
+  write(root, '.gitconfig-shared', '[user]\n\tname = Shared\n');
+  git(root, ['config', 'include.path', '../.gitconfig-shared']);
+  changeA(root, 'a changed');
+  const before = head(root);
+  const r = run(root, saveA);
+  check('325: a git settings file included from inside the project is refused', refused(root, r, before, /settings file/), show(r));
+}
+{
+  // A filter line added after the check, before git stages the file.
+  const root = makeProject();
+  const marker = path.join(tmpDir('checkpoint-marker-'), 'late-ran.txt');
+  probeFilter(root, marker);
+  changeA(root, 'a changed');
+  const sg = atAddGit('attr', path.join(root, '.gitattributes'), 'a.txt filter=probe');
+  const r = run(root, saveA, { env: sg.env(BASE_ENV) });
+  check('325: a filter line added after the check does not reach the save',
+    sg.done() && !fs.existsSync(marker), show(r) + '; acted ' + sg.done() + '; filter ran ' + fs.existsSync(marker));
+}
+{
+  // A second record in git's folder that names the same side copy folder.
+  const root = makeProject();
+  const side = makeSideCopy(root);
+  const records = path.join(root, '.git', 'worktrees');
+  fs.cpSync(path.join(records, 'worktree-1'), path.join(records, 'aaa-stale'), { recursive: true });
+  write(side, 'a.txt', 'a changed in the side copy\n');
+  write(side, 'reports/message.txt', 'Change a\n');
+  const before = head(side);
+  const r = run(root, ['--in', '.claude/worktrees/worktree-1'].concat(saveA));
+  check('325: two records for one side copy folder are refused',
+    r.status === 2 && /refused: [^\n]*record/.test(r.stderr) && head(side) === before, show(r));
 }
 
 console.log('');
