@@ -2,7 +2,7 @@
 
 <!-- The "What's new since v4.3.3" rollup lives at the BOTTOM of this file. When cutting a release, add the new "## vX.Y.Z" section right below this comment and extend that rollup paragraph with one sentence for the new version. -->
 
-## v8.1.1 - Codex Support, Measured (2026-12-02)
+## Unreleased
 
 **An audit the day after v8.1.0 found that the Codex support promised more than it kept, and this patch closes what it found (#325).** It found a way for a misled Codex to run a program outside its sandbox, ways for side copies and landing to lose work, a helper guard that could undo your own edits, and release notes that claimed more than was measured. Saving a checkpoint and reading from the host still need no yes in Codex, now through the plugin's own copy of each script. Making a side copy and each local step of a landing ask you again, until a later release fixes those two scripts. The sandbox test was rebuilt so no attempt can pass by accident, with one attempt for each refusal the two remaining scripts promise, and on Codex 0.172.0 50 of 50 attempts were held. A project that does not use Codex gets one fix: the `ws` package.
 
