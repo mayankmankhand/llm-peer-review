@@ -793,6 +793,41 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   check('325: the copy carries no rule and no script for landing or side copies', Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
 }
 
+// Issue #325, the owner's wording 11, 12 and 13, as the Codex copies carry
+// them (rewrite rules in LAYOUT_OVERRIDES and CODEX_HELPER_NOTES). Literals,
+// as approved; each old sentence is gone from the copy and kept in the source.
+{
+  const doc = L('skills/document/SKILL.md');
+  const docSource = fs.readFileSync(path.join(SRC, 'commands', 'document.md'), 'utf8');
+  const parts = {
+    keepAgents: doc.includes('A stale toolkit block in `AGENTS.md` is the plugin\'s upgrade command in Claude Code\'s job, not this command\'s: it replaces the text between the toolkit\'s two marker lines and keeps everything around them. Never delete `AGENTS.md`: the user\'s own text lives in it.')
+      && !doc.includes('the fix is to delete the file') && docSource.includes('the fix is to delete the file'),
+    prAsks: doc.includes('In step 4, show the PR draft and ask in your reply before creating it: here a new pull request always asks.') && !doc.includes('M9 exempts that one PR') && docSource.includes('M9 exempts that one PR'),
+  };
+  check("325: the write-up command's Codex copy keeps AGENTS.md and asks before a new pull request", Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
+}
+{
+  const stages = L('tk/skills/shared/hitl-stages.md');
+  const manual = L('tk/skills/shared/toolkit-reference.md');
+  const TYPED = 'A push typed into a terminal is checked too when setup installed the push check as a git hook.';
+  const parts = {
+    fetch: stages.includes('fetch with the host-read script\'s `fetch` action and check again); a missing script is treated the same:') && !stages.includes('run `git fetch <remote>` and check again'),
+    noStableCopy: !stages.includes('current/scripts/pre-push-check.js'),
+    typed: stages.includes(TYPED) && !stages.includes('is not checked') && manual.includes(TYPED) && !manual.includes('in a terminal is not checked'),
+  };
+  check("325: the push rule's Codex copy fetches through the host-read script and checks a typed push through the hook", Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
+}
+{
+  const NOTE = 'Run the package scan through the host-read script\'s `audit` action. `npm outdated` and `gh api` need the network, so each asks the user.';
+  const parts = {
+    codexDeps: L('codex/agents/review-deps-finder.toml').includes(NOTE),
+    otherToolsKeepNetwork: !L('antigravity/agents/review-deps-finder.md').includes(NOTE) && !L('gemini/agents/review-deps-finder.md').includes(NOTE),
+    sideCopyAdvice: L('skills/worktree/SKILL.md').includes('Stay in this session and work in the side copy from here. Its copy of the toolkit\'s packages is not installed: `npm install --prefix .agents/tk/scripts` there needs the user\'s yes.')
+      && !L('skills/worktree/SKILL.md').includes('Open that path in a new editor window'),
+  };
+  check('325: the dependency helper in Codex scans through the host-read script, and the side copy advice stays in the session', Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
+}
+
 // Issue #314, pass 2: what leaves the machine asks. The copy carries one more
 // rules file, the same on every machine and saved in git, with a `prompt` rule
 // for each plain form of a send and no other decision, and the rules block

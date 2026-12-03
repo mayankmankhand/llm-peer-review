@@ -5,7 +5,7 @@
       "path": "AGENTS.md",
       "tool": "all",
       "block": true,
-      "sha256": "102ea15f9a83a38652e90157d76134df9e265647d1f296d22d5984e44b61e40e"
+      "sha256": "0d406989866f9c9c704bffdd41a17c6dc32f0c6eff4a2ce76fd19d8ebd018cfb"
     },
     "antigravity/agents/audit-skeptic.md": {
       "path": ".agents/agents/audit-skeptic.md",
@@ -150,7 +150,7 @@
     "codex/agents/review-deps-finder.toml": {
       "path": ".codex/agents/review-deps-finder.toml",
       "tool": "codex",
-      "sha256": "445a74c3976c408b0e4c0f3c367cf2eb5c9d44434a11bc3f1b27da5d7f103e96"
+      "sha256": "f100dd2a178bf1631f709b79de1e4321956d98183eca9ed1bec2918f2f797591"
     },
     "codex/agents/review-plan-finder.toml": {
       "path": ".codex/agents/review-plan-finder.toml",
@@ -330,7 +330,7 @@
     "skills/document/SKILL.md": {
       "path": ".agents/skills/document/SKILL.md",
       "tool": "all",
-      "sha256": "39b8590ddfcbf691f16068da67e3cd161e2e8d55b27314c85661a239d948c6a9"
+      "sha256": "d085b522d790f3099139abba55ea4efd3b9926c726d7f324a54794bef7cd4eab"
     },
     "skills/execute/SKILL.md": {
       "path": ".agents/skills/execute/SKILL.md",
@@ -560,7 +560,7 @@
     "skills/worktree/SKILL.md": {
       "path": ".agents/skills/worktree/SKILL.md",
       "tool": "all",
-      "sha256": "245b970f3657eb6232e650dd9fa246814201dc3920895e598af982e68076c109"
+      "sha256": "08abdd8f8a79529a714f709053e4825691724831cfe5f1df1adb7f5d47978ff5"
     },
     "skills/writing/SKILL.md": {
       "path": ".agents/skills/writing/SKILL.md",
@@ -805,7 +805,7 @@
     "tk/skills/shared/hitl-stages.md": {
       "path": ".agents/tk/skills/shared/hitl-stages.md",
       "tool": "all",
-      "sha256": "c2c9a3a297bfaf5b573f32ebc27b7216d43ce4304d38279adf8fcb3fd1f11381"
+      "sha256": "d674062213a54d50db0a9300c87188fb31050f2e745566e022c71760a8d5d9da"
     },
     "tk/skills/shared/host-cli.md": {
       "path": ".agents/tk/skills/shared/host-cli.md",
@@ -910,7 +910,7 @@
     "tk/skills/shared/toolkit-reference.md": {
       "path": ".agents/tk/skills/shared/toolkit-reference.md",
       "tool": "all",
-      "sha256": "2b2a40fbf1d6853a69cb787410291cfe7108ef6d95b5c323c70a02f8c2c6ea50"
+      "sha256": "5b82ca5ff7fbbe2d1af81a5525902b6d4d7e1168fa2d6e025991a12fc1fa0576"
     },
     "tk/version.json": {
       "path": ".agents/tk/version.json",

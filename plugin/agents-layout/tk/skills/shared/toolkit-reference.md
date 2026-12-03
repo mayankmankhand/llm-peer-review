@@ -251,7 +251,7 @@ Models in this tool: every stage and every helper runs on the model this session
 - After commits you want to keep (backup)
 - When you're done for the day
 - Before asking for feedback
-- In the auto loop, pushes happen automatically after the pre-push tripwire (M11): `node .agents/tk/scripts/pre-push-check.js <remote> <branch-or-tag>` scans every commit that destination does not have yet for secrets, never-push files, and settings changes, and the push then goes to exactly that destination. A hit blocks the push and pages you; if the script is absent, M11's prose fallback runs instead. A push you type yourself in a terminal is not checked. One pattern has a known limit: the netrc-record check skips markdown files, where sign-in documentation lives, so a real record pasted into a `.md` file is not caught (a file named `.netrc` or `_netrc` still is).
+- In the auto loop, pushes happen automatically after the pre-push tripwire (M11): `node .agents/tk/scripts/pre-push-check.js <remote> <branch-or-tag>` scans every commit that destination does not have yet for secrets, never-push files, and settings changes, and the push then goes to exactly that destination. A hit blocks the push and pages you; if the script is absent, M11's prose fallback runs instead. A push typed into a terminal is checked too when setup installed the push check as a git hook. One pattern has a known limit: the netrc-record check skips markdown files, where sign-in documentation lives, so a real record pasted into a `.md` file is not caught (a file named `.netrc` or `_netrc` still is).
 
 ### Commit Messages
 - Start with a verb: "Add", "Fix", "Update", "Remove", "Refactor"

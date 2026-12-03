@@ -105,7 +105,7 @@ Your side copy of the project is ready!
   Cut:          <short sha> recorded (or: not recorded - <why>)
 
 Next steps:
-  1. Open that path in a new editor window, or start Claude Code there
+  1. Stay in this session and work in the side copy from here. Its copy of the toolkit's packages is not installed: `npm install --prefix .agents/tk/scripts` there needs the user's yes.
   2. Use /explore to start working on your issue
      (/explore will rename the branch once an issue is identified)
   3. When done, run /document to create a PR and clean up

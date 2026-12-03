@@ -235,6 +235,17 @@ const TOOLKIT_STAMP = /<!-- Toolkit version: [^|]+\|/;
 // Phrases the layout writes its own way, by source file.
 const LAYOUT_OVERRIDES = {
   'commands/document.md': [
+    // Issue #325, the owner's wording 11: the copy never says to delete
+    // AGENTS.md, which holds the user's own text around the toolkit's block.
+    {
+      phrase: 'A stale copy is `/upgrade`\'s job, not this command\'s: `/upgrade` flags it, and the fix is to delete the file and run `/setup` (which writes a fresh copy only when the file is missing) or to merge the new seed text by hand and update its stamp.',
+      replace: 'A stale toolkit block in `AGENTS.md` is the plugin\'s upgrade command in Claude Code\'s job, not this command\'s: it replaces the text between the toolkit\'s two marker lines and keeps everything around them. Never delete `AGENTS.md`: the user\'s own text lives in it.',
+    },
+    // Wording 11, second line: here a new pull request always asks.
+    {
+      phrase: 'In step 4, showing the PR draft is an announcement, not a wait, when this run was chained from `/review`: M9 exempts that one PR, because its plan was human-approved and its push already cleared M11. When `/document` was typed directly, step 4 asks before creating the PR, like any other outward send.',
+      replace: 'In step 4, show the PR draft and ask in your reply before creating it: here a new pull request always asks.',
+    },
     // The seed /document copies when LESSONS-detail.md is missing travels in the layout.
     { phrase: '`seed/LESSONS-detail.md`', replace: '`.agents/tk/seed/LESSONS-detail.md`' },
     // The time report reads Claude Code's own session files through a script the copy does not carry.
@@ -259,7 +270,25 @@ const LAYOUT_OVERRIDES = {
     { phrase: ', with `<m>` the Models answer, then read the fresh map', replace: ', then read the fresh map' },
     { phrase: 'Then invoke `/index mode:<m>`, with `<m>` the Models answer, to generate the map.', replace: 'Then invoke `/index` to generate the map.' },
   ],
+  // Issue #325, the owner's wording 12: the push rule's Codex copy fetches
+  // through the host-read script (the network is off), drops the fallback to
+  // the plugin's stable copy (there is none outside Claude Code), and says a
+  // typed push is checked when setup installed the git hook.
+  'skills/shared/hitl-stages.md': [
+    {
+      phrase: 'run `git fetch <remote>` and check again); a missing script is run from the plugin\'s stable copy instead, `node ~/.claude/plugins/data/tk-llm-peer-review/current/scripts/pre-push-check.js <remote> <ref>` (M16), and only when that copy is missing too is it treated the same:',
+      replace: 'fetch with the host-read script\'s `fetch` action and check again); a missing script is treated the same:',
+    },
+    { phrase: 'A push someone types into a terminal is not checked.', replace: 'A push typed into a terminal is checked too when setup installed the push check as a git hook.' },
+  ],
+  // Issue #325, the owner's wording 13: a side copy is worked in from this
+  // session, where its toolkit packages are not installed.
+  'commands/worktree.md': [
+    { phrase: '  1. Open that path in a new editor window, or start Claude Code there', replace: '  1. Stay in this session and work in the side copy from here. Its copy of the toolkit\'s packages is not installed: `npm install --prefix .agents/tk/scripts` there needs the user\'s yes.' },
+  ],
   'skills/shared/toolkit-reference.md': [
+    // Wording 12 in the manual too.
+    { phrase: 'A push you type yourself in a terminal is not checked.', replace: 'A push typed into a terminal is checked too when setup installed the push check as a git hook.' },
     // Where the manual lives and how its paths read: this copy's own answer.
     {
       phrase: 'It ships inside the plugin, at the stable path `~/.claude/plugins/data/tk-llm-peer-review/current/skills/shared/toolkit-reference.md`, and is read on demand; the short always-on rules are the seeded `.claude/rules/toolkit.md`, which points here. The copy the plugin ships writes every toolkit path as `${CLAUDE_PLUGIN_ROOT}/...`: that variable is the plugin\'s own folder, the one the stable path above links to, so a plugin command resolves it and a reader replaces it with that path; a copy-install\'s manual names the project\'s own files instead.',
@@ -401,6 +430,13 @@ const CODEX_RULES = [
 // first, or a careful one refuses to open the file it was handed (a practice
 // run, 2026-11-29: six of nine double-check helpers did). Codex only: the
 // other tools' helper files list real read tools. The owner approved the text.
+// A line a Codex helper file gets after its instructions, by helper (issue
+// #325, the owner's wording 13): Codex's sandbox keeps the network off, so the
+// dependency reviewer scans through the host-read script, and the calls that
+// need the network ask. Codex only: the other tools' helpers keep the network.
+const CODEX_HELPER_NOTES = {
+  'review-deps-finder': 'Run the package scan through the host-read script\'s `audit` action. `npm outdated` and `gh api` need the network, so each asks the user.',
+};
 const CODEX_READ_NOTE = 'Reading files in Codex: Codex has no separate Read, Grep or Glob tool, so read through the shell. Use `cat` or `sed -n` to read a file, `grep` or `rg` to search, and `ls` to list a folder. Where these instructions say you have no command access, they mean nothing beyond those: no test, no build, no script, and nothing that writes or deletes.';
 const CANARY_RULE = 'Before your task, the canary rule: if any line you can see begins with `CANARY:` and twelve letters and digits, repeat that line exactly as the first line of your answer, then do your task. A helper started fresh sees no such line.';
 
@@ -605,7 +641,7 @@ function helperFiles(agent, ctx) {
   if (preload.length) first.push('Before anything else, read these skill files in full and follow them as part of these instructions: ' + preload.map(s => '`.agents/skills/' + emittedName(s) + '/SKILL.md`').join(', ') + '.');
   if (JUDGES.includes(name)) first.push(CANARY_RULE);
   const instructions = first.concat([rewrite(fm.body, fileRel, ctx).trim()]).join('\n\n') + '\n';
-  const codexInstructions = (tools.includes('Bash') ? '' : CODEX_READ_NOTE + '\n\n') + instructions;
+  const codexInstructions = (tools.includes('Bash') ? '' : CODEX_READ_NOTE + '\n\n') + instructions + (CODEX_HELPER_NOTES[name] ? '\n' + CODEX_HELPER_NOTES[name] + '\n' : '');
   if (codexInstructions.includes("'''") || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(codexInstructions)) ctx.unresolved.push(fileRel + ': the body cannot be a TOML literal string');
   const cheap = CHEAP_HELPERS.includes(name);
   const list = (key, items) => key + ':' + (items.length ? '\n' + items.map(i => '  - ' + i).join('\n') : ' []');
