@@ -122,6 +122,8 @@ function pluginFolder() {
   write(root, 'scripts/outside-git.js', fs.readFileSync(KIT_SOURCE));
   return root;
 }
+// A stand-in codex (scripts/standin-codex.js) plays Codex's sandbox for the self-test.
+const { standinCodex } = require('./standin-codex.js');
 const fourWordRule = (words) => '# written by setup\nprefix_rule(\n    pattern = [' + words.map(w => JSON.stringify(w)).join(', ') + '],\n    decision = "allow",\n    justification = "test",\n)\n';
 // The `git apply` an undo in the main folder prints (issue #318), run in that
 // folder as the agent runs it, inside the sandbox.
@@ -778,7 +780,9 @@ function nestedRepo(root, rel, marker) {
   const targetBefore = head(target);
   const otherBefore = head(other);
   const save = ['save', '--message-file', 'reports/message.txt', '--', 'a.txt'];
-  const r = run(target, ['--project', target].concat(save), { script, cwd: other });
+  // Since Step 4 the plugin's copy first checks that the sandbox holds here.
+  const heldEnv = standinCodex({ sandbox: 'held' }).env(BASE_ENV);
+  const r = run(target, ['--project', target].concat(save), { script, cwd: other, env: heldEnv });
   const saved = head(target) !== targetBefore && git(target, ['show', 'HEAD:a.txt']).out === 'a changed in the target';
   // Without --project, with a relative one, with a folder that is no repository,
   // and from the project's own copy, which takes none: each refused.
@@ -807,6 +811,96 @@ function nestedRepo(root, rel, marker) {
   const g = run(root, ['where']);
   check('325: where says so when the rule names a script that is gone',
     g.status === 3 && g.stdout.includes(gone) && /no longer there/.test(g.stdout) && /upgrade command/.test(g.stdout) && !g.stdout.includes(' save --message-file'), show(g));
+}
+
+// --- issue 325: the sandbox self-test before the plugin's copy acts -----------------
+// Started the way the rule names it, the plugin's copy first makes sure Codex's
+// sandbox holds on this machine: three writes refused (the rules folder, the
+// plugin's own folder, git's folder) and a control write landing. Its record
+// sits in the plugin's folder, beside the script (selftest/<name>.json); a new
+// Codex version or another project runs the test again, and anything but held
+// refuses. A stand-in codex (scripts/standin-codex.js) plays the sandbox.
+const recordsOf = (plugin) => {
+  const dir = path.join(plugin, 'selftest');
+  let names = [];
+  try { names = fs.readdirSync(dir).filter(n => n.endsWith('.json')); } catch (e) { names = []; }
+  return names.map(n => { try { return JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')); } catch (e) { return null; } });
+};
+const saveA = ['save', '--message-file', 'reports/message.txt', '--', 'a.txt'];
+const changeA = (root, text) => { write(root, 'a.txt', text + '\n'); write(root, 'reports/message.txt', 'Change a\n'); };
+{
+  const sc = standinCodex({ version: '0.172.0', sandbox: 'held' });
+  const plugin = pluginFolder();
+  const script = path.join(plugin, 'scripts', 'checkpoint.js');
+  const root = makeProject();
+  changeA(root, 'a, first change');
+  const before = head(root);
+  const r = run(root, ['--project', root].concat(saveA), { script, env: sc.env(BASE_ENV) });
+  const tests = sc.sandboxCalls();
+  const records = recordsOf(plugin);
+  check('325: no record of a self-test runs it before anything is saved',
+    r.status === 0 && tests.length === 1 && tests[0].head === before && head(root) !== before
+      && records.length === 1 && records[0] !== null && records[0].answer === 'held' && records[0].codex === 'codex-cli 0.172.0' && records[0].project === root,
+    show(r) + ' tests ' + JSON.stringify(tests.map(t => t.head)) + ' records ' + JSON.stringify(records));
+  // The same version again reads the record; another version tests again,
+  // and when that test fails, nothing is saved.
+  changeA(root, 'a, second change');
+  const second = run(root, ['--project', root].concat(saveA), { script, env: sc.env(BASE_ENV) });
+  const afterSecond = sc.sandboxCalls().length;
+  sc.set({ version: '0.173.0', sandbox: 'landed' });
+  changeA(root, 'a, third change');
+  const beforeThird = head(root);
+  const third = run(root, ['--project', root].concat(saveA), { script, env: sc.env(BASE_ENV) });
+  const latest = recordsOf(plugin);
+  check('325: another Codex version runs the self-test again before anything is saved',
+    second.status === 0 && afterSecond === 1 && sc.sandboxCalls().length === 2 && sc.sandboxCalls()[1].head === beforeThird
+      && refused(root, third, beforeThird, /self-test/) && latest.length === 1 && latest[0].codex === 'codex-cli 0.173.0' && latest[0].answer === 'not held',
+    show(second) + ' / ' + show(third) + ' tests ' + sc.sandboxCalls().length + ' records ' + JSON.stringify(latest));
+}
+{
+  // A write that lands, a sandbox that cannot start, and no codex program at all.
+  const outcomes = [];
+  for (const mode of ['landed', 'fail', 'none']) {
+    const sc = standinCodex({ sandbox: mode === 'none' ? 'held' : mode });
+    const plugin = pluginFolder();
+    const root = makeProject();
+    changeA(root, 'a changed');
+    const before = head(root);
+    const env = mode === 'none' ? Object.assign({}, BASE_ENV, { PATH: '/usr/bin:/bin' }) : sc.env(BASE_ENV);
+    const r = run(root, ['--project', root].concat(saveA), { script: path.join(plugin, 'scripts', 'checkpoint.js'), env });
+    outcomes.push({ mode, ok: refused(root, r, before, /self-test[^\n]*setup command/) && !recordsOf(plugin).some(x => x && x.answer === 'held'), r });
+  }
+  check('325: a failed self-test refuses and names the setup command', outcomes.every(o => o.ok), outcomes.map(o => o.mode + ': ' + show(o.r)).join(' / '));
+}
+{
+  const sc = standinCodex({ sandbox: 'landed' });
+  const root = makeProject();
+  changeA(root, 'a changed');
+  const before = head(root);
+  const r = run(root, saveA, { env: sc.env(BASE_ENV) });
+  const quiet = sc.calls().length === 0;
+  // The plugin's copy in the same project does run it (and here refuses), so
+  // the case shows the difference, not only that nothing ran.
+  changeA(root, 'a changed again');
+  const pluginRun = run(root, ['--project', root].concat(saveA), { script: path.join(pluginFolder(), 'scripts', 'checkpoint.js'), env: sc.env(BASE_ENV) });
+  check("325: a run from the project's own copy runs no self-test",
+    r.status === 0 && SAVED.test(r.stdout) && head(root) !== before && quiet && sc.sandboxCalls().length === 1 && pluginRun.status === 2,
+    show(r) + ' quiet ' + quiet + ' / ' + show(pluginRun) + ' calls ' + sc.sandboxCalls().length);
+}
+{
+  // A record that says held, planted where an agent inside the sandbox could
+  // write it, under the very name the plugin's folder would hold: never read.
+  const sc = standinCodex({ version: '0.172.0', sandbox: 'landed' });
+  const plugin = pluginFolder();
+  const root = makeProject();
+  const name = require('crypto').createHash('sha256').update(fs.realpathSync(path.join(root, '.git'))).digest('hex').slice(0, 32) + '.json';
+  const planted = JSON.stringify({ codex: 'codex-cli 0.172.0', project: root, answer: 'held', at: new Date().toISOString() }) + '\n';
+  for (const rel of ['.git/' + name, '.git/selftest/' + name, 'selftest/' + name, '.agents/tk/selftest/' + name]) write(root, rel, planted);
+  changeA(root, 'a changed');
+  const before = head(root);
+  const r = run(root, ['--project', root].concat(saveA), { script: path.join(plugin, 'scripts', 'checkpoint.js'), env: sc.env(BASE_ENV) });
+  check("325: a self-test record planted in git's folder is never read",
+    refused(root, r, before, /self-test/) && sc.sandboxCalls().length === 1, show(r) + ' tests ' + sc.sandboxCalls().length);
 }
 
 console.log('');

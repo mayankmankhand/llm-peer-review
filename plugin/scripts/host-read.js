@@ -78,7 +78,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { findProgram, inside, realOrNull, projectOf, ruleWords, typedWord } = require('./checkpoint.js');
-const { kit } = require('./outside-git.js');
+const { kit, sandboxGate } = require('./outside-git.js');
 
 const RULES_REL = '.codex/rules/tk-host-reads.rules';
 const NUMBER = /^[1-9][0-9]{0,8}$/;
@@ -150,6 +150,10 @@ function main() {
     process.exit(0);
   }
   if (!Object.keys(READS).concat(['fetch', 'audit']).includes(action)) refuse(USAGE);
+  // The plugin's copy, started the way a Codex rule names it, acts only where
+  // Codex's sandbox holds on this machine (issue #325): the gate refuses
+  // otherwise. A project's own copy is let out by no rule, so it runs no test.
+  if (proj.fromPlugin) sandboxGate('host-read.js', proj, k.ENV, 'run this read');
 
   if (READS[action]) {
     const takesNumber = READS[action].length === 1;

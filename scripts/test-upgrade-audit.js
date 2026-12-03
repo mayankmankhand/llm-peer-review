@@ -2345,8 +2345,11 @@ if (OWN('7')) {
     }
     write(proj, RULES[0], old(proj, 'checkpoint.js'));
     write(proj, RULES[1], old(proj, 'host-read.js'));
-    const up = spawnSync('node', stampWithRows([SCRIPT, '--project', proj, '--plugin-root', cached, '--stamp']), { encoding: 'utf8' });
-    const set = spawnSync('node', [path.join(cached, 'scripts', 'setup-project.js'), '--project', twin, '--plugin-root', cached, '--agents', 'codex'], { encoding: 'utf8' });
+    // A rule is written only where the sandbox self-test holds (Step 4): a
+    // stand-in codex whose sandbox holds stands in for Codex on this machine.
+    const heldEnv = require('./standin-codex.js').standinCodex({ sandbox: 'held' }).env(process.env);
+    const up = spawnSync('node', stampWithRows([SCRIPT, '--project', proj, '--plugin-root', cached, '--stamp']), { encoding: 'utf8', env: heldEnv });
+    const set = spawnSync('node', [path.join(cached, 'scripts', 'setup-project.js'), '--project', twin, '--plugin-root', cached, '--agents', 'codex'], { encoding: 'utf8', env: heldEnv });
     const textOf = (root, rel) => (fs.existsSync(path.join(root, rel)) ? read(path.join(root, rel)) : null);
     const fourWords = (t) => { const m = /^\s*pattern\s*=\s*\[\s*("(?:[^"\\]|\\.)*")\s*,\s*("(?:[^"\\]|\\.)*")\s*,\s*("(?:[^"\\]|\\.)*")\s*,\s*("(?:[^"\\]|\\.)*")\s*\]\s*,?\s*$/m.exec(t || ''); return m ? [1, 2, 3, 4].map(i => JSON.parse(m[i])) : null; };
     const cw = fourWords(textOf(proj, RULES[0]));
@@ -2357,6 +2360,16 @@ if (OWN('7')) {
       up.status === 0 && set.status === 0 && cw !== null && cw[1] === path.join(cached, 'scripts', 'checkpoint.js') && cw[2] === '--project' && cw[3] === proj
         && hw !== null && hw[1] === path.join(cached, 'scripts', 'host-read.js') && hw[3] === proj && same,
       'upgrade ' + up.status + ' setup ' + set.status + ' checkpoint ' + JSON.stringify(cw) + ' host ' + JSON.stringify(hw) + ' same ' + same + ' | ' + up.stderr.slice(-300) + ' | ' + (set.stdout + set.stderr).slice(-200));
+    // Step 4: with no codex program on the search path the sandbox self-test
+    // cannot run, so the upgrade writes no rule, removes the old ones and says why.
+    const bare = fs.realpathSync((() => { const d = path.join(TMP, 'stamp-325-no-codex'); fs.mkdirSync(d, { recursive: true }); return d; })());
+    gitIn(bare, ['init', '-q']);
+    write(bare, '.claude/.toolkit-state.json', JSON.stringify({ version: '7.0.0', auditedVersion: '7.0.0', path: 'plugin', agents: ['codex'] }));
+    write(bare, RULES[0], old(bare, 'checkpoint.js'));
+    const none = spawnSync(process.execPath, stampWithRows([SCRIPT, '--project', bare, '--plugin-root', cached, '--stamp']), { encoding: 'utf8', env: Object.assign({}, process.env, { PATH: '/usr/bin:/bin' }) });
+    check('325: the upgrade writes no rule when the self-test cannot run',
+      none.status === 0 && RULES.every(rel => !fs.existsSync(path.join(bare, rel))) && /not copied:[^\n]*tk-checkpoint\.rules \(the sandbox self-test could not run/.test(none.stderr),
+      'status ' + none.status + ' left ' + RULES.filter(rel => fs.existsSync(path.join(bare, rel))).join(',') + ' | ' + none.stderr.split('\n').filter(l => /not copied|rules/.test(l)).join(' ').slice(0, 400));
   } finally {
     fs.rmSync(cached, { recursive: true, force: true });
   }

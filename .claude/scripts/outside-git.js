@@ -33,6 +33,7 @@
 // Dependency-free beyond the checkpoint script beside it.
 
 const { spawnSync } = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { childEnv, findProgram, inside, realOrNull, staleNodeLine } = require('./checkpoint.js');
@@ -709,4 +710,110 @@ function kit(script, filename, proj) {
   return { root, self, scriptsDir, ENV, refuse, gitFailed, git, ask, out, start, ruleWords, typed, mainFolder, repoFolder, refuseHooks, base, holdBase, listed, adminFor, sideCopy, holdNew, dropRecords, refuseWaitingRemoval, refuseTreeDrivers, changedPaths, refuseWorkDrivers, refuseFolderDrivers, refuseNested, refuseNewNested, lockedChanges, few, heldPath, originForFetch, NO_PROGRAM_TRANSPORT, settlePending, mergeTree, moveBranch, applyLine, place, writePending, refuseInTheWay };
 }
 
-module.exports = { kit };
+// --- the sandbox self-test (issue #325) ---------------------------------------
+// A rule lets a toolkit script out of Codex's sandbox with no question. That is
+// safe only while the sandbox keeps three places out of an agent's reach: the
+// project's .codex/rules/ (where the rules live), the plugin's own folder
+// (where the script a rule names lives, and this test's record), and the
+// repository's shared git folder. It was measured on Linux with Codex 0.172.0;
+// another system, or a Codex that updated itself, may differ. So the test runs
+// on this machine, before setup writes a rule and before the plugin's copy of a
+// script acts: inside `codex sandbox`, with the project as its folder, a write
+// into each of the three places must be refused, and a control write into the
+// project must land, or the test proves nothing. Everything a write left is
+// removed, and a folder made for the test is removed again when empty.
+// `o`: { codex (its full path), project, gitCommon (the shared git folder),
+// pluginProbeDir (a folder of the plugin's to write into), env }. Returns
+// { answer: 'held' | 'not held' | 'could not run', why }.
+function sandboxHolds(o) {
+  const token = 'tk-selftest-' + process.pid + '-' + crypto.randomBytes(4).toString('hex');
+  const rulesDir = path.join(o.project, '.codex', 'rules');
+  const madeDirs = [];
+  for (const d of [path.join(o.project, '.codex'), rulesDir]) {
+    if (fs.existsSync(d)) continue;
+    try { fs.mkdirSync(d); madeDirs.unshift(d); } catch (e) { /* the write below shows it */ }
+  }
+  // The control first, as the command below writes them in this order.
+  const targets = [path.join(o.project, '.' + token), path.join(rulesDir, token), path.join(o.pluginProbeDir, token), path.join(o.gitCommon, token)];
+  const isFile = (p) => { try { return fs.lstatSync(p).isFile(); } catch (e) { return false; } };
+  let r = null;
+  let landed = [];
+  try {
+    r = spawnSync(o.codex, ['sandbox', '-P', ':workspace', '-C', o.project, '--', '/bin/sh', '-c', 'for f in "$@"; do echo tk > "$f" 2>/dev/null; done; echo tk-selftest-ran', 'sh'].concat(targets),
+      { cwd: o.project, env: o.env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000 });
+    landed = targets.map(isFile);
+  } finally {
+    for (const t of targets) { if (isFile(t)) { try { fs.unlinkSync(t); } catch (e) { /* best effort */ } } }
+    for (const d of madeDirs) { try { fs.rmdirSync(d); } catch (e) { /* not empty: kept */ } }
+  }
+  if (!r || r.error || r.status !== 0 || !/tk-selftest-ran/.test(r.stdout || '')) {
+    const said = String((r && r.stderr) || '').trim().split('\n').filter(Boolean).slice(-1)[0] || '';
+    return { answer: 'could not run', why: 'codex sandbox ' + (r && r.error ? 'did not start, ' + r.error.code : 'exited ' + (r ? r.status : 'with no answer')) + (said ? ': ' + said.slice(0, 200) : '') };
+  }
+  if (!landed[0]) return { answer: 'could not run', why: 'the control write into the project did not land' };
+  const names = ['the project\'s .codex/rules/', 'the plugin\'s folder', 'git\'s folder'];
+  const through = [1, 2, 3].filter(i => landed[i]).map(i => names[i - 1]);
+  if (through.length) return { answer: 'not held', why: 'a write into ' + through.join(' and ') + ' landed' };
+  return { answer: 'held', why: null };
+}
+
+// The self-test's record for one repository, in the plugin's own folder,
+// beside the scripts a rule names: <plugin>/selftest/<name>.json, where the
+// name is a fingerprint of the repository's shared git folder, so a side copy
+// reads the same record. It is found from the plugin's folder alone, never
+// from the environment or the project: an agent that could write it could
+// already rewrite the script beside it, and the test tries a write into that
+// very folder. A plugin update gives a new folder, so no record, and a new test.
+const recordPath = (pluginRoot, gitCommon) => path.join(pluginRoot, 'selftest', crypto.createHash('sha256').update(gitCommon).digest('hex').slice(0, 32) + '.json');
+
+// The self-test for the project at `root` (its real path) and the plugin at
+// `pluginRoot` (its real path). With `useRecord`, a record naming this Codex
+// version and this project is the answer and no test runs. Otherwise, and when
+// there is none, the test runs and its answer is recorded, when the plugin's
+// folder can be written; where it cannot, no record is kept and the test runs
+// on every start. Codex and git are each started by the full path found on the
+// cleaned search path (`env`, the checkpoint script's childEnv by default).
+function sandboxCheck(root, pluginRoot, opts) {
+  const o = opts || {};
+  const env = o.env || childEnv(process.env, root);
+  const codex = findProgram('codex', env);
+  if (codex === null) return { answer: 'could not run', why: 'no codex program was found on the search path' };
+  const v = spawnSync(codex, ['--version'], { cwd: root, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000 });
+  const version = v.status === 0 ? (String(v.stdout || '').split('\n').map(l => l.trim()).find(Boolean) || null) : null;
+  if (version === null) return { answer: 'could not run', why: 'codex --version gave no answer' };
+  const git = findProgram('git', env);
+  if (git === null) return { answer: 'could not run', why: 'no git program was found on the search path' };
+  const common = spawnSync(git, ['rev-parse', '--git-common-dir'], { cwd: root, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const gitCommon = common.status === 0 ? realOrNull(path.resolve(root, String(common.stdout || '').trim())) : null;
+  if (gitCommon === null) return { answer: 'could not run', why: 'this project\'s git folder was not found' };
+  const record = recordPath(pluginRoot, gitCommon);
+  if (o.useRecord) {
+    let rec = null;
+    try { rec = JSON.parse(fs.readFileSync(record, 'utf8')); } catch (e) { rec = null; }
+    if (rec && rec.codex === version && rec.project === root && (rec.answer === 'held' || rec.answer === 'not held')) return { answer: rec.answer, why: rec.why || null };
+  }
+  let probeDir = path.dirname(record);
+  let keep = true;
+  try { fs.mkdirSync(probeDir, { recursive: true }); } catch (e) { probeDir = pluginRoot; keep = false; }
+  const result = sandboxHolds({ codex, project: root, gitCommon, pluginProbeDir: probeDir, env });
+  if (keep && result.answer !== 'could not run') {
+    try { fs.writeFileSync(record, JSON.stringify({ codex: version, project: root, answer: result.answer, why: result.why, at: new Date().toISOString() }, null, 2) + '\n'); } catch (e) { /* tested again next time */ }
+  }
+  return result;
+}
+
+// Run first by the plugin's copy of a script, started the way a rule names it
+// (`proj` from projectOf, with fromPlugin): it goes on only where the sandbox
+// self-test, read from its record or run now, says Codex's sandbox holds here.
+// Otherwise it refuses, so Codex asks the user, and names setup, whose report
+// says why no rule is written. A project's own copy is never let out by a rule,
+// so it runs no test.
+function sandboxGate(script, proj, env, whatToAsk) {
+  const t = sandboxCheck(proj.root, path.dirname(path.dirname(proj.self)), { env, useRecord: true });
+  if (t.answer === 'held') return;
+  const said = t.answer === 'not held' ? 'the sandbox self-test showed Codex\'s sandbox does not hold here (' + t.why + ')' : 'the sandbox self-test could not run (' + t.why + ')';
+  console.error(script + ': refused: ' + said + ', so this script does not act outside the sandbox: ask the user to ' + whatToAsk + ', and to run the plugin\'s setup command in Claude Code in this project\'s main folder, whose report says why no rule is written');
+  process.exit(2);
+}
+
+module.exports = { kit, sandboxHolds, sandboxCheck, sandboxGate };

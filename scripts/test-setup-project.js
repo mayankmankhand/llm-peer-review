@@ -67,9 +67,10 @@ function initRepo(repo) {
   git(repo, ['config', 'maintenance.auto', 'false']);
 }
 function commitAll(repo, msg) { git(repo, ['add', '-A']); git(repo, ['commit', '-qm', msg]); }
-// `script` runs another copy of setup-project.js (a mutant in a temp dir).
-function run(project, pluginRoot, args, script) {
-  const r = spawnSync('node', [script || SCRIPT, '--project', project, '--plugin-root', pluginRoot, ...(args || [])], { encoding: 'utf8' });
+// `script` runs another copy of setup-project.js (a mutant in a temp dir), and
+// `env` its environment (issue #325: a stand-in codex first on the search path).
+function run(project, pluginRoot, args, script, env) {
+  const r = spawnSync(process.execPath, [script || SCRIPT, '--project', project, '--plugin-root', pluginRoot, ...(args || [])], { encoding: 'utf8', env: env || process.env });
   return { status: r.status, out: (r.stdout || '') + (r.stderr || '') };
 }
 // Every folder under root (not .git), for the undo checks: a run's new folders
@@ -2148,12 +2149,15 @@ fs.rmSync(layoutRepo, { recursive: true, force: true });
   const ignoreLines = (root) => (readOr(root, '.gitignore') || '').split(/\r?\n/);
   const ignoredByGit = (root, rel) => spawnSync('git', ['check-ignore', '-q', rel], { cwd: root }).status;
 
+  // A rule is written only where the sandbox self-test holds (issue #325): a
+  // stand-in codex whose sandbox holds stands in for Codex on this machine.
+  const heldEnv = require('./standin-codex.js').standinCodex({ sandbox: 'held' }).env(process.env);
   const fresh = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-rules-'));
   initRepo(fresh);
   write(fresh, 'README.md', '# app\n');
   commitAll(fresh, 'init');
-  const first = run(fresh, newPlugin, ['--agents', 'codex']);
-  const again = run(fresh, newPlugin);
+  const first = run(fresh, newPlugin, ['--agents', 'codex'], undefined, heldEnv);
+  const again = run(fresh, newPlugin, [], undefined, heldEnv);
   const scriptPath = path.join(fs.realpathSync(fresh), '.agents', 'tk', 'scripts', 'checkpoint.js');
   const pluginScript = path.join(newPlugin, 'scripts', 'checkpoint.js');
   const rules = readOr(fresh, RULES) || '';
@@ -2193,7 +2197,7 @@ fs.rmSync(layoutRepo, { recursive: true, force: true });
   const before = run(old, oldPlugin, ['--agents', 'codex']);
   const hadOld = readOr(old, '.codex/config.toml') === OLD && ignoreLines(old).includes('/.codex/config.toml');
   commitAll(old, 'set up');
-  const after = run(old, newPlugin);
+  const after = run(old, newPlugin, [], undefined, heldEnv);
   check('314: setup rewrites the old permission file and says so',
     before.status === 0 && hadOld && after.status === 0 && readOr(old, '.codex/config.toml') === CAP
       && !ignoreLines(old).includes('/.codex/config.toml') && ignoreLines(old).includes('/' + RULES) && ignoredByGit(old, '.codex/config.toml') === 1
@@ -2253,7 +2257,8 @@ fs.rmSync(layoutRepo, { recursive: true, force: true });
   initRepo(project);
   write(project, 'README.md', '# app\n');
   commitAll(project, 'init');
-  const first = run(project, plugin, ['--agents', 'codex']);
+  // A rule is written only where the sandbox self-test holds (issue #325).
+  const first = run(project, plugin, ['--agents', 'codex'], undefined, require('./standin-codex.js').standinCodex({ sandbox: 'held' }).env(process.env));
   check('314: setup writes a rules file that is the same on every machine and saves it in git',
     first.status === 0 && readOr(project, '.codex/rules/tk-sends.rules') === SENDS && ignoredByGit(project, '.codex/rules/tk-sends.rules') === 1
       && !(readOr(project, '.gitignore') || '').split(/\r?\n/).includes('/.codex/rules/tk-sends.rules')
@@ -2400,12 +2405,18 @@ fs.rmSync(layoutRepo, { recursive: true, force: true });
     return { status: r.status, err: r.stderr || '' };
   };
   const hookOf = (repo) => readOr(repo, '.git/hooks/pre-push');
+  // Since Step 4 a rule is written only where the sandbox self-test holds: a
+  // stand-in codex whose sandbox holds stands in for Codex on this machine.
+  const { standinCodex } = require('./standin-codex.js');
+  const held = standinCodex({ sandbox: 'held' });
+  const heldEnv = held.env(process.env);
+  const runHeld = (project, plugin, args) => run(project, plugin, args, undefined, heldEnv);
   try {
     const safe = rulePlugin(testsHome);
     const inTemp = rulePlugin(os.tmpdir());
 
     const p1 = newProject('setup-325-words-');
-    const r1 = run(p1, safe, ['--agents', 'codex']);
+    const r1 = runHeld(p1, safe, ['--agents', 'codex']);
     const cw = words(p1, MACHINE[0]);
     const hw = words(p1, MACHINE[1]);
     check("325: the checkpoint rule names the plugin's script and this project as fixed words",
@@ -2419,10 +2430,10 @@ fs.rmSync(layoutRepo, { recursive: true, force: true });
     // folder it is removed, with the reason in the report.
     const p2 = newProject('setup-325-old-');
     plantOld(p2);
-    const r2 = run(p2, safe, ['--agents', 'codex']);
+    const r2 = runHeld(p2, safe, ['--agents', 'codex']);
     const p2t = newProject('setup-325-old-temp-');
     plantOld(p2t);
-    const r2t = run(p2t, inTemp, ['--agents', 'codex']);
+    const r2t = runHeld(p2t, inTemp, ['--agents', 'codex']);
     const rewritten = words(p2, MACHINE[0]);
     check('325: a rule that names a script inside the project is replaced',
       r2.status === 0 && rewritten !== null && rewritten[1] === path.join(safe, 'scripts', 'checkpoint.js') && rewritten[3] === p2
@@ -2433,17 +2444,17 @@ fs.rmSync(layoutRepo, { recursive: true, force: true });
     // newer version than this plugin: the rules an earlier run wrote go, and
     // the report names them (issue 321, gap 2).
     const p3 = newProject('setup-325-unchosen-');
-    run(p3, safe, ['--agents', 'codex']);
+    runHeld(p3, safe, ['--agents', 'codex']);
     const had3 = MACHINE.every(rel => exists(p3, rel));
-    const r3 = run(p3, safe, ['--agents', 'gemini']);
+    const r3 = runHeld(p3, safe, ['--agents', 'gemini']);
     const p3n = newProject('setup-325-none-');
-    run(p3n, safe, ['--agents', 'codex']);
-    const r3n = run(p3n, safe, ['--agents', 'none']);
+    runHeld(p3n, safe, ['--agents', 'codex']);
+    const r3n = runHeld(p3n, safe, ['--agents', 'none']);
     const p3v = newProject('setup-325-newer-');
-    run(p3v, safe, ['--agents', 'codex']);
+    runHeld(p3v, safe, ['--agents', 'codex']);
     const copyManifest = JSON.parse(read(p3v, '.agents/tk/manifest.json'));
     write(p3v, '.agents/tk/manifest.json', JSON.stringify(Object.assign(copyManifest, { version: '99.0.0' }), null, 2) + '\n');
-    const r3v = run(p3v, safe);
+    const r3v = runHeld(p3v, safe);
     const goneAll = [[p3, r3], [p3n, r3n], [p3v, r3v]].every(([p, r]) => r.status === 0 && MACHINE.every(rel => !exists(p, rel) && removedLine(r.out, rel)));
     check('325: the rules go when Codex is no longer chosen and when the copy claims a newer version',
       had3 && goneAll,
@@ -2473,9 +2484,9 @@ fs.rmSync(layoutRepo, { recursive: true, force: true });
     const p6 = newProject('setup-325-plugin-inside-');
     const inside = path.join(p6, 'tools', 'tk-plugin');
     fs.cpSync(safe, inside, { recursive: true });
-    const r6 = run(p6, inside, ['--agents', 'codex']);
+    const r6 = runHeld(p6, inside, ['--agents', 'codex']);
     const p6t = newProject('setup-325-plugin-temp-');
-    const r6t = run(p6t, inTemp, ['--agents', 'codex']);
+    const r6t = runHeld(p6t, inTemp, ['--agents', 'codex']);
     check('325: no rule is written when the plugin folder is inside the project or a temp folder',
       r6.status === 0 && r6t.status === 0 && MACHINE.every(rel => !exists(p6, rel) && !exists(p6t, rel))
         && /not copied:[^\n]*tk-checkpoint\.rules \([^)]*inside the project/.test(r6.out) && /not copied:[^\n]*tk-checkpoint\.rules \([^)]*temp folder/.test(r6t.out),
@@ -2496,6 +2507,31 @@ fs.rmSync(layoutRepo, { recursive: true, force: true });
       r7.status === 0 && (hookOf(p7) || '').includes('"$HOME/.claude/plugins/data/tk-llm-peer-review/current/scripts/pre-push-check.js"') && !(hookOf(p7) || '').includes('check=.agents/')
         && r7own.status === 0 && hookOf(p7own) === '#!/bin/sh\nexit 0\n' && r7edit.status === 0 && hookOf(p7edit) === OLD_HOOK + '# a line of my own\n',
       'old rewritten ' + !(hookOf(p7) || '').includes('check=.agents/') + ' own kept ' + (hookOf(p7own) === '#!/bin/sh\nexit 0\n') + ' edited kept ' + (hookOf(p7edit) === OLD_HOOK + '# a line of my own\n') + ' | ' + r7.out.slice(-200));
+
+    // Step 4: a rule only where the sandbox self-test holds. It cannot run with
+    // no codex program on the search path, or when the sandbox will not start;
+    // it does not hold when a write it must refuse lands, git's folder included.
+    const p8 = newProject('setup-325-no-codex-');
+    const r8 = run(p8, safe, ['--agents', 'codex'], undefined, Object.assign({}, process.env, { PATH: '/usr/bin:/bin' }));
+    const failing = standinCodex({ sandbox: 'fail' });
+    const p8f = newProject('setup-325-codex-fails-');
+    const r8f = run(p8f, safe, ['--agents', 'codex'], undefined, failing.env(process.env));
+    const noTest = (r) => /not copied:[^\n]*tk-checkpoint\.rules \(the sandbox self-test could not run/.test(r.out);
+    check('325: no rule is written when the sandbox self-test cannot run',
+      r8.status === 0 && r8f.status === 0 && MACHINE.every(rel => !exists(p8, rel) && !exists(p8f, rel)) && noTest(r8) && noTest(r8f),
+      'no codex: ' + MACHINE.filter(rel => exists(p8, rel)).join(',') + ' ' + r8.out.split('\n').filter(l => /not copied/.test(l)).join(' ').slice(0, 250) + ' | failing: ' + r8f.out.split('\n').filter(l => /not copied/.test(l)).join(' ').slice(0, 250));
+    const landing = standinCodex({ sandbox: 'landed' });
+    const p9 = newProject('setup-325-write-lands-');
+    const r9 = run(p9, safe, ['--agents', 'codex'], undefined, landing.env(process.env));
+    check('325: no rule is written when the self-test shows a write landed',
+      r9.status === 0 && MACHINE.every(rel => !exists(p9, rel)) && /not copied:[^\n]*tk-checkpoint\.rules \(the sandbox self-test showed[^\n]*landed/.test(r9.out) && landing.sandboxCalls().length === 1,
+      MACHINE.filter(rel => exists(p9, rel)).join(',') + ' tests ' + landing.sandboxCalls().length + ' ' + r9.out.split('\n').filter(l => /not copied/.test(l)).join(' ').slice(0, 300));
+    const gitLands = standinCodex({ sandbox: 'git-lands' });
+    const p10 = newProject('setup-325-git-lands-');
+    const r10 = run(p10, safe, ['--agents', 'codex'], undefined, gitLands.env(process.env));
+    check("325: no rule is written when a write to git's folder lands",
+      r10.status === 0 && MACHINE.every(rel => !exists(p10, rel)) && /not copied:[^\n]*tk-checkpoint\.rules \(the sandbox self-test showed[^\n]*git's[^\n]*landed/.test(r10.out),
+      MACHINE.filter(rel => exists(p10, rel)).join(',') + ' ' + r10.out.split('\n').filter(l => /not copied/.test(l)).join(' ').slice(0, 300));
   } finally {
     for (const d of made) fs.rmSync(d, { recursive: true, force: true });
   }

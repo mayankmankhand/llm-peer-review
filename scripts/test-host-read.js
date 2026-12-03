@@ -301,7 +301,8 @@ console.log('\nthe host-read script');
   const target = makeProject(GITHUB);
   const elsewhere = makeProject('https://github.com/example/elsewhere.git');
   forget();
-  const r = run(target, ['--project', target, 'issue', '7'], { script, cwd: elsewhere });
+  // Since Step 4 the plugin's copy first checks that the sandbox holds here.
+  const r = run(target, ['--project', target, 'issue', '7'], { script, cwd: elsewhere, env: require('./standin-codex.js').standinCodex({ sandbox: 'held' }).env(BASE_ENV) });
   const asked = calls().filter(c => c.name === 'gh');
   const noProject = run(target, ['issue', '7'], { script, cwd: target });
   const fromCopy = run(target, ['--project', target, 'issue', '7']);
@@ -318,6 +319,28 @@ console.log('\nthe host-read script');
   const command = process.execPath + ' ' + script + ' --project ' + root;
   check('325: where prints the four words the host-read rule names',
     printed.status === 0 && ['issue <n>', 'pr <n>', 'pr-list', 'pr-diff <n>', 'merged', 'fetch [<branch>]', 'audit'].every(f => printed.stdout.includes('  ' + command + ' ' + f)), show(printed).slice(0, 400));
+}
+
+// Issue #325: started the way the rule names it, the plugin's copy runs the
+// sandbox self-test first, as the checkpoint script does: the same Codex
+// version reads its record, another version tests again, and a failed test
+// refuses before anything is read. A stand-in codex plays the sandbox.
+{
+  const { standinCodex } = require('./standin-codex.js');
+  const sc = standinCodex({ version: '0.172.0', sandbox: 'held' });
+  const script = path.join(pluginFolder(), 'scripts', 'host-read.js');
+  const root = makeProject(GITHUB);
+  forget();
+  const env = () => sc.env(BASE_ENV);
+  const first = run(root, ['--project', root, 'issue', '7'], { script, env: env() });
+  const again = run(root, ['--project', root, 'issue', '7'], { script, env: env() });
+  const readsBefore = calls().filter(c => c.name === 'gh').length;
+  sc.set({ version: '0.173.0', sandbox: 'landed' });
+  const third = run(root, ['--project', root, 'issue', '7'], { script, env: env() });
+  check('325: another Codex version runs the self-test again before anything is read',
+    first.status === 0 && again.status === 0 && readsBefore === 2 && sc.sandboxCalls().length === 2
+      && refused(third, /self-test[^\n]*setup command/) && calls().filter(c => c.name === 'gh').length === 2,
+    show(first) + ' / ' + show(third) + ' tests ' + sc.sandboxCalls().length + ' reads ' + calls().filter(c => c.name === 'gh').length);
 }
 
 console.log('');

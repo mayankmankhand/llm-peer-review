@@ -531,6 +531,20 @@ function fillLayoutTemplate(source, project, pluginRoot) {
   if (/\{\{/.test(text)) return { why: 'it names a script inside the project, which a pull can change' };
   return { text: Buffer.from(text, 'utf8') };
 }
+// The sandbox self-test for one plan (issue #325): null when Codex's sandbox
+// held here, else why no rule is written. It runs inside `codex sandbox` (the
+// shared module beside this script has it), and its record goes into the
+// plugin's folder, beside the scripts a rule names, where the plugin's copy of
+// a script reads it before it acts. A rule is written only where it held.
+function selfTestWhy(project, pluginRoot) {
+  let check = null;
+  try { check = require('./outside-git.js').sandboxCheck; } catch (e) { check = null; }
+  if (typeof check !== 'function') return 'the sandbox self-test could not run: this plugin carries no sandbox check';
+  const real = (p) => { try { return fs.realpathSync(p); } catch (e) { return path.resolve(p); } };
+  const t = check(real(project), real(pluginRoot), { useRecord: false });
+  if (t.answer === 'held') return null;
+  return t.answer === 'not held' ? 'the sandbox self-test showed Codex\'s sandbox does not hold here: ' + t.why : 'the sandbox self-test could not run: ' + t.why;
+}
 // The rules files setup writes per machine (issue #325): each lets one toolkit
 // script out of Codex's sandbox with no question. Setup owns them, so one
 // that is not due here is removed, whatever it holds, and named with `why`
@@ -588,6 +602,8 @@ function planAgentsLayout(project, pluginRoot, agents, anyVersion, leaving) {
   // nothing outside a repository.
   let dotGit = null;
   try { dotGit = fs.statSync(path.join(project, '.git')); } catch (e) { dotGit = null; }
+  // The sandbox self-test's answer, once it has run for a rule (see below).
+  let selfTest;
   for (const rel of Object.keys(manifest.files).sort()) {
     const entry = manifest.files[rel];
     if (!isJsonObject(entry)) continue;
@@ -613,7 +629,12 @@ function planAgentsLayout(project, pluginRoot, agents, anyVersion, leaving) {
       // wrote one: setup owns the file, and an old one may name the project's
       // own copy of a script, which a pull can change.
       const filled = fillLayoutTemplate(source, project, pluginRoot);
-      const why = unsafeRuleProgram(process.execPath, project, sandboxTemps()) || unsafePluginFolder(pluginRoot, project, sandboxTemps()) || filled.why || null;
+      let why = unsafeRuleProgram(process.execPath, project, sandboxTemps()) || unsafePluginFolder(pluginRoot, project, sandboxTemps()) || filled.why || null;
+      // Last, the sandbox self-test, once for the whole plan.
+      if (why === null) {
+        if (selfTest === undefined) selfTest = selfTestWhy(project, pluginRoot);
+        why = selfTest;
+      }
       if (why !== null) {
         if (current !== null) dropMachineRules(project, plan, null, [dest]);
         plan.problems.push(dest + ' (' + why + ', so no rule is written' + (current !== null ? ', the one here is removed,' : '') + ' and Codex asks first)');

@@ -287,6 +287,10 @@ function main() {
     process.exit(0);
   }
   if (action !== 'save' && action !== 'undo') refuse(USAGE);
+  // The plugin's copy, started the way a Codex rule names it, acts only where
+  // Codex's sandbox holds on this machine (issue #325): the gate refuses
+  // otherwise. A project's own copy is let out by no rule, so it runs no test.
+  if (proj.fromPlugin) require('./outside-git.js').sandboxGate('checkpoint.js', proj, ENV, action === 'save' ? 'save this checkpoint' : 'undo this checkpoint');
 
   // --- the repository, and the hooks it would run ---------------------------------
   // The shared module's checks, the same ones the other three scripts make. It
