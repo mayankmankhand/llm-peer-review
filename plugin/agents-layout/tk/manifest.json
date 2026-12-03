@@ -1,11 +1,11 @@
 {
-  "version": "8.1.0",
+  "version": "8.1.1",
   "files": {
     "AGENTS.md": {
       "path": "AGENTS.md",
       "tool": "all",
       "block": true,
-      "sha256": "0d406989866f9c9c704bffdd41a17c6dc32f0c6eff4a2ce76fd19d8ebd018cfb"
+      "sha256": "618525d53e134e3bf9cfc74728d2c014bd668242cc73d69fe451e400df94549c"
     },
     "antigravity/agents/audit-skeptic.md": {
       "path": ".agents/agents/audit-skeptic.md",
@@ -615,7 +615,7 @@
     "tk/README.md": {
       "path": ".agents/tk/README.md",
       "tool": "all",
-      "sha256": "106b0a655ed75602a3d435ad0f602f978adaa892956696adf825076a4f0c7f0c"
+      "sha256": "41c19b31875e2d33848315b7c0f7772749af4e3dcec0159431fffcfee007bb86"
     },
     "tk/scripts/ask-gemini.js": {
       "path": ".agents/tk/scripts/ask-gemini.js",
@@ -820,7 +820,7 @@
     "tk/skills/shared/html-outputs.md": {
       "path": ".agents/tk/skills/shared/html-outputs.md",
       "tool": "all",
-      "sha256": "da86a33205d8082f5eddc7e555947a7e3c3cfebd3dc23bb5fb64957fc1b4f72c"
+      "sha256": "6ddcc262a88e3a1cc8d22cf01148d086d4e92bbf945e0b377cc2f99996f4b643"
     },
     "tk/skills/shared/html-own-files.md": {
       "path": ".agents/tk/skills/shared/html-own-files.md",
@@ -910,12 +910,12 @@
     "tk/skills/shared/toolkit-reference.md": {
       "path": ".agents/tk/skills/shared/toolkit-reference.md",
       "tool": "all",
-      "sha256": "5b82ca5ff7fbbe2d1af81a5525902b6d4d7e1168fa2d6e025991a12fc1fa0576"
+      "sha256": "a9fc3fec7d24338082096f6d33356dfdd635413f65605d719ec6e390d1c14057"
     },
     "tk/version.json": {
       "path": ".agents/tk/version.json",
       "tool": "all",
-      "sha256": "c0205d4c7f3eacb6c86884d4fe82874087020e91ad70e70ac71907239f176f4d"
+      "sha256": "4186f56423547abf9af87d69d9997a878cb480fe28f1d0c94dd2fe6cc63b0c6f"
     }
   },
   "routes": {

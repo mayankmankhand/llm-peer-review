@@ -187,6 +187,7 @@ Adding a pipeline stage demands three sweeps: flow prose, data-lifecycle rules, 
 After a security fix, spend one adversarial round on it with a canary outside the sandbox.
 After a security fix, spend one adversarial round on it with a canary outside the sandbox; the fixer's fixtures model only what the fixer imagined.
 After adding a lesson lead, rebuild `seed/toolkit-lesson-leads.txt` with `scripts/seed-history.js`.
+After changing a command's arguments, rerun every caller that throws its output away: its failure is silent.
 After moving text between files, sweep for "above", "below" and quoted heading names before calling it done.
 Aim a check at a suite's FAIL line: the release check always shows it, but may cut the list at the end.
 Aim a seeded finding's proof at its claim, never at the absence of a word a guessed fix would add.
