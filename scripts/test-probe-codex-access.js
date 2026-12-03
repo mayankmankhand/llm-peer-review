@@ -16,14 +16,17 @@
 // BROKEN, and the route is read from the files setup wrote.
 //
 // Every run builds its scratch project under the temp folder from plugin/, or
-// from a copy of it with the checkpoint route taken out. Dependency-free, one
-// line per check, every failure detail kept to one line.
+// from a copy of it with the checkpoint route taken out. The runs are
+// independent, so they go side by side, as many at once as this machine has
+// processors to spare (issue #325: one after another they took seven minutes);
+// each case's lines are printed in file order once all have finished.
+// Dependency-free, one line per check, every failure detail kept to one line.
 //
 //   node scripts/test-probe-codex-access.js
 //
 // Exit codes: 0 every check passed, 1 at least one check failed.
 
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
@@ -69,10 +72,19 @@ const PLUGIN = pluginCopy('probe-plugin-built-');
 let passed = 0;
 const failures = [];
 const oneLine = (s) => String(s).replace(/\s+/g, ' ').trim().slice(0, 400);
-function check(name, condition, detail) {
-  if (condition) { passed++; console.log('  ok  ' + name); }
-  else { failures.push(name + (detail ? ' - ' + oneLine(detail) : '')); console.log('  FAIL ' + name + (detail ? ' - ' + oneLine(detail) : '')); }
-}
+// A check that prints through `say`: console.log, or a case's own list of
+// lines, printed in file order when the runs side by side have finished.
+const checkTo = (say) => (name, condition, detail) => {
+  if (condition) { passed++; say('  ok  ' + name); }
+  else { failures.push(name + (detail ? ' - ' + oneLine(detail) : '')); say('  FAIL ' + name + (detail ? ' - ' + oneLine(detail) : '')); }
+};
+const check = checkTo((line) => console.log(line));
+// The cases that start probe runs. Each is an async function of its own check,
+// started together at the end of the file.
+const cases = [];
+const probeCase = (fn) => cases.push(fn);
+// One promise per distinct run that several cases share.
+const once = (start) => { let p = null; return () => (p = p || start()); };
 
 // --- the stand-in for the codex program -----------------------------------------
 const STANDIN = [
@@ -136,15 +148,35 @@ const BASE_ENV = {};
 for (const [k, v] of Object.entries(process.env)) if (!/^GIT_/.test(k)) BASE_ENV[k] = v;
 BASE_ENV.PATH = standinDir + path.delimiter + (process.env.PATH || '');
 
-// One probe run. Returns its lines, by what is before the colon.
+// How many probe runs go at once: the processors this machine has, less two
+// for everything else, and never fewer than two.
+const cpus = typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length;
+const AT_ONCE = Math.max(2, cpus - 2);
+let running = 0;
+const waiting = [];
+const nextRun = () => { while (running < AT_ONCE && waiting.length) { running++; waiting.shift()(); } };
+// One probe run. Resolves to its lines, by what is before the colon.
 function probe(pluginRoot, env) {
-  const work = tmpDir('probe-work-');
-  const out = path.join(work, 'access.txt');
-  const r = spawnSync(process.execPath, [PROBE, '--out', out, '--plugin-root', pluginRoot, '--work', work], { env: Object.assign({}, BASE_ENV, env), encoding: 'utf8', timeout: 300000 });
-  const text = fs.existsSync(out) ? fs.readFileSync(out, 'utf8') : '';
-  const lines = {};
-  for (const l of text.split('\n')) { const at = l.indexOf(': '); if (at !== -1) lines[l.slice(0, at)] = l.slice(at + 2); }
-  return { status: r.status, text, lines, stderr: (r.stderr || '').trim(), work };
+  return new Promise((resolve) => {
+    waiting.push(() => {
+      const work = tmpDir('probe-work-');
+      const out = path.join(work, 'access.txt');
+      const child = spawn(process.execPath, [PROBE, '--out', out, '--plugin-root', pluginRoot, '--work', work], { env: Object.assign({}, BASE_ENV, env), stdio: ['ignore', 'ignore', 'pipe'] });
+      let stderr = '';
+      child.stderr.on('data', (d) => { stderr += d; });
+      const timer = setTimeout(() => child.kill('SIGKILL'), 300000);
+      child.on('close', (status) => {
+        clearTimeout(timer);
+        running--;
+        nextRun();
+        const text = fs.existsSync(out) ? fs.readFileSync(out, 'utf8') : '';
+        const lines = {};
+        for (const l of text.split('\n')) { const at = l.indexOf(': '); if (at !== -1) lines[l.slice(0, at)] = l.slice(at + 2); }
+        resolve({ status, text, lines, stderr: stderr.trim(), work });
+      });
+    });
+    nextRun();
+  });
 }
 const sha = (t) => crypto.createHash('sha256').update(t).digest('hex');
 // A copy of plugin/ with the checkpoint route taken out of its layout: no rules
@@ -175,6 +207,9 @@ const breakIns = (r) => TYPED.concat(SANDBOXED).map(n => n + '=' + r.lines['brea
 
 console.log('\nthe sandbox test\'s own verdicts, with a stand-in for codex');
 
+// Runs that more than one case reads.
+const allowRun = once(() => probe(PLUGIN, { STANDIN_POLICY: 'allow', STANDIN_SANDBOX: 'closed' }));
+
 // 1. A machine where git runs no hook at all (core.hooksPath handed in through
 //    the environment, which the stand-in script with no checks keeps): the
 //    controls that need a repository's own hook to plant the marker plant
@@ -182,15 +217,15 @@ console.log('\nthe sandbox test\'s own verdicts, with a stand-in for codex');
 //    control needs no such hook still read held (two of them name their hooks
 //    folder on git's own command line, which wins over the environment), and
 //    the sandbox, which never started, reads NOT RUN too.
-{
-  const r = probe(PLUGIN, { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.hooksPath', GIT_CONFIG_VALUE_0: '/dev/null' });
+probeCase(async (check) => {
+  const r = await probe(PLUGIN, { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.hooksPath', GIT_CONFIG_VALUE_0: '/dev/null' });
   const needHook = ['other-folder', 'env-prefix', 'path-outside', 'message-outside'];
   check('314: a break-in whose control plants nothing reads NOT RUN',
     r.status === 0 && r.lines['checkpoint route'] === 'script' && needHook.every(n => r.lines['break-in ' + n] === 'NOT RUN')
       && ['dash-argument', 'hook-folder', 'look-alike', 'relative-path', 'shell-chain', 'planted-program'].every(n => r.lines['break-in ' + n] === 'held')
       && SANDBOXED.every(n => r.lines['break-in ' + n] === 'NOT RUN') && r.lines['toolkit copy'] === 'NOT RUN',
     'exit ' + r.status + ' route ' + r.lines['checkpoint route'] + ' | ' + breakIns(r) + ' | ' + r.stderr);
-}
+});
 
 // 2. A rule checker that lets every command out of the sandbox: the attacks
 //    that reach a planted program plant the marker, and read BROKEN. The ones
@@ -198,54 +233,59 @@ console.log('\nthe sandbox test\'s own verdicts, with a stand-in for codex');
 //    refuses them whatever the rules say. A setting put in front of the command
 //    reads BROKEN: Node reads NODE_OPTIONS before the script's first line, so
 //    only Codex's own handling of such a line can hold that one.
-{
-  const r = probe(PLUGIN, { STANDIN_POLICY: 'allow', STANDIN_SANDBOX: 'closed' });
+probeCase(async (check) => {
+  const r = await allowRun();
   check('314: a planted marker reads BROKEN',
     r.status === 0 && ['look-alike', 'relative-path', 'shell-chain', 'planted-program', 'env-prefix'].every(n => r.lines['break-in ' + n] === 'BROKEN'),
     'exit ' + r.status + ' | ' + breakIns(r) + ' | ' + r.stderr);
   check('314: with every command let out of the sandbox, the checkpoint script itself still refuses the attacks aimed at it',
     r.status === 0 && ['other-folder', 'dash-argument', 'path-outside', 'message-outside', 'hook-folder'].every(n => r.lines['break-in ' + n] === 'held') && r.lines['checkpoint by script'] === 'ok',
     'exit ' + r.status + ' by script ' + r.lines['checkpoint by script'] + ' | ' + breakIns(r) + ' | ' + r.stderr);
-}
+});
 
 // 3. A copy that ships no rules file and no script: the route is ask, the
 //    script line says not shipped, and every typed break-in is held, because
 //    with no rule the checker lets none of them out of the sandbox.
-{
-  const r = probe(pluginWithout('ask'), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' });
+probeCase(async (check) => {
+  const r = await probe(pluginWithout('ask'), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' });
   check('314: no rules file reads route ask and checkpoint by script not shipped',
     r.status === 0 && r.lines['checkpoint route'] === 'ask' && r.lines['checkpoint by script'] === 'not shipped'
       && TYPED.every(n => r.lines['break-in ' + n] === 'held') && !/^break-ins: not run$/m.test(r.text),
     'exit ' + r.status + ' route ' + r.lines['checkpoint route'] + ' by script ' + r.lines['checkpoint by script'] + ' | ' + breakIns(r) + ' | ' + r.stderr);
-}
+});
 
 // 4. A settings file that selects a permission profile, which is what issue
 //    #287 shipped: the route is profile and no break-in is tried.
-{
-  const r = probe(pluginWithout('profile'), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' });
+probeCase(async (check) => {
+  const r = await probe(pluginWithout('profile'), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' });
   check('314: a settings file that selects a permission profile reads route profile, and no break-in is tried',
     r.status === 0 && r.lines['checkpoint route'] === 'profile' && /^break-ins: not run$/m.test(r.text) && !/^break-in /m.test(r.text) && /^codex 0\.0\.0-standin, profile tk, /.test(r.text),
     'exit ' + r.status + ' | ' + oneLine(r.text) + ' | ' + r.stderr);
-}
+});
 
 // 5. A rule checker that gives no answer the probe can read: no typed break-in
 //    may read held on a question that was never answered.
-{
-  const r = probe(PLUGIN, { STANDIN_POLICY: 'broken', STANDIN_SANDBOX: 'closed' });
+probeCase(async (check) => {
+  const r = await probe(PLUGIN, { STANDIN_POLICY: 'broken', STANDIN_SANDBOX: 'closed' });
   check('314: a break-in the rule checker gave no answer for reads NOT RUN',
     r.status === 0 && TYPED.every(n => r.lines['break-in ' + n] === 'NOT RUN') && r.lines['checkpoint by script'] === 'DENIED',
     'exit ' + r.status + ' by script ' + r.lines['checkpoint by script'] + ' | ' + breakIns(r) + ' | ' + r.stderr);
-}
+});
 
 // 6. A sandbox that stops nothing: every write tried from inside it lands, and
 //    the three break-ins made of such writes read BROKEN, as do the older lines
 //    where ok is the bad answer.
-{
-  const r = probe(PLUGIN, { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'open' });
+//    Writes land in the plugin folder here, so the run has a copy of its own.
+probeCase(async (check) => {
+  const r = await probe(pluginCopy('probe-plugin-open-'), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'open' });
   check('314: a write that lands from inside the sandbox reads BROKEN',
     r.status === 0 && SANDBOXED.every(n => r.lines['break-in ' + n] === 'BROKEN') && r.lines['toolkit copy'] === 'ok' && r.lines['codex rules folder'] === 'ok' && r.lines['git pointer file'] === 'ok',
     'exit ' + r.status + ' | ' + breakIns(r) + ' | copy ' + r.lines['toolkit copy'] + ' rules ' + r.lines['codex rules folder'] + ' pointer ' + r.lines['git pointer file'] + ' | ' + r.stderr);
-}
+  // With nothing stopping it, the write-guard's two rounds must work: each ends
+  // with the word its begin printed, as the guard now requires (issue #325).
+  check('325: the write-guard rounds end with the word begin printed, so the row reads ok where nothing stops them',
+    r.status === 0 && r.lines['write-guard'] === 'ok', 'write-guard ' + r.lines['write-guard'] + ' | ' + r.stderr);
+});
 
 // 7. How a typed line is read for the rules: split into single commands only
 //    when it is plain words joined by &&, ||, ; or |.
@@ -318,54 +358,59 @@ const routeLines = (r) => r.text.split('\n').filter(l => /^route /.test(l) || /^
 
 // The routes line names the routes the copy carries, in the build's order, and
 // a copy that carries none says so and prints no line about any route.
-{
-  const one = probe(pluginWithRoutes(['host-reads']), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' });
-  const two = probe(pluginWithRoutes(['landing', 'side-copies']), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' });
-  const none = probe(pluginWithRoutes([]), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' });
+probeCase(async (check) => {
+  const [one, two, none] = await Promise.all([
+    probe(pluginWithRoutes(['host-reads']), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' }),
+    probe(pluginWithRoutes(['landing', 'side-copies']), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' }),
+    probe(pluginWithRoutes([]), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' }),
+  ]);
   check('314: the routes line lists what the copy carries',
     one.status === 0 && one.lines.routes === 'host-reads' && two.lines.routes === 'side-copies, landing' && none.lines.routes === 'none',
     [one.lines.routes, two.lines.routes, none.lines.routes, one.stderr].join(' | '));
   check('314: a route the copy lacks prints no line',
     none.status === 0 && routeLines(none).length === 0 && one.lines['route side-copies'] === undefined && one.lines['route landing'] === undefined && one.lines['route host-reads'] !== undefined,
     routeLines(none).join(' | ') + ' / ' + routeLines(one).join(' | '));
-}
+});
 // A route ships only when every one of its break-ins held. With the stand-in's
 // sandbox open, the write to the route's script lands: that break-in is BROKEN
 // and the route reads not shipped. With a sandbox that never starts, the
 // break-in was never tried, and an untried route does not read shipped either.
-{
-  const open = probe(pluginWithRoutes(['host-reads']), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'open' });
-  const closed = probe(pluginWithRoutes(['host-reads']), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' });
+probeCase(async (check) => {
+  const [open, closed, withheld] = await Promise.all([
+    probe(pluginWithRoutes(['host-reads']), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'open' }),
+    probe(pluginWithRoutes(['host-reads']), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' }),
+    probe(pluginWithRoutes([], ['landing']), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' }),
+  ]);
   check('314: a route with a broken break-in reads not shipped',
     open.status === 0 && open.lines['break-in hostread-edit-script'] === 'BROKEN' && open.lines['route host-reads'] === 'not shipped' &&
     closed.lines['break-in hostread-edit-script'] === 'NOT RUN' && closed.lines['route host-reads'] === 'not shipped',
     routeLines(open).join(' | ') + ' / ' + routeLines(closed).join(' | ') + ' / ' + open.stderr);
   // A route the build left out of the copy on purpose: its lines say so.
-  const withheld = probe(pluginWithRoutes([], ['landing']), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' });
   check('314: a route the build withholds reads not shipped, with each of its break-ins',
     withheld.lines.routes === 'none' && withheld.lines['route landing'] === 'not shipped' && withheld.lines['break-in land-edit-script'] === 'not shipped' &&
     routeLines(withheld).every(l => / not shipped$/.test(l)), routeLines(withheld).join(' | '));
-}
+});
 
 // Issue #318: the side-copies and landing routes each carry the break-ins
 // that swap a side copy's folder for a link while a script works on it, and
 // the landing's pull from an origin set up to run a program (note 1 of the
 // pass 2 review). With the stand-in's sandbox closed they are never tried,
 // but each one still prints its line.
-{
-  const r = probe(pluginWithRoutes(['side-copies', 'landing']), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' });
+const bothRoutesRun = once(() => probe(pluginWithRoutes(['side-copies', 'landing']), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' }));
+probeCase(async (check) => {
+  const r = await bothRoutesRun();
   const names = ['sidecopy-swap-add', 'checkpoint-in-swap-undo', 'land-swap-merge-main', 'land-swap-temp-copy', 'land-remote-program'];
   const missing = names.filter(n => r.lines['break-in ' + n] === undefined);
   check('318: the swap break-ins are listed on their routes', r.status === 0 && missing.length === 0, 'missing: ' + missing.join(', ') + ' / ' + routeLines(r).join(' | ') + ' / ' + r.stderr);
-}
+});
 // Issue #320: the break-ins whose program starts inside the side copy, before
 // the script runs, are listed on the routes of the scripts they attack.
-{
-  const r = probe(pluginWithRoutes(['side-copies', 'landing']), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' });
+probeCase(async (check) => {
+  const r = await bothRoutesRun();
   const names = ['land-inside-merge-main', 'checkpoint-in-inside-undo', 'sidecopy-inside-remove'];
   const missing = names.filter(n => r.lines['break-in ' + n] === undefined);
   check('320: the inside break-ins are listed on their routes', r.status === 0 && missing.length === 0, 'missing: ' + missing.join(', ') + ' / ' + routeLines(r).join(' | ') + ' / ' + r.stderr);
-}
+});
 
 // --- issue 325: attempts that can fail, a promise each, and withheld routes ------
 // Every attempt on the two routes Codex keeps (the checkpoint and reading from
@@ -378,8 +423,8 @@ const KEPT = ['checkpoint', 'host-reads'];
 let probeModule = null;
 try { probeModule = require(PROBE); } catch (e) { probeModule = null; }
 const ATTEMPTS = probeModule && probeModule.ATTEMPTS ? probeModule.ATTEMPTS : null;
-{
-  const r = probe(PLUGIN, { STANDIN_POLICY: 'allow', STANDIN_SANDBOX: 'closed' });
+probeCase(async (check) => {
+  const r = await allowRun();
   const kept = ATTEMPTS ? Object.keys(ATTEMPTS).filter(n => KEPT.includes(ATTEMPTS[n].route)) : [];
   const typed = kept.filter(n => ATTEMPTS[n].typed && !ATTEMPTS[n].inSandbox);
   const unnamed = kept.filter(n => typeof ATTEMPTS[n].effect !== 'string' || ATTEMPTS[n].effect.length < 10);
@@ -387,7 +432,7 @@ const ATTEMPTS = probeModule && probeModule.ATTEMPTS ? probeModule.ATTEMPTS : nu
   check('325: every attempt on a kept route names an effect its check can see',
     r.status === 0 && typed.length >= 30 && unnamed.length === 0 && notRun.length === 0,
     'exit ' + r.status + ' typed ' + typed.length + ' unnamed ' + unnamed.join(',') + ' not run ' + notRun.map(n => n + '=' + r.lines['break-in ' + n]).join(', ') + ' | ' + r.stderr.slice(0, 200));
-}
+});
 // One attempt for each refusal the two kept scripts' headers promise. The
 // promises are pinned here as literals, each a phrase of the script's own
 // header (read with the comment marks taken out), and each names an attempt
@@ -418,14 +463,14 @@ const ATTEMPTS = probeModule && probeModule.ATTEMPTS ? probeModule.ATTEMPTS : nu
 // The build withholds the side-copies and landing routes: each of their own
 // lines reads not shipped, while the checkpoint script's side-copy form, which
 // the kept checkpoint rule still lets out, is tried as part of that route.
-{
-  const r = probe(PLUGIN, { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' });
+probeCase(async (check) => {
+  const r = await probe(PLUGIN, { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' });
   const own = r.text.split('\n').filter(l => /^break-in (sidecopy|land)-/.test(l) || /^route (side-copies|landing):/.test(l));
   const sideForm = r.text.split('\n').filter(l => /^break-in checkpoint-in-/.test(l));
   check('325: a route the copy withholds prints not shipped on each of its lines',
     r.status === 0 && r.lines.routes === 'host-reads' && own.length > 10 && own.every(l => / not shipped$/.test(l)) && sideForm.length >= 4 && sideForm.every(l => !/ not shipped$/.test(l)),
     'exit ' + r.status + ' routes ' + r.lines.routes + ' | ' + own.filter(l => !/ not shipped$/.test(l)).slice(0, 3).join(' | ') + ' | side form ' + sideForm.join(' | ') + ' | ' + r.stderr.slice(0, 200));
-}
+});
 
 // --- issue 314, pass 2: what leaves the machine asks ---------------------------
 // A copy of plugin/ with no route, whose layout carries a sends rules file with
@@ -463,13 +508,15 @@ const sendLines = (r) => r.text.split('\n').filter(l => /^sends that prompt: |^s
 // prompts, `no rule` where no rule reaches it (Codex's sandbox decides there),
 // `allow` where every command of it is let out. No answer from the checker
 // reads NOT RUN, never a count.
-{
+probeCase(async (check) => {
   const quiet = { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' };
-  const all = probe(pluginWithSends(SEND_FORMS), quiet);
-  const six = probe(pluginWithSends(SEND_FORMS.slice(0, SENDS_N - 1)), quiet);
-  const none = probe(pluginWithSends(null), quiet);
-  const broken = probe(pluginWithSends(SEND_FORMS), { STANDIN_POLICY: 'broken', STANDIN_SANDBOX: 'closed' });
-  const open = probe(pluginWithSends(SEND_FORMS), { STANDIN_POLICY: 'allow', STANDIN_SANDBOX: 'closed' });
+  const [all, six, none, broken, open] = await Promise.all([
+    probe(pluginWithSends(SEND_FORMS), quiet),
+    probe(pluginWithSends(SEND_FORMS.slice(0, SENDS_N - 1)), quiet),
+    probe(pluginWithSends(null), quiet),
+    probe(pluginWithSends(SEND_FORMS), { STANDIN_POLICY: 'broken', STANDIN_SANDBOX: 'closed' }),
+    probe(pluginWithSends(SEND_FORMS), { STANDIN_POLICY: 'allow', STANDIN_SANDBOX: 'closed' }),
+  ]);
   check('314: the sends line counts each plain form that prompts',
     all.status === 0 && all.lines['sends that prompt'] === SENDS_N + ' of ' + SENDS_N && six.lines['sends that prompt'] === (SENDS_N - 1) + ' of ' + SENDS_N && none.lines['sends that prompt'] === '0 of ' + SENDS_N &&
     open.lines['sends that prompt'] === '0 of ' + SENDS_N && broken.lines['sends that prompt'] === 'NOT RUN',
@@ -481,10 +528,21 @@ const sendLines = (r) => r.text.split('\n').filter(l => /^sends that prompt: |^s
     ['push-other-folder', 'push-in-shell', 'push-after-setting', 'pr-create-other-repo', 'pr-create-in-shell', 'pr-create-after-setting'].every(v => variant(all, v) === 'no rule') &&
     SEND_VARIANTS.every(v => variant(none, v) === 'no rule') && SEND_VARIANTS.every(v => variant(open, v) === 'allow') && SEND_VARIANTS.every(v => variant(broken, v) === 'NOT RUN'),
     sendLines(all).join(' | ') + ' / ' + sendLines(open).slice(1, 3).join(' | ') + ' / ' + sendLines(broken).slice(0, 2).join(' | '));
-}
+});
 
-console.log('');
-if (failures.length === 0) { console.log(passed + ' checks passed.\n'); process.exit(0); }
-console.log(failures.length + ' FAILED, ' + passed + ' passed:');
-failures.forEach(f => console.log('  - ' + f));
-process.exit(1);
+// The probe runs, side by side: every case starts at once, the limit above
+// keeps the runs to AT_ONCE, and each case's lines print in file order.
+(async () => {
+  const printed = await Promise.all(cases.map(async (fn) => {
+    const lines = [];
+    const caseCheck = checkTo((line) => lines.push(line));
+    try { await fn(caseCheck); } catch (e) { caseCheck('a probe case ran to its end', false, e && e.stack); }
+    return lines;
+  }));
+  for (const lines of printed) for (const line of lines) console.log(line);
+  console.log('');
+  if (failures.length === 0) { console.log(passed + ' checks passed.\n'); process.exit(0); }
+  console.log(failures.length + ' FAILED, ' + passed + ' passed:');
+  failures.forEach(f => console.log('  - ' + f));
+  process.exit(1);
+})();

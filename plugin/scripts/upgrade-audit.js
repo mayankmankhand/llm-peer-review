@@ -594,12 +594,20 @@ function fillLayoutTemplate(source, project, pluginRoot) {
 // shared module beside this script has it), and its record goes into the
 // plugin's folder, beside the scripts a rule names, where the plugin's copy of
 // a script reads it before it acts. A rule is written only where it held.
-function selfTestWhy(project, pluginRoot) {
+// The text the Codex settings file will hold after this run (issue #325): the
+// copy this run writes there, or undefined (read what is there now) when it is
+// kept or not planned, so a settings file this run rewrites is judged as it
+// will be.
+function plannedSettings(plan) {
+  const s = plan.files.find(f => f.dest === CODEX_SETTINGS);
+  return s && s.status !== 'kept' ? s.next.toString('utf8') : undefined;
+}
+function selfTestWhy(project, pluginRoot, projectSettings) {
   let check = null;
   try { check = require('./outside-git.js').sandboxCheck; } catch (e) { check = null; }
   if (typeof check !== 'function') return 'the sandbox self-test could not run: this plugin carries no sandbox check';
   const real = (p) => { try { return fs.realpathSync(p); } catch (e) { return path.resolve(p); } };
-  const t = check(real(project), real(pluginRoot), { useRecord: false });
+  const t = check(real(project), real(pluginRoot), { useRecord: false, projectSettings });
   if (t.answer === 'held') return null;
   return t.answer === 'not held' ? 'the sandbox self-test showed Codex\'s sandbox does not hold here: ' + t.why : 'the sandbox self-test could not run: ' + t.why;
 }
@@ -699,7 +707,7 @@ function planAgentsLayout(project, pluginRoot, agents, anyVersion, leaving) {
       let why = unsafeRuleProgram(process.execPath, project, sandboxTemps()) || unsafePluginFolder(pluginRoot, project, sandboxTemps()) || filled.why || null;
       // Last, the sandbox self-test, once for the whole plan.
       if (why === null) {
-        if (selfTest === undefined) selfTest = selfTestWhy(project, pluginRoot);
+        if (selfTest === undefined) selfTest = selfTestWhy(project, pluginRoot, plannedSettings(plan));
         why = selfTest;
       }
       if (why !== null) {

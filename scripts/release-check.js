@@ -1081,8 +1081,8 @@ function checkLessonList(target) {
 // very bytes: the result file (scripts/probe-codex-access.js --out, saved at
 // PROOF_FILE in the working tree, which git ignores) opens with a fingerprint
 // of each script and rule text it tested, and each must be the sha256 of that
-// file in plugin/ at the commit checked. When the newest changelog entry
-// states a count of attempts ("<held> of <ran> attempts"), it must be the
+// file in plugin/ at the commit checked. Every break-in line that ran must read
+// held. When the newest changelog entry states a count of attempts ("<held> of <ran> attempts"), it must be the
 // result's own: its held lines of all its break-in lines that ran (a line
 // reading not shipped did not run). A plugin with no Codex rules makes no such
 // promise, and the check passes with a note.
@@ -1115,6 +1115,14 @@ function checkSandboxProof(target) {
   const lines = text.split('\n').filter(l => /^break-in [^:]+: /.test(l));
   const ran = lines.filter(l => !/: not shipped$/.test(l));
   const held = ran.filter(l => /: held$/.test(l)).length;
+  // The release promises the sandbox held, so every attempt that ran must read
+  // held: one that got out, or one the test could not run, refuses the release
+  // even when the notes copy the lower count.
+  const open = ran.filter(l => !/: held$/.test(l)).map(l => l.replace(/^break-in /, ''));
+  if (open.length) {
+    report(name, false, at + 'the sandbox test result holds ' + held + ' of ' + ran.length + ' attempts, and the release needs every one held: ' + open.join(', ') + ': fix the script or rule, then run the sandbox test again');
+    return;
+  }
   const log = git(['show', target.sha + ':CHANGELOG.md']);
   const newest = log.status === 0 ? (log.out.split(/^## /m)[1] || '') : '';
   const stated = /(\d+) of (\d+) attempts/.exec(newest);

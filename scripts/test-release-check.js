@@ -207,14 +207,14 @@ function makeRepo(version, source) {
 // one the result holds: its held lines of all its lines that ran.
 const PROOF_FILES = { 'scripts/checkpoint.js': '// checkpoint\n', 'scripts/host-read.js': '// host read\n', 'scripts/outside-git.js': '// shared\n',
   'agents-layout/codex/rules/tk-checkpoint.rules': '# rule\n', 'agents-layout/codex/rules/tk-host-reads.rules': '# rule\n' };
-function proofRepo(stated, tamper) {
+function proofRepo(stated, tamper, breakIns) {
   const repo = makeRepo('1.0.0', gitSubdir('v1.0.0'));
   for (const [rel, text] of Object.entries(PROOF_FILES)) write(repo, 'plugin/' + rel, text);
   write(repo, 'CHANGELOG.md', '# Changelog\n\n## v1.0.0 (2026-12-03)\n\nThe sandbox test held ' + stated + ' attempts on this build.\n\n## v0.9.0 (2026-11-01)\n\nIt held 9 of 9 attempts.\n');
   commitAll(repo, 'the codex copy');
   const fp = (rel) => require('crypto').createHash('sha256').update(tamper === rel ? 'other bytes\n' : PROOF_FILES[rel]).digest('hex');
   write(repo, 'reports/any-harness/probes/codex-access/access.txt', ['codex 0.172.0, profile :workspace, plugin root x'].concat(Object.keys(PROOF_FILES).map(rel => 'fingerprint ' + rel + ': ' + fp(rel)),
-    ['break-in other-folder: held', 'break-in dash-argument: held', 'break-in sidecopy-hook: not shipped', 'route side-copies: not shipped']).join('\n') + '\n');
+    breakIns || ['break-in other-folder: held', 'break-in dash-argument: held'], ['break-in sidecopy-hook: not shipped', 'route side-copies: not shipped']).join('\n') + '\n');
   return repo;
 }
 {
@@ -229,6 +229,15 @@ function proofRepo(stated, tamper) {
   check('325: a release is refused when the notes state another count of attempts than the result holds',
     isFail(wrong.out, 'sandbox proof') && /49 of 49/.test(line(wrong.out, 'sandbox proof')) && /2 of 2/.test(line(wrong.out, 'sandbox proof')),
     line(wrong.out, 'sandbox proof') || summaryLine(wrong.out));
+}
+{
+  // A result where an attempt got out (or did not run) is refused even when the
+  // notes copy its lower count: the release promises the sandbox held.
+  const broke = run(proofRepo('1 of 2', null, ['break-in other-folder: held', 'break-in dash-argument: BROKEN']), ['--skip-suites']);
+  const notRun = run(proofRepo('1 of 2', null, ['break-in other-folder: held', 'break-in dash-argument: NOT RUN']), ['--skip-suites']);
+  check('325: a release is refused when an attempt in the sandbox test result did not hold, whatever the notes state',
+    isFail(broke.out, 'sandbox proof') && /dash-argument/.test(line(broke.out, 'sandbox proof')) && isFail(notRun.out, 'sandbox proof') && /dash-argument/.test(line(notRun.out, 'sandbox proof')),
+    line(broke.out, 'sandbox proof') + ' / ' + line(notRun.out, 'sandbox proof'));
 }
 
 // --- 3. the release commit itself, pushed tags, and --commit ------------------------

@@ -2203,6 +2203,11 @@ fs.rmSync(layoutRepo, { recursive: true, force: true });
       && !ignoreLines(old).includes('/.codex/config.toml') && ignoreLines(old).includes('/' + RULES) && ignoredByGit(old, '.codex/config.toml') === 1
       && /^ {4}to rewrite: \.codex\/config\.toml held the old permission profile[^\n]*\.gitignore loses its line/m.test(after.out),
     'status ' + before.status + '/' + after.status + ' had old ' + hadOld + ' ignore ' + JSON.stringify(ignoreLines(old).filter(l => l.includes('.codex'))) + ' | ' + after.out.slice(-500));
+  // The old profile picks git's folder open, but setup rewrites it in this same
+  // run, so the self-test judges the settings as they will be and the rules are
+  // written (issue #325).
+  check('325: an old toolkit profile that setup rewrites in the same run does not stop the rules',
+    after.status === 0 && exists(old, RULES) && !/picks its own permission profile/.test(after.out), after.out.split('\n').filter(l => /not copied|rules/.test(l)).join(' ').slice(0, 400));
   // One edited here is never overwritten, and the report says what it still does.
   const edited = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-rules-edited-'));
   initRepo(edited);
@@ -2532,6 +2537,23 @@ fs.rmSync(layoutRepo, { recursive: true, force: true });
     check("325: no rule is written when a write to git's folder lands",
       r10.status === 0 && MACHINE.every(rel => !exists(p10, rel)) && /not copied:[^\n]*tk-checkpoint\.rules \(the sandbox self-test showed[^\n]*git's[^\n]*landed/.test(r10.out),
       MACHINE.filter(rel => exists(p10, rel)).join(',') + ' ' + r10.out.split('\n').filter(l => /not copied/.test(l)).join(' ').slice(0, 300));
+    // The self-test measures Codex's own workspace sandbox. Settings that pick
+    // another permission profile (one that may open git's folder) get no rule,
+    // whether the project's settings or the user's own pick it, while a
+    // project's old toolkit profile that setup rewrites in this same run does
+    // not stop the rules.
+    const p11 = newProject('setup-325-profile-');
+    write(p11, '.codex/config.toml', 'default_permissions = "open"\n\n[permissions.open]\n');
+    const r11 = run(p11, safe, ['--agents', 'codex'], undefined, heldEnv);
+    const userHome = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-325-codex-home-'));
+    made.push(userHome);
+    write(userHome, 'config.toml', "default_permissions = 'mine'\n");
+    const p11u = newProject('setup-325-profile-user-');
+    const r11u = run(p11u, safe, ['--agents', 'codex'], undefined, Object.assign({}, heldEnv, { CODEX_HOME: userHome }));
+    const picked = (r, name) => new RegExp('not copied:[^\\n]*tk-checkpoint\\.rules \\(the sandbox self-test could not run: [^\\n]*picks its own permission profile \\("' + name + '"\\)').test(r.out);
+    check('325: no rule is written where Codex settings pick a permission profile the self-test does not measure',
+      r11.status === 0 && r11u.status === 0 && MACHINE.every(rel => !exists(p11, rel) && !exists(p11u, rel)) && picked(r11, 'open') && picked(r11u, 'mine'),
+      'project: ' + MACHINE.filter(rel => exists(p11, rel)).join(',') + ' ' + r11.out.split('\n').filter(l => /not copied/.test(l)).join(' ').slice(0, 250) + ' | user: ' + MACHINE.filter(rel => exists(p11u, rel)).join(',') + ' ' + r11u.out.split('\n').filter(l => /not copied/.test(l)).join(' ').slice(0, 250));
   } finally {
     for (const d of made) fs.rmSync(d, { recursive: true, force: true });
   }

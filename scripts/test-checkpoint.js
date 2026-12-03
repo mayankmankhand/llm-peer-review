@@ -898,6 +898,23 @@ const changeA = (root, text) => { write(root, 'a.txt', text + '\n'); write(root,
   check('325: a failed self-test refuses and names the setup command', outcomes.every(o => o.ok), outcomes.map(o => o.mode + ': ' + show(o.r)).join(' / '));
 }
 {
+  // A held record does not speak for a permission profile picked after it was
+  // made: the self-test measured Codex's own workspace sandbox, not that one.
+  const sc = standinCodex({ sandbox: 'held' });
+  const plugin = pluginFolder();
+  const root = makeProject();
+  const script = path.join(plugin, 'scripts', 'checkpoint.js');
+  changeA(root, 'a changed');
+  const first = run(root, ['--project', root].concat(saveA), { script, env: sc.env(BASE_ENV) });
+  write(root, '.codex/config.toml', 'default_permissions = "open"\n');
+  changeA(root, 'a, second change');
+  const before = head(root);
+  const second = run(root, ['--project', root].concat(saveA), { script, env: sc.env(BASE_ENV) });
+  check('325: a permission profile picked after a held self-test refuses before anything is saved',
+    first.status === 0 && recordsOf(plugin).some(x => x && x.answer === 'held') && refused(root, second, before, /picks its own permission profile \("open"\)/),
+    show(first) + ' / ' + show(second));
+}
+{
   const sc = standinCodex({ sandbox: 'landed' });
   const root = makeProject();
   changeA(root, 'a changed');
@@ -1037,6 +1054,35 @@ const probeFilter = (root, marker) => git(root, ['config', 'filter.probe.clean',
   const before = head(root);
   const r = run(root, saveA);
   check('325: a git settings file included from inside the project is refused', refused(root, r, before, /settings file/), show(r));
+}
+{
+  // The same include, pointing at a file that is empty or not there yet: git
+  // lists nothing from it, yet an agent can fill it after the check.
+  const empty = makeProject();
+  write(empty, '.gitconfig-shared', '');
+  git(empty, ['config', 'include.path', '../.gitconfig-shared']);
+  changeA(empty, 'a changed');
+  const beforeEmpty = head(empty);
+  const e = run(empty, saveA);
+  const absent = makeProject();
+  git(absent, ['config', 'includeIf.gitdir:/.path', '../later/settings']);
+  changeA(absent, 'a changed');
+  const beforeAbsent = head(absent);
+  const a = run(absent, saveA);
+  check('325: an include that points into the project is refused even while its file is empty or not there',
+    refused(empty, e, beforeEmpty, /settings file/) && refused(absent, a, beforeAbsent, /settings file/), show(e) + ' / ' + show(a));
+  // An include through a link inside the project that points out of it today:
+  // an agent can point the link back inside after the check.
+  const linked = makeProject();
+  const outsideFile = path.join(tmpDir('checkpoint-include-target-'), 'settings');
+  fs.writeFileSync(outsideFile, '');
+  fs.symlinkSync(outsideFile, path.join(linked, 'shared-settings'));
+  git(linked, ['config', 'include.path', '../shared-settings']);
+  changeA(linked, 'a changed');
+  const beforeLinked = head(linked);
+  const l = run(linked, saveA);
+  check('325: an include through a link inside the project is refused',
+    refused(linked, l, beforeLinked, /settings file/), show(l));
 }
 {
   // A filter line added after the check, before git stages the file.

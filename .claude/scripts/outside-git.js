@@ -35,6 +35,7 @@
 const { spawnSync } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { childEnv, findProgram, inside, realOrNull, staleNodeLine } = require('./checkpoint.js');
 
@@ -680,19 +681,50 @@ function kit(script, filename, proj) {
   // the project, outside git's own folders (an include.path that points into the
   // working tree, issue #325): an agent inside the sandbox can write that file,
   // and a setting there (a signing program, a filter, a credential helper, a
-  // command for fetching) would start a program outside it. `there` and `cwd`
-  // are as for git; `gitDirs` the git folders a file may sit in.
+  // command for fetching) would start a program outside it. An include line is
+  // judged by where it points, not by what git read from it: a file that is
+  // empty or not there yet gives no setting to list, and an agent can fill it
+  // after this check. `there` and `cwd` are as for git; `gitDirs` the git
+  // folders a file may sit in.
   function refuseProjectSettings(there, cwd, gitDirs, whatToAsk) {
     const r = start((there || []).concat(['config', '--list', '--show-origin', '-z']), null, cwd);
     if (r.status !== 0) gitFailed('git could not list its settings, so nothing was changed', r);
+    // Judged twice: by the path as written, since a link inside the project
+    // that points out of it today can be pointed back in after this check,
+    // and by where it leads now, since a link outside can point in.
+    const refuseInside = (abs) => {
+      for (const p of [path.resolve(abs), realThrough(abs)]) {
+        if (inside(root, p) && !gitDirs.some(g => inside(g, p))) {
+          refuse('git\'s settings include ' + path.relative(root, p).split(path.sep).join('/') + ', a settings file inside the project, which an agent inside Codex\'s sandbox can write: ask the user to ' + whatToAsk);
+        }
+      }
+    };
     const parts = (r.stdout || '').split('\0');
     for (let i = 0; i + 1 < parts.length; i += 2) {
-      if (!parts[i].startsWith('file:')) continue;
-      const abs = path.resolve(cwd || root, parts[i].slice('file:'.length));
-      const real = realOrNull(abs) || abs;
-      if (inside(root, real) && !gitDirs.some(g => inside(g, real))) {
-        refuse('git\'s settings include ' + path.relative(root, real).split(path.sep).join('/') + ', a settings file inside the project, which an agent inside Codex\'s sandbox can write: ask the user to ' + whatToAsk);
-      }
+      const file = parts[i].startsWith('file:') ? path.resolve(cwd || root, parts[i].slice('file:'.length)) : null;
+      if (file !== null) refuseInside(file);
+      // An include line (include.path, includeIf.<condition>.path): git reads
+      // a relative path from the folder of the file that holds the line.
+      const nl = parts[i + 1].indexOf('\n');
+      const key = nl < 0 ? parts[i + 1] : parts[i + 1].slice(0, nl);
+      const value = nl < 0 ? '' : parts[i + 1].slice(nl + 1);
+      if (!/^include(if\..*)?\.path$/i.test(key) || value === '') continue;
+      const from = file !== null ? path.dirname(file) : (cwd || root);
+      refuseInside(value.startsWith('~/') ? path.join(os.homedir(), value.slice(2)) : path.resolve(from, value));
+    }
+  }
+  // The real path of `abs`, also when it is not there yet: the deepest folder
+  // above it that exists is resolved, so a linked folder on the way is followed.
+  function realThrough(abs) {
+    let head = abs;
+    const rest = [];
+    for (;;) {
+      const real = realOrNull(head);
+      if (real !== null) return path.join(real, ...rest);
+      const up = path.dirname(head);
+      if (up === head) return abs;
+      rest.unshift(path.basename(head));
+      head = up;
     }
   }
   // The `origin` remote's address, when fetching from it starts no program of
@@ -801,15 +833,41 @@ function sandboxHolds(o) {
 // very folder. A plugin update gives a new folder, so no record, and a new test.
 const recordPath = (pluginRoot, gitCommon) => path.join(pluginRoot, 'selftest', crypto.createHash('sha256').update(gitCommon).digest('hex').slice(0, 32) + '.json');
 
+// A permission profile picked in Codex's settings: the self-test measures
+// Codex's own workspace sandbox (`:workspace`), so it says nothing about
+// another profile, which may open git's folder or the rules folder to an agent.
+// Read from the project's .codex/config.toml (`projectSettings`, when given, is
+// the text setup is about to leave there) and the user's own Codex settings.
+// Any `default_permissions` line counts, wherever it sits in the file. Returns
+// { file, name } for the first that picks another profile, else null.
+const BUILT_IN_PROFILE = ':workspace';
+function pickedProfile(root, projectSettings) {
+  const home = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+  for (const [file, given] of [[path.join(root, '.codex', 'config.toml'), projectSettings], [path.join(home, 'config.toml'), undefined]]) {
+    let text = given;
+    if (typeof text !== 'string') { try { text = fs.readFileSync(file, 'utf8'); } catch (e) { text = null; } }
+    if (text === null) continue;
+    const m = /^[ \t]*default_permissions[ \t]*=[ \t]*(?:"([^"]*)"|'([^']*)')/m.exec(text);
+    const name = m ? (m[1] !== undefined ? m[1] : m[2]) : null;
+    if (name !== null && name !== BUILT_IN_PROFILE) return { file, name };
+  }
+  return null;
+}
+
 // The self-test for the project at `root` (its real path) and the plugin at
-// `pluginRoot` (its real path). With `useRecord`, a record naming this Codex
-// version and this project is the answer and no test runs. Otherwise, and when
-// there is none, the test runs and its answer is recorded, when the plugin's
-// folder can be written; where it cannot, no record is kept and the test runs
-// on every start. Codex and git are each started by the full path found on the
-// cleaned search path (`env`, the checkpoint script's childEnv by default).
+// `pluginRoot` (its real path). Settings that pick another permission profile
+// answer could not run first, on every start, since no record can speak for
+// them (`projectSettings` as for pickedProfile). With `useRecord`, a record
+// naming this Codex version and this project is the answer and no test runs.
+// Otherwise, and when there is none, the test runs and its answer is recorded,
+// when the plugin's folder can be written; where it cannot, no record is kept
+// and the test runs on every start. Codex and git are each started by the full
+// path found on the cleaned search path (`env`, the checkpoint script's
+// childEnv by default).
 function sandboxCheck(root, pluginRoot, opts) {
   const o = opts || {};
+  const picked = pickedProfile(root, o.projectSettings);
+  if (picked) return { answer: 'could not run', why: picked.file + ' picks its own permission profile ("' + picked.name + '"), which this test does not measure' };
   const env = o.env || childEnv(process.env, root);
   const codex = findProgram('codex', env);
   if (codex === null) return { answer: 'could not run', why: 'no codex program was found on the search path' };
