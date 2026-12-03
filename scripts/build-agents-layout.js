@@ -166,29 +166,34 @@ const ROUTES = [
     'landing script', 'it merges, lands and records a landing in this repository and its own side copies, sends nothing off this machine, and refuses anything else') },
 ];
 const ROUTES_SHARED = ['outside-git.js'];
-// A route's rules template: setup writes it into the main folder with this
-// machine's node program in place of {{node}} and the project's own copy of the
-// script in place of {{script:<file>}}, each a quoted full path, as it does the
-// checkpoint rule below (CODEX_RULES says why both words are full paths).
+// A route's rules template: setup writes it into the main folder with four
+// fixed words in place of the placeholders (issue #325): this machine's node
+// program for {{node}}, the plugin's own copy of the script, inside the plugin
+// folder setup works from, for {{plugin:<file>}}, and this project's folder
+// for {{project}}, each a quoted full path, with "--project" between the last
+// two, as it does the checkpoint rule below (CODEX_RULES says why every word
+// is a full path). No file of the project decides what runs outside the sandbox.
 function routeRules(title, script, why, what, does) {
   return [
     '# The LLM Peer Review toolkit\'s rule for ' + title + ' in Codex. The plugin\'s setup',
     '# command in Claude Code wrote this file for this folder on this machine and',
-    '# keeps it out of git: it names two full paths, this machine\'s node program',
-    '# and this project\'s copy of the ' + what + '. Codex reads it only in a',
-    '# project you have trusted in Codex.',
+    '# keeps it out of git: it names four fixed words, this machine\'s node program,',
+    '# the plugin\'s own copy of the ' + what + ' (inside the plugin\'s folder',
+    '# under your home folder), --project, and this project\'s folder. Codex reads',
+    '# it only in a project you have trusted in Codex.',
     '#',
   ].concat(why.map(l => '# ' + l), [
     '# This rule lets ONE command run outside the sandbox without asking: the',
-    '# toolkit\'s ' + what + ', which refuses everything but its own few actions',
-    '# (its first lines say how). Codex\'s sandbox keeps .agents/ and .codex/',
-    '# read-only, so an agent inside it can change neither the script nor this rule.',
+    '# plugin\'s ' + what + ', which acts on this project only and refuses',
+    '# everything but its own few actions (its first lines say how). Nothing in',
+    '# the project decides what runs: Codex\'s sandbox can write neither the',
+    '# plugin\'s folder nor this rule, and a pull or a branch switch changes neither.',
     '#',
-    '# Both paths are spelled in full on purpose, as in the checkpoint rule beside',
-    '# this file. Without this file Codex asks first. Setup writes it again on its',
-    '# next run in this folder.',
+    '# Every path is spelled in full on purpose, as in the checkpoint rule beside',
+    '# this file. Without this file Codex asks first. Setup, or the plugin\'s',
+    '# upgrade command, writes it again in this folder, for the plugin in use then.',
     'prefix_rule(',
-    '    pattern = [{{node}}, {{script:' + script + '}}],',
+    '    pattern = [{{node}}, {{plugin:' + script + '}}, "--project", {{project}}],',
     '    decision = "allow",',
     '    justification = "The LLM Peer Review toolkit\'s ' + what + ': ' + does + '.",',
     ')',
@@ -348,12 +353,15 @@ const CODEX_CONFIG = [
 ].join('\n');
 // The rule that lets the checkpoint script run outside Codex's sandbox (issue
 // #314), a template: setup writes it into the main folder with this machine's
-// node program in place of {{node}} and the project's own copy of the script
-// in place of {{checkpoint}}, each a quoted full path. Codex's rules page
+// node program in place of {{node}}, the plugin's own copy of the script in
+// place of {{plugin:checkpoint.js}} and this project's folder in place of
+// {{project}}, each a quoted full path, so the rule's four words are fixed and
+// no file of the project names what runs (issue #325; up to v8.1.0 it named the
+// project's own copy, which a pull could change). Codex's rules page
 // (learn.chatgpt.com/docs/agent-configuration/rules, read 2026-11-29): a rule's
 // `allow` means "Run the command outside the sandbox without prompting", a
 // pattern is "A non-empty list that defines the command prefix to match", and
-// project rules "load only when the project .codex/ layer is trusted". Both
+// project rules "load only when the project .codex/ layer is trusted". The
 // words of the pattern are full paths because Codex matches a rule's bare
 // program name against a program of that name in ANY folder (measured with
 // `codex execpolicy check --resolve-host-executables` and in a real run on
@@ -363,25 +371,26 @@ const CODEX_CONFIG = [
 const CODEX_RULES = [
   '# The LLM Peer Review toolkit\'s checkpoint rule for Codex. The plugin\'s setup',
   '# command in Claude Code wrote this file for this folder on this machine and',
-  '# keeps it out of git: it names two full paths, this machine\'s node program',
-  '# and this project\'s copy of the checkpoint script. Codex reads it only in a',
-  '# project you have trusted in Codex.',
+  '# keeps it out of git: it names four fixed words, this machine\'s node program,',
+  '# the plugin\'s own copy of the checkpoint script (inside the plugin\'s folder',
+  '# under your home folder), --project, and this project\'s folder. Codex reads',
+  '# it only in a project you have trusted in Codex.',
   '#',
   '# Codex\'s sandbox keeps git\'s folder locked, so a checkpoint cannot be saved',
   '# inside it. This rule lets ONE command run outside the sandbox without asking:',
-  '# the toolkit\'s checkpoint script, which saves or undoes a checkpoint in this',
-  '# project and refuses everything else (its own first lines say how). Codex\'s',
-  '# sandbox keeps .agents/ and .codex/ read-only, so an agent inside it can change',
-  '# neither the script nor this rule.',
+  '# the plugin\'s checkpoint script, which saves or undoes a checkpoint in this',
+  '# project only and refuses everything else (its own first lines say how).',
+  '# Nothing in the project decides what runs: Codex\'s sandbox can write neither',
+  '# the plugin\'s folder nor this rule, and a pull or a branch switch changes neither.',
   '#',
-  '# Both paths are spelled in full on purpose. Codex matches a bare program name',
+  '# Every path is spelled in full on purpose. Codex matches a bare program name',
   '# against a program of that name in any folder, so a rule that said just',
   '# "node" would also let a planted program named node out of the sandbox.',
   '#',
-  '# Without this file Codex asks before each checkpoint. Setup writes it again on',
-  '# its next run in this folder.',
+  '# Without this file Codex asks before each checkpoint. Setup, or the plugin\'s',
+  '# upgrade command, writes it again in this folder, for the plugin in use then.',
   'prefix_rule(',
-  '    pattern = [{{node}}, {{checkpoint}}],',
+  '    pattern = [{{node}}, {{plugin:checkpoint.js}}, "--project", {{project}}],',
   '    decision = "allow",',
   '    justification = "The LLM Peer Review toolkit\'s checkpoint script: it saves or undoes one checkpoint in this project and refuses anything else.",',
   ')',

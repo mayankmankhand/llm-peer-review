@@ -177,14 +177,14 @@
       "tool": "codex",
       "local": true,
       "template": true,
-      "sha256": "ee05cedea3a5f5ca80170ce5f07b412153733818c375e5dbbcfb84619ff76ae2"
+      "sha256": "57b0068d1f15d693f7978b672cb5b3b390a5b645977206e645085e2ae451f209"
     },
     "codex/rules/tk-host-reads.rules": {
       "path": ".codex/rules/tk-host-reads.rules",
       "tool": "codex",
       "local": true,
       "template": true,
-      "sha256": "9c6294a941dc8a977d242dc6a892176eaf76a111792cbc6c9a155b6dc8b5c43b"
+      "sha256": "72532ca02bd18b690d08b25000e194198f823adbaf78aef0375dacdf9cd8e256"
     },
     "codex/rules/tk-sends.rules": {
       "path": ".codex/rules/tk-sends.rules",
@@ -635,7 +635,7 @@
     "tk/scripts/checkpoint.js": {
       "path": ".agents/tk/scripts/checkpoint.js",
       "tool": "all",
-      "sha256": "2c1100bf97979e220f7bc9dfe56b75e975e26f12b5c9d42b9526221724b1c5da"
+      "sha256": "a806ab50568250c2eaa4f63418012b99c2131907deadaf1229d3b4ddc9d54e97"
     },
     "tk/scripts/doc-check.js": {
       "path": ".agents/tk/scripts/doc-check.js",
@@ -660,7 +660,7 @@
     "tk/scripts/host-read.js": {
       "path": ".agents/tk/scripts/host-read.js",
       "tool": "all",
-      "sha256": "e88d4c4490be0a1c1bc5900005162626d2639ccd8299edad3d71acea455f434b"
+      "sha256": "066b60bcd4e3756983e916373fcf3209617d8c630a3afdc602b8f9a9d7307701"
     },
     "tk/scripts/merge-check.js": {
       "path": ".agents/tk/scripts/merge-check.js",
@@ -680,7 +680,7 @@
     "tk/scripts/outside-git.js": {
       "path": ".agents/tk/scripts/outside-git.js",
       "tool": "all",
-      "sha256": "b6aae9c2443a2e0e4f36ad489561aab5a9a3ee4a1c990ad55aacc62565e0fa4c"
+      "sha256": "70e507bac36a542a63f007318608570a12a7dc77ffd42b1279b7aa86b439b160"
     },
     "tk/scripts/package-lock.json": {
       "path": ".agents/tk/scripts/package-lock.json",

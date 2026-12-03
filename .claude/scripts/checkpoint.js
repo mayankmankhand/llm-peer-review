@@ -5,27 +5,36 @@
 //
 // Why it exists: Codex's workspace sandbox makes .git read-only, so `git add`,
 // `git commit` and `git revert` fail inside it. A Codex rules file in the
-// project names THIS script, by this machine's node program and the script's
-// own full path, with the decision `allow`, which Codex's rules page defines as
-// "Run the command outside the sandbox without prompting". So this is the one
-// toolkit script that runs outside the sandbox, started by an agent that sits
-// inside it, and everything below is written for that: the agent chooses the
-// arguments and can write every file in the working tree, and nothing it can
-// write may get to run out here.
+// project names the PLUGIN'S OWN copy of this script by four fixed words, this
+// machine's node program, the script's full path inside the plugin's folder,
+// `--project` and the project's folder (issue #325), with the decision
+// `allow`, which Codex's rules page defines as "Run the command outside the
+// sandbox without prompting". So that copy runs outside the sandbox, started
+// by an agent that sits inside it, and everything below is written for that:
+// the agent chooses the arguments after those four words and can write every
+// file in the working tree, and nothing it can write may get to run out here.
+// No file of the project decides what runs: the rule names a script in the
+// plugin's folder under the home folder, which the sandbox cannot write
+// (measured on Codex 0.172.0), and a pull or a branch switch cannot change.
 //
 // Usage, by the full paths `where` prints (a relative path matches no rule):
 //   node <project>/.agents/tk/scripts/checkpoint.js where
-//   node <project>/.agents/tk/scripts/checkpoint.js save --message-file <file> -- <path> [<path> ...]
-//   node <project>/.agents/tk/scripts/checkpoint.js undo <commit>
-//   node <project>/.agents/tk/scripts/checkpoint.js --in <side copy> save ...
-//   node <project>/.agents/tk/scripts/checkpoint.js --in <side copy> undo <commit>
+//   node <plugin>/scripts/checkpoint.js --project <project> save --message-file <file> -- <path> [<path> ...]
+//   node <plugin>/scripts/checkpoint.js --project <project> undo <commit>
+//   node <plugin>/scripts/checkpoint.js --project <project> --in <side copy> save ...
+//   node <plugin>/scripts/checkpoint.js --project <project> --in <side copy> undo <commit>
+// A project's own copy (<project>/.agents/tk/scripts/checkpoint.js) takes the
+// same actions on its own project, without --project, when the user approves
+// the command; no rule names it.
 //
-//   where  prints the two commands to type, read from this project's rules file
-//          (.codex/rules/tk-checkpoint.rules, which the plugin's setup command
-//          writes per machine), so what is typed is exactly what the rule
-//          names. With no rules file, or one that names another folder (a fresh
-//          clone, a moved project), it says so and exits 3: Codex then asks
-//          before each checkpoint.
+//   where  run from the project's own copy, prints the two commands to type,
+//          read from this project's rules file (.codex/rules/tk-checkpoint.rules,
+//          which the plugin's setup command writes per machine), so what is
+//          typed is exactly what the rule names. With no rules file, or one
+//          that names another project (a fresh clone, a moved project), it
+//          says so and exits 3: Codex then asks before each checkpoint. A rule
+//          whose node program or plugin script is gone since says that instead,
+//          and exits 3 as well.
 //   save   stages the named paths and commits exactly those, with the message
 //          the file holds. Every other change in the tree stays as it was.
 //   undo   reverses one commit of this branch with a new commit, as git revert
@@ -42,9 +51,11 @@
 //          shared module beside this file (outside-git.js) finds the side copy.
 //
 // What keeps it safe to run outside the sandbox:
-//   * The project is the one this copy of the script sits in, never the folder
-//     it was started in: the script must be at <project>/.agents/tk/scripts/,
-//     and <project> must be the top folder of a git repository.
+//   * The project is fixed, never the folder it was started in: the plugin's
+//     copy acts only on the folder named after --project, by its full path and
+//     reached through no link (the rule names it as a fixed word), and a
+//     project's own copy only on the project it sits in. Either way it must be
+//     the top folder of a git repository.
 //   * Its arguments have one fixed shape each. A path or a commit that starts
 //     with a dash is refused, so git never reads an argument as an option. A
 //     path to save and the message file must lie inside the project, through no
@@ -68,9 +79,9 @@
 //   * It refuses a path that passes through a content filter or a merge driver
 //     of the project's own (a .gitattributes line, which the agent can write,
 //     choosing a program from git's settings).
-// What it relies on: Codex's own sandbox keeping .agents/ and .codex/ read-only,
-// so neither this file nor the rule that names it can be changed from inside,
-// and Codex's handling of a typed line (a setting put in front of a command, or
+// What it relies on: Codex's own sandbox keeping .codex/ and the plugin's
+// folder read-only, so neither the rule nor the script it names can be
+// changed from inside, and Codex's handling of a typed line (a setting put in front of a command, or
 // a second command chained after it, does not leave the sandbox with it). The
 // maintainer's sandbox test, scripts/probe-codex-access.js, measures both. The
 // git program, the node program and the user's own git settings are trusted as
@@ -118,6 +129,64 @@ function realOrNull(p) { try { return fs.realpathSync(p); } catch (e) { return n
 function staleNodeLine(node) {
   return 'The Codex rule in this folder names a node program that is no longer there (' + node + '), most likely because Node was upgraded or moved since the rule was written, so the command it names would fail. Run the plugin\'s setup command again in Claude Code in this project\'s main folder: it writes the rule for the node program in use now. Until then Codex asks before this step: run the usual command and let the user approve it.';
 }
+// What a `where` prints when the rule names a plugin script that is no longer
+// there (issue #325): the rule names one release's folder, and a plugin update
+// or removal takes that folder away.
+function scriptGoneLine(script) {
+  return 'The Codex rule in this folder names the plugin\'s script at ' + script + ', which is no longer there, most likely because the plugin was updated or removed since the rule was written, so the command it names would fail. Run the plugin\'s upgrade command (or its setup command) in Claude Code in this project\'s main folder: it writes the rule for the plugin in use now. Until then Codex asks before this step: run the usual command and let the user approve it.';
+}
+
+// The project a run acts on, and its arguments after the project (issue #325).
+// A copy inside a project's toolkit copy, <project>/.agents/tk/scripts/, acts
+// on that project and takes no --project: it is the copy `where` runs from,
+// and one an agent starts only with the user's yes, since no rule names it.
+// Any other copy is the plugin's own, which a Codex rule names with
+// `--project <the project's folder>` as fixed words after it. It acts only on
+// the folder named there, given by its full path and reached through no link,
+// never on the folder it was started in. `script` is the caller's file name,
+// for its messages. Returns { root, self, fromPlugin, args }.
+function projectOf(script, filename, args) {
+  const refuseHere = (why) => { console.error(script + ': refused: ' + why); process.exit(2); };
+  const self = realOrNull(filename);
+  if (self === null) refuseHere('this script\'s own file could not be found');
+  const scriptsDir = path.dirname(self);
+  const copyRoot = path.resolve(scriptsDir, '..', '..', '..');
+  if (path.join(copyRoot, ...COPY_PARTS) === scriptsDir) {
+    if (args[0] === '--project') refuseHere('a project\'s own copy of this script acts on that project only, and takes no --project');
+    return { root: copyRoot, self, fromPlugin: false, args };
+  }
+  if (args[0] !== '--project' || args.length < 2) {
+    refuseHere('this is the plugin\'s copy of the script, which acts only on the project named after --project: run `node .agents/tk/scripts/' + script + ' where` from the project\'s main folder and type the command it prints');
+  }
+  const given = args[1];
+  if (!path.isAbsolute(given) || given.includes('\0')) refuseHere('--project takes the project\'s full path: ' + given);
+  const root = realOrNull(given);
+  if (root === null || root !== path.resolve(given)) refuseHere('--project names a folder that is not there, or one reached through a linked folder: ' + given);
+  if (inside(root, self)) refuseHere('this copy of the script sits inside the project it was asked to act on, where Codex\'s sandbox can write');
+  return { root, self, fromPlugin: true, args: args.slice(2) };
+}
+
+// The four words this project's rules file at `rulesRel` names for `script`
+// (issue #325): this machine's node program, the plugin's copy of the script,
+// `--project` and this project's folder. Null when the file is absent,
+// unreadable, or names another project, another script, or a script inside
+// this project (as rules up to v8.1.0 did). Only a `where` asks this: a rule
+// whose node program or script is gone since names a command that cannot run,
+// so it prints why and exits 3, as a missing rule does.
+function ruleWords(root, rulesRel, script) {
+  let rules = '';
+  try { rules = fs.readFileSync(path.join(root, rulesRel), 'utf8'); } catch (e) { rules = ''; }
+  const named = /^\s*pattern\s*=\s*\[\s*("(?:[^"\\]|\\.)*")\s*,\s*("(?:[^"\\]|\\.)*")\s*,\s*("(?:[^"\\]|\\.)*")\s*,\s*("(?:[^"\\]|\\.)*")\s*\]\s*,?\s*$/m.exec(rules);
+  let words = null;
+  try { words = named ? [1, 2, 3, 4].map(i => JSON.parse(named[i])) : null; } catch (e) { words = null; }
+  if (words === null || words[2] !== '--project' || !path.isAbsolute(words[0]) || !path.isAbsolute(words[1]) || path.basename(words[1]) !== script) return null;
+  if (realOrNull(words[3]) !== root || inside(root, path.resolve(words[1]))) return null;
+  if (realOrNull(words[1]) === null) { console.log(scriptGoneLine(words[1])); process.exit(3); }
+  if (realOrNull(words[0]) === null) { console.log(staleNodeLine(words[0])); process.exit(3); }
+  return words;
+}
+// A word as it is typed in a shell line: bare when it needs no quoting.
+const typedWord = (word) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : "'" + word.split("'").join("'\\''") + "'");
 
 // The environment this script's child programs get. Every GIT_ and NODE_
 // variable is dropped, PATH keeps only full paths outside the project and
@@ -164,13 +233,9 @@ function findProgram(name, env) {
 }
 
 function main() {
-  // --- the project: where this copy sits ---------------------------------------
-  const self = realOrNull(__filename);
-  const scriptsDir = self === null ? null : path.dirname(self);
-  const root = scriptsDir === null ? null : path.resolve(scriptsDir, '..', '..', '..');
-  if (root === null || path.join(root, ...COPY_PARTS) !== scriptsDir) {
-    refuse('this script acts only from a project\'s toolkit copy, at <project>/.agents/tk/scripts/checkpoint.js');
-  }
+  // --- the project: the one after --project, or the one this copy sits in -------
+  const proj = projectOf('checkpoint.js', __filename, process.argv.slice(2));
+  const root = proj.root;
   const ENV = childEnv(process.env, root);
   // Hooks and the file-system monitor are programs git starts by itself; both
   // are switched off for every git started here, and for the gits those start.
@@ -194,7 +259,7 @@ function main() {
   const ask = (args) => start(args);
   const out = (r) => (r.stdout || '').trim();
 
-  const args = process.argv.slice(2);
+  const args = proj.args;
   // The side-copy form: `--in <folder>` in front of save or undo (issue #314, pass 2).
   let sideFolder = null;
   if (args[0] === '--in') {
@@ -206,23 +271,15 @@ function main() {
 
   if (action === 'where') {
     if (args.length !== 1 || sideFolder !== null) refuse(USAGE);
-    const typed = (word) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : "'" + word.split("'").join("'\\''") + "'");
-    let rules = '';
-    try { rules = fs.readFileSync(path.join(root, RULES_REL), 'utf8'); } catch (e) { rules = ''; }
-    const named = /^\s*pattern\s*=\s*\[\s*("(?:[^"\\]|\\.)*")\s*,\s*("(?:[^"\\]|\\.)*")\s*\]\s*,?\s*$/m.exec(rules);
-    let words = null;
-    try { words = named ? [JSON.parse(named[1]), JSON.parse(named[2])] : null; } catch (e) { words = null; }
-    if (words === null || realOrNull(words[1]) !== self) {
-      console.log('No Codex rule names this script in this folder, so Codex will ask before each checkpoint: save one with git as usual and let the user approve it. The plugin\'s setup command, run in Claude Code in this folder, writes the rule (it is written per machine and kept out of git).');
+    if (proj.fromPlugin) refuse('where is run from the project\'s own copy: node .agents/tk/scripts/checkpoint.js where');
+    // The four words this project's rule names (issue #325). A rule whose node
+    // program or plugin script is gone since makes ruleWords say so and exit 3.
+    const words = ruleWords(root, RULES_REL, 'checkpoint.js');
+    if (words === null) {
+      console.log('No Codex rule in this folder names the plugin\'s checkpoint script for this project, so Codex will ask before each checkpoint: save one with git as usual and let the user approve it. The plugin\'s setup command, run in Claude Code in this folder, writes the rule (it is written per machine and kept out of git).');
       process.exit(3);
     }
-    // A rule written under a node program that is gone since (Node upgraded or
-    // moved, as a version manager does) names a command that cannot run.
-    if (realOrNull(words[0]) === null) {
-      console.log(staleNodeLine(words[0]));
-      process.exit(3);
-    }
-    const command = typed(words[0]) + ' ' + typed(words[1]);
+    const command = words.map(typedWord).join(' ');
     console.log('Save a checkpoint: write the commit message into a file inside this project (reports/checkpoint-message.txt, say), then type this command as it is printed, with that file and the paths to save. Paths are read from the project\'s top folder, whatever folder the command is started in.');
     console.log('  ' + command + ' save --message-file <file> -- <path> [<path> ...]');
     console.log('Undo a saved checkpoint, with a new commit that reverses it:');
@@ -235,7 +292,7 @@ function main() {
   // The shared module's checks, the same ones the other three scripts make. It
   // is loaded here, not at the top, because it loads this file back for five
   // helpers, which are set before main runs.
-  const k = require('./outside-git.js').kit('checkpoint.js', __filename);
+  const k = require('./outside-git.js').kit('checkpoint.js', __filename, proj);
   const gitDir = k.repoFolder();
   k.refuseHooks(COMMIT_HOOKS, 'save this checkpoint');
 
@@ -378,6 +435,6 @@ function main() {
 }
 
 // Set before main runs: the side-copy form loads the shared module, which loads
-// this file back for these five helpers.
-module.exports = { childEnv, findProgram, inside, realOrNull, staleNodeLine };
+// this file back for these helpers.
+module.exports = { childEnv, findProgram, inside, realOrNull, staleNodeLine, projectOf, ruleWords, typedWord };
 if (require.main === module) main();

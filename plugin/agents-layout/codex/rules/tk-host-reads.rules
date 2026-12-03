@@ -1,21 +1,23 @@
 # The LLM Peer Review toolkit's rule for reading from the host in Codex. The plugin's setup
 # command in Claude Code wrote this file for this folder on this machine and
-# keeps it out of git: it names two full paths, this machine's node program
-# and this project's copy of the host-read script. Codex reads it only in a
-# project you have trusted in Codex.
+# keeps it out of git: it names four fixed words, this machine's node program,
+# the plugin's own copy of the host-read script (inside the plugin's folder
+# under your home folder), --project, and this project's folder. Codex reads
+# it only in a project you have trusted in Codex.
 #
 # Codex's sandbox keeps the network off, so reading an issue or a pull request,
 # `git fetch` and `npm audit` fail inside it.
 # This rule lets ONE command run outside the sandbox without asking: the
-# toolkit's host-read script, which refuses everything but its own few actions
-# (its first lines say how). Codex's sandbox keeps .agents/ and .codex/
-# read-only, so an agent inside it can change neither the script nor this rule.
+# plugin's host-read script, which acts on this project only and refuses
+# everything but its own few actions (its first lines say how). Nothing in
+# the project decides what runs: Codex's sandbox can write neither the
+# plugin's folder nor this rule, and a pull or a branch switch changes neither.
 #
-# Both paths are spelled in full on purpose, as in the checkpoint rule beside
-# this file. Without this file Codex asks first. Setup writes it again on its
-# next run in this folder.
+# Every path is spelled in full on purpose, as in the checkpoint rule beside
+# this file. Without this file Codex asks first. Setup, or the plugin's
+# upgrade command, writes it again in this folder, for the plugin in use then.
 prefix_rule(
-    pattern = [{{node}}, {{script:host-read.js}}],
+    pattern = [{{node}}, {{plugin:host-read.js}}, "--project", {{project}}],
     decision = "allow",
     justification = "The LLM Peer Review toolkit's host-read script: it reads an issue or a pull request, fetches from origin or scans this project's packages, changes nothing on the host, and refuses anything else.",
 )

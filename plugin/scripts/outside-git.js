@@ -1,16 +1,18 @@
 'use strict';
 // outside-git.js - what the scripts that run outside Codex's sandbox share
-// (issue #314, pass 2). Not a command: it is loaded by the side-copy script, the
-// landing script and the checkpoint script's side-copy form, which a Codex
-// rules file lets out of the sandbox by their own full paths. This file is
-// named by no rule, so starting it by itself leaves nothing.
+// (issue #314, pass 2). Not a command: it is loaded by the checkpoint script
+// and the host-read script, which a Codex rules file lets out of the sandbox
+// by the plugin's own copy and the project's folder (issue #325), and by the
+// side-copy and landing scripts, whose routes issue #325 withholds. This file
+// is named by no rule, so starting it by itself leaves nothing.
 //
 // Everything here serves one promise the callers make: an agent inside the
 // sandbox chooses their arguments and can write every file in the working
 // tree, and nothing it can write may get to run out here. So this module gives
 // them, written once:
-//   * the project, found from where the calling script sits and never from the
-//     folder it was started in;
+//   * the project: the folder named after --project for the plugin's copy, or
+//     the one the calling script's copy sits in, never the folder it was
+//     started in;
 //   * git started by its full path with the checkpoint script's cleaned
 //     environment, with hooks and the file-system monitor switched off;
 //   * the refusal when a hook would run, when a file would pass through a
@@ -39,8 +41,11 @@ const COPY_PARTS = ['.agents', 'tk', 'scripts'];
 const BUILT_IN = { filter: ['unspecified', 'unset'], merge: ['unspecified', 'set', 'unset', 'text', 'binary', 'union'] };
 
 // The kit for one calling script: `script` is its file name (sidecopy.js), for
-// its messages, and `filename` its own __filename.
-function kit(script, filename) {
+// its messages, and `filename` its own __filename. `proj`, when given, is the
+// project the caller found with the checkpoint script's projectOf (issue
+// #325): the plugin's copy of a script acts on the folder named after
+// --project. Without it the project is the one the calling script's copy sits in.
+function kit(script, filename, proj) {
   const refuse = (why) => { console.error(script + ': refused: ' + why); process.exit(2); };
   const gitFailed = (what, r) => {
     const said = String((r && (r.stderr || r.stdout)) || '').trim().split('\n').filter(Boolean).slice(-3).join(' | ');
@@ -52,11 +57,11 @@ function kit(script, filename) {
     process.exit(1);
   };
 
-  // --- the project: where the calling script sits --------------------------------
-  const self = realOrNull(filename);
+  // --- the project: the caller's, or where the calling script sits ---------------
+  const self = proj ? proj.self : realOrNull(filename);
   const scriptsDir = self === null ? null : path.dirname(self);
-  const root = scriptsDir === null ? null : path.resolve(scriptsDir, '..', '..', '..');
-  if (root === null || path.join(root, ...COPY_PARTS) !== scriptsDir) {
+  const root = proj ? proj.root : scriptsDir === null ? null : path.resolve(scriptsDir, '..', '..', '..');
+  if (!proj && (root === null || path.join(root, ...COPY_PARTS) !== scriptsDir)) {
     refuse('this script acts only from a project\'s toolkit copy, at <project>/.agents/tk/scripts/' + script);
   }
   const ENV = childEnv(process.env, root);
@@ -78,7 +83,10 @@ function kit(script, filename) {
   const out = (r) => (r.stdout || '').trim();
 
   // The two words a rules file names for a script, [node program, script], or
-  // null when the file is absent, unreadable, or names another copy.
+  // null when the file is absent, unreadable, or names another copy. This is
+  // the shape the landing and side-copy routes' rules had; issue #325 withholds
+  // both routes, and the two that ship (checkpoint, host reads) take the
+  // four-word shape through the checkpoint script's ruleWords.
   function ruleWords(rulesRel) {
     let rules = '';
     try { rules = fs.readFileSync(path.join(root, rulesRel), 'utf8'); } catch (e) { rules = ''; }

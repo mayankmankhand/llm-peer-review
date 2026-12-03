@@ -105,11 +105,25 @@ function makeProject(origin) {
 }
 function run(root, args, opts) {
   const o = opts || {};
-  const r = spawnSync(process.execPath, [path.join(root, COPY_DIR, 'host-read.js')].concat(args), { cwd: o.cwd || root, env: o.env || BASE_ENV, encoding: 'utf8', timeout: 60000 });
+  const r = spawnSync(process.execPath, [o.script || path.join(root, COPY_DIR, 'host-read.js')].concat(args), { cwd: o.cwd || root, env: o.env || BASE_ENV, encoding: 'utf8', timeout: 60000 });
   return { status: r.status, stdout: (r.stdout || '').trim(), stderr: (r.stderr || '').trim() };
 }
 const refused = (r, why) => r.status === 2 && /^host-read\.js: refused: /m.test(r.stderr) && (!why || why.test(r.stderr));
 const GITHUB = 'https://github.com/example/pocket.git';
+
+// Issue #325: the Codex rule names four fixed words, node, the plugin's own
+// copy of this script, `--project` and the project's folder. That copy reads
+// for the project named after --project only. The stand-in plugin sits under
+// ~/.cache/llm-peer-review/tests/, outside the temp folder as an installed
+// plugin is, and goes when the suite ends.
+const TESTS_HOME = path.join(os.homedir(), '.cache', 'llm-peer-review', 'tests');
+function pluginFolder() {
+  fs.mkdirSync(TESTS_HOME, { recursive: true });
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(TESTS_HOME, 'host-read-plugin-')));
+  tempPaths.push(root);
+  for (const name of CARRIED) write(root, path.join('scripts', name), fs.readFileSync(path.join(SCRIPTS, name)));
+  return root;
+}
 
 console.log('\nthe host-read script');
 
@@ -274,11 +288,36 @@ console.log('\nthe host-read script');
 {
   const root = makeProject(GITHUB);
   const none = run(root, ['where']);
-  const script = path.join(root, COPY_DIR, 'host-read.js');
-  write(root, '.codex/rules/tk-host-reads.rules', 'prefix_rule(\n    pattern = [' + JSON.stringify(process.execPath) + ', ' + JSON.stringify(script) + '],\n    decision = "allow",\n)\n');
+  // The rule as setup writes it since issue #325: the plugin's script and this project.
+  const script = path.join(pluginFolder(), 'scripts', 'host-read.js');
+  write(root, '.codex/rules/tk-host-reads.rules', 'prefix_rule(\n    pattern = [' + [process.execPath, script, '--project', root].map(w => JSON.stringify(w)).join(', ') + '],\n    decision = "allow",\n)\n');
   const printed = run(root, ['where']);
   check('314: where prints the full command for each read',
-    none.status === 3 && printed.status === 0 && ['issue <n>', 'pr <n>', 'pr-list', 'pr-diff <n>', 'merged', 'fetch [<branch>]', 'audit'].every(f => printed.stdout.includes('  ' + process.execPath + ' ' + script + ' ' + f)), show(none) + ' / ' + show(printed).slice(0, 300));
+    none.status === 3 && printed.status === 0 && ['issue <n>', 'pr <n>', 'pr-list', 'pr-diff <n>', 'merged', 'fetch [<branch>]', 'audit'].every(f => printed.stdout.includes('  ' + process.execPath + ' ' + script + ' --project ' + root + ' ' + f)), show(none) + ' / ' + show(printed).slice(0, 300));
+}
+
+{
+  const script = path.join(pluginFolder(), 'scripts', 'host-read.js');
+  const target = makeProject(GITHUB);
+  const elsewhere = makeProject('https://github.com/example/elsewhere.git');
+  forget();
+  const r = run(target, ['--project', target, 'issue', '7'], { script, cwd: elsewhere });
+  const asked = calls().filter(c => c.name === 'gh');
+  const noProject = run(target, ['issue', '7'], { script, cwd: target });
+  const fromCopy = run(target, ['--project', target, 'issue', '7']);
+  check('325: a run from the plugin folder reads for the project named after --project',
+    r.status === 0 && asked.length === 1 && asked[0].cwd === target && asked[0].args.join(' ') === 'issue view 7 --json title,body'
+      && refused(noProject) && refused(fromCopy),
+    show(r) + ' / ' + JSON.stringify(asked.map(c => c.cwd)) + ' / ' + show(noProject) + ' / ' + show(fromCopy));
+}
+{
+  const root = makeProject(GITHUB);
+  const script = path.join(pluginFolder(), 'scripts', 'host-read.js');
+  write(root, '.codex/rules/tk-host-reads.rules', 'prefix_rule(\n    pattern = [' + [process.execPath, script, '--project', root].map(w => JSON.stringify(w)).join(', ') + '],\n    decision = "allow",\n)\n');
+  const printed = run(root, ['where']);
+  const command = process.execPath + ' ' + script + ' --project ' + root;
+  check('325: where prints the four words the host-read rule names',
+    printed.status === 0 && ['issue <n>', 'pr <n>', 'pr-list', 'pr-diff <n>', 'merged', 'fetch [<branch>]', 'audit'].every(f => printed.stdout.includes('  ' + command + ' ' + f)), show(printed).slice(0, 400));
 }
 
 console.log('');

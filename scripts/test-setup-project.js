@@ -2038,7 +2038,13 @@ fs.rmSync(layoutRepo, { recursive: true, force: true });
   git(hookRepo, ['remote', 'add', 'origin', bare]);
   git(hookRepo, ['add', '-A']);
   git(hookRepo, ['commit', '-qm', 'set up', '--allow-empty']);
-  const push = spawnSync('git', ['push', 'origin', 'HEAD:main'], { cwd: hookRepo, encoding: 'utf8' });
+  // Since issue #325 the hook runs the plugin's check through the stable link
+  // under the home folder: a home whose link reaches the stub stands in for it.
+  const hookHome = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-layout-hook-home-'));
+  write(hookHome, 'plugin/scripts/pre-push-check.js', LAYOUT_SCAN_STUB);
+  fs.mkdirSync(path.join(hookHome, '.claude', 'plugins', 'data', 'tk-llm-peer-review'), { recursive: true });
+  fs.symlinkSync(path.join(hookHome, 'plugin'), path.join(hookHome, '.claude', 'plugins', 'data', 'tk-llm-peer-review', 'current'));
+  const push = spawnSync('git', ['push', 'origin', 'HEAD:main'], { cwd: hookRepo, encoding: 'utf8', env: Object.assign({}, process.env, { HOME: hookHome }) });
   const blocked = push.status !== 0 && /STUB-SCAN --remote origin/.test(push.stderr || '');
   // A hook already there is left byte for byte, and the report says so.
   const ownRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-layout-ownhook-'));
@@ -2051,7 +2057,7 @@ fs.rmSync(layoutRepo, { recursive: true, force: true });
   check('287: --git-hook writes a pre-push hook that runs the scan, and says so when one already exists',
     h.status === 0 && executable && /pre-push-check\.js/.test(hookText) && /--remote/.test(hookText) && /pre-push hook/.test(h.out) && blocked && o.status === 0 && ownKept,
     'status ' + h.status + ' executable ' + executable + ' push ' + push.status + ' ' + String(push.stderr || '').slice(0, 160) + ' | own kept ' + ownKept + ' | ' + h.out.slice(-300));
-  for (const d of [hookRepo, bare, ownRepo]) fs.rmSync(d, { recursive: true, force: true });
+  for (const d of [hookRepo, bare, ownRepo, hookHome]) fs.rmSync(d, { recursive: true, force: true });
 }
 
 {
@@ -2100,11 +2106,13 @@ fs.rmSync(layoutRepo, { recursive: true, force: true });
 {
   // Issue #314: the checkpoint route. Codex's settings file holds only the cap
   // on open helpers and is saved in git like the other files. Beside it the
-  // layout carries one rules file, a template marked local: setup fills its two
-  // placeholders with this machine's node program and this project's own
-  // checkpoint script, each by its full path, writes it in the main folder
-  // only, and keeps it out of git with a line of its own.
-  const TEMPLATE = '# The toolkit\'s checkpoint rule.\nprefix_rule(\n    pattern = [{{node}}, {{checkpoint}}],\n    decision = "allow",\n    justification = "test",\n)\n';
+  // layout carries one rules file, a template marked local: setup fills its
+  // placeholders with four fixed words (issue #325), this machine's node
+  // program, the plugin's own checkpoint script, --project and this project,
+  // writes it in the main folder only, and keeps it out of git with a line of
+  // its own. A rule is written only from a plugin folder the sandbox cannot
+  // write, so the plugin of this case sits under ~/.cache/llm-peer-review/tests/.
+  const TEMPLATE = '# The toolkit\'s checkpoint rule.\nprefix_rule(\n    pattern = [{{node}}, {{plugin:checkpoint.js}}, "--project", {{project}}],\n    decision = "allow",\n    justification = "test",\n)\n';
   const CAP = '[agents]\nmax_concurrent_threads_per_session = 32\n';
   const OLD = 'default_permissions = "tk"\n\n[permissions.tk]\nextends = ":workspace"\n\n[permissions.tk.filesystem.":workspace_roots"]\n".git" = "write"\n';
   const RULES = '.codex/rules/tk-checkpoint.rules';
@@ -2123,8 +2131,10 @@ fs.rmSync(layoutRepo, { recursive: true, force: true });
   write(oldPlugin, 'agents-layout/codex/config.toml', OLD);
   setManifest(oldPlugin, (files) => { files['codex/config.toml'] = { path: '.codex/config.toml', tool: 'codex', local: true, sha256: hash(OLD) }; });
   // The plugin now, one version on.
-  const newPlugin = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-layout-new-plugin-'));
+  fs.mkdirSync(path.join(os.homedir(), '.cache', 'llm-peer-review', 'tests'), { recursive: true });
+  const newPlugin = fs.realpathSync(fs.mkdtempSync(path.join(os.homedir(), '.cache', 'llm-peer-review', 'tests', 'setup-layout-new-plugin-')));
   fs.cpSync(layoutPlugin, newPlugin, { recursive: true });
+  write(newPlugin, 'scripts/checkpoint.js', checkpointText);
   write(newPlugin, '.claude-plugin/plugin.json', JSON.stringify({ name: 'tk', version: '7.0.1' }));
   writeLayout(newPlugin, '7.0.1', 'Layout text two.');
   write(newPlugin, 'agents-layout/codex/config.toml', CAP);
@@ -2145,18 +2155,19 @@ fs.rmSync(layoutRepo, { recursive: true, force: true });
   const first = run(fresh, newPlugin, ['--agents', 'codex']);
   const again = run(fresh, newPlugin);
   const scriptPath = path.join(fs.realpathSync(fresh), '.agents', 'tk', 'scripts', 'checkpoint.js');
+  const pluginScript = path.join(newPlugin, 'scripts', 'checkpoint.js');
   const rules = readOr(fresh, RULES) || '';
-  const pattern = /^    pattern = \[("(?:[^"\\]|\\.)*"), ("(?:[^"\\]|\\.)*")\],$/m.exec(rules);
+  const pattern = /^    pattern = \[("(?:[^"\\]|\\.)*"), ("(?:[^"\\]|\\.)*"), "--project", ("(?:[^"\\]|\\.)*")\],$/m.exec(rules);
   const nodePath = pattern ? JSON.parse(pattern[1]) : '';
-  // The script reads the rule setup wrote: its `where` prints that command.
+  // The project's copy reads the rule setup wrote: its `where` prints that command.
   const where = pattern ? spawnSync(nodePath, [scriptPath, 'where'], { cwd: os.tmpdir(), encoding: 'utf8' }) : { status: null, stdout: '' };
   check('314: setup writes the rules file with this project\'s full path and keeps it out of git',
-    first.status === 0 && again.status === 0 && pattern !== null && JSON.parse(pattern[2]) === scriptPath && path.isAbsolute(nodePath) && fs.existsSync(nodePath)
+    first.status === 0 && again.status === 0 && pattern !== null && JSON.parse(pattern[2]) === pluginScript && JSON.parse(pattern[3]) === fs.realpathSync(fresh) && path.isAbsolute(nodePath) && fs.existsSync(nodePath)
       && !/\{\{/.test(rules) && rules.includes('    decision = "allow",\n')
       && ignoredByGit(fresh, RULES) === 0 && ignoreLines(fresh).filter(l => l === '/' + RULES).length === 1
       && readOr(fresh, '.codex/config.toml') === CAP && ignoredByGit(fresh, '.codex/config.toml') === 1
       && /^ {4}kept out of git[^\n]*\.codex\/rules\/tk-checkpoint\.rules/m.test(first.out) && /^ {6}[^\n]*\.codex\/config\.toml/m.test(first.out)
-      && where.status === 0 && String(where.stdout).includes(nodePath + ' ' + scriptPath + ' save --message-file'),
+      && where.status === 0 && String(where.stdout).includes(nodePath + ' ' + pluginScript + ' --project ' + fs.realpathSync(fresh) + ' save --message-file'),
     'status ' + first.status + '/' + again.status + ' rules ' + JSON.stringify(rules.slice(0, 200)) + ' ignored ' + ignoredByGit(fresh, RULES) + ' where ' + where.status + ' ' + String(where.stdout).slice(0, 120) + ' | ' + first.out.slice(-400));
   // A side copy gets the settings file, which locks nothing, and no rules
   // file: the rule names one full path, the main folder's.
@@ -2212,35 +2223,29 @@ fs.rmSync(layoutRepo, { recursive: true, force: true });
   for (const d of [oldPlugin, newPlugin, fresh, old, edited]) fs.rmSync(d, { recursive: true, force: true });
 }
 {
-  // Issue #314, pass 2: the routes. Each script that a rule lets out of Codex's
-  // sandbox has a rules template of its own, which names the script with
-  // {{script:<file>}}; setup fills it with this project's copy of that script
-  // by its full path, in the main folder only and out of git, as it does the
-  // checkpoint rule. A template whose script the copy does not carry is not
-  // written. A rules file with no placeholder is the same on every machine: it
-  // is copied as it is and saved in git, like the settings file.
+  // Issue #314, pass 2: a rules file with no placeholder is the same on every
+  // machine: it is copied as it is and saved in git, like the settings file.
+  // A per-machine one (a template) names this machine's node program, the
+  // plugin's own script, --project and this project (issue #325, the cases
+  // below), so it is written in the main folder only and kept out of git: a
+  // side copy gets the plain one and no per-machine one. A rule is written only
+  // from a plugin folder the sandbox cannot write, so this case's plugin sits
+  // under ~/.cache/llm-peer-review/tests/. (The cases that judged a rule naming
+  // the project's own copy of a route script, and the ones that kept a rule out
+  // while a script in the copy was changed by hand, went with issue #325: no
+  // rule names the copy any more, so a change to it decides nothing.)
   const hash = (t) => crypto.createHash('sha256').update(t).digest('hex');
-  const template = (script) => '# A route\'s rule.\nprefix_rule(\n    pattern = [{{node}}, {{script:' + script + '}}],\n    decision = "allow",\n)\n';
+  const template = (script) => '# A route\'s rule.\nprefix_rule(\n    pattern = [{{node}}, {{plugin:' + script + '}}, "--project", {{project}}],\n    decision = "allow",\n)\n';
   const SENDS = '# The same on every machine.\nprefix_rule(\n    pattern = ["git", "push"],\n    decision = "prompt",\n    justification = "This leaves the machine, so the user decides each time.",\n)\n';
-  const ROUTE_SCRIPT = '// a route script\nrequire(\'./shared-helper.js\');\n';
-  const HELPER = '// a helper every route script loads\n';
-  const STARTED = '// a script a route script starts as its own program\n';
-  const plugin = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-layout-routes-plugin-'));
+  fs.mkdirSync(path.join(os.homedir(), '.cache', 'llm-peer-review', 'tests'), { recursive: true });
+  const plugin = fs.realpathSync(fs.mkdtempSync(path.join(os.homedir(), '.cache', 'llm-peer-review', 'tests', 'setup-layout-routes-plugin-')));
   fs.cpSync(layoutPlugin, plugin, { recursive: true });
-  write(plugin, 'agents-layout/codex/rules/tk-side-copies.rules', template('sidecopy.js'));
-  write(plugin, 'agents-layout/codex/rules/tk-landing.rules', template('land.js'));
+  write(plugin, 'agents-layout/codex/rules/tk-host-reads.rules', template('host-read.js'));
   write(plugin, 'agents-layout/codex/rules/tk-sends.rules', SENDS);
-  write(plugin, 'agents-layout/tk/scripts/sidecopy.js', ROUTE_SCRIPT);
-  write(plugin, 'agents-layout/tk/scripts/shared-helper.js', HELPER);
-  write(plugin, 'agents-layout/tk/scripts/started.js', STARTED);
+  write(plugin, 'scripts/host-read.js', '// the plugin\'s host-read script\n');
   const mf = JSON.parse(read(plugin, 'agents-layout/tk/manifest.json'));
-  mf.files['codex/rules/tk-side-copies.rules'] = { path: '.codex/rules/tk-side-copies.rules', tool: 'codex', local: true, template: true, sha256: hash(template('sidecopy.js')) };
-  // The landing route's template with no landing script in the copy.
-  mf.files['codex/rules/tk-landing.rules'] = { path: '.codex/rules/tk-landing.rules', tool: 'codex', local: true, template: true, sha256: hash(template('land.js')) };
+  mf.files['codex/rules/tk-host-reads.rules'] = { path: '.codex/rules/tk-host-reads.rules', tool: 'codex', local: true, template: true, sha256: hash(template('host-read.js')) };
   mf.files['codex/rules/tk-sends.rules'] = { path: '.codex/rules/tk-sends.rules', tool: 'codex', sha256: hash(SENDS) };
-  mf.files['tk/scripts/sidecopy.js'] = { path: '.agents/tk/scripts/sidecopy.js', tool: 'all', sha256: hash(ROUTE_SCRIPT) };
-  mf.files['tk/scripts/shared-helper.js'] = { path: '.agents/tk/scripts/shared-helper.js', tool: 'all', sha256: hash(HELPER) };
-  mf.files['tk/scripts/started.js'] = { path: '.agents/tk/scripts/started.js', tool: 'all', sha256: hash(STARTED) };
   write(plugin, 'agents-layout/tk/manifest.json', JSON.stringify(mf, null, 2) + '\n');
   const ignoredByGit = (root, rel) => spawnSync('git', ['check-ignore', '-q', rel], { cwd: root }).status;
 
@@ -2249,63 +2254,20 @@ fs.rmSync(layoutRepo, { recursive: true, force: true });
   write(project, 'README.md', '# app\n');
   commitAll(project, 'init');
   const first = run(project, plugin, ['--agents', 'codex']);
-  const again = run(project, plugin);
-  const rules = readOr(project, '.codex/rules/tk-side-copies.rules') || '';
-  const pattern = /^    pattern = \[("(?:[^"\\]|\\.)*"), ("(?:[^"\\]|\\.)*")\],$/m.exec(rules);
-  const scriptPath = path.join(fs.realpathSync(project), '.agents', 'tk', 'scripts', 'sidecopy.js');
-  check('314: setup writes one rules file for each route script the copy carries, by full path, and none for a route the copy lacks',
-    first.status === 0 && again.status === 0 && pattern !== null && path.isAbsolute(JSON.parse(pattern[1])) && JSON.parse(pattern[2]) === scriptPath && !/\{\{/.test(rules)
-      && ignoredByGit(project, '.codex/rules/tk-side-copies.rules') === 0 && !exists(project, '.codex/rules/tk-landing.rules')
-      && /not copied:[^\n]*\.codex\/rules\/tk-landing\.rules[^\n]*land\.js/.test(first.out),
-    'status ' + first.status + '/' + again.status + ' rules ' + JSON.stringify(rules.slice(0, 200)) + ' landing there ' + exists(project, '.codex/rules/tk-landing.rules') + ' | ' + first.out.slice(-500));
   check('314: setup writes a rules file that is the same on every machine and saves it in git',
-    readOr(project, '.codex/rules/tk-sends.rules') === SENDS && ignoredByGit(project, '.codex/rules/tk-sends.rules') === 1
-      && !(readOr(project, '.gitignore') || '').split(/\r?\n/).includes('/.codex/rules/tk-sends.rules'),
-    'text ' + JSON.stringify((readOr(project, '.codex/rules/tk-sends.rules') || '').slice(0, 80)) + ' ignored ' + ignoredByGit(project, '.codex/rules/tk-sends.rules'));
-  // A route script changed by hand here (a teammate's pull, a clone of an
-  // edited project) gets no rule, since the rule would let the changed copy
-  // run outside the sandbox with no question; the one an earlier run wrote
-  // here goes (the v8.1.0 release review). The plugin's copy back, it returns.
-  write(project, '.agents/tk/scripts/sidecopy.js', '// changed by hand\n');
-  const changed = run(project, plugin);
-  const ruleAfterChange = exists(project, '.codex/rules/tk-side-copies.rules');
-  write(project, '.agents/tk/scripts/sidecopy.js', ROUTE_SCRIPT);
-  const restored = run(project, plugin);
-  check('release review: setup writes no rule for a route script changed by hand, and removes the one already here',
-    changed.status === 0 && !ruleAfterChange && /not copied:[^\n]*\.codex\/rules\/tk-side-copies\.rules[^\n]*sidecopy\.js[^\n]*differs/.test(changed.out)
-      && read(project, '.agents/tk/scripts/sidecopy.js') === ROUTE_SCRIPT && restored.status === 0 && exists(project, '.codex/rules/tk-side-copies.rules'),
-    'rule after change ' + ruleAfterChange + ' | ' + changed.out.slice(-400));
-  // A script the route script loads runs outside the sandbox too, so a hand
-  // change to it keeps the rule out the same way (the release review, round 2).
-  write(project, '.agents/tk/scripts/shared-helper.js', '// a helper changed by hand\n');
-  const helperChanged = run(project, plugin);
-  const ruleAfterHelper = exists(project, '.codex/rules/tk-side-copies.rules');
-  write(project, '.agents/tk/scripts/shared-helper.js', HELPER);
-  const helperRestored = run(project, plugin);
-  check('release review: setup writes no rule when a script the route script loads was changed by hand',
-    helperChanged.status === 0 && !ruleAfterHelper && /not copied:[^\n]*\.codex\/rules\/tk-side-copies\.rules[^\n]*shared-helper\.js[^\n]*differs/.test(helperChanged.out)
-      && helperRestored.status === 0 && exists(project, '.codex/rules/tk-side-copies.rules'),
-    'rule after helper change ' + ruleAfterHelper + ' | ' + helperChanged.out.slice(-400));
-  // Any script in the copy, too: a route script can start another as its own
-  // program, which no reading of its code finds (the release review, round 3).
-  write(project, '.agents/tk/scripts/started.js', '// started, and changed by hand\n');
-  const startedChanged = run(project, plugin);
-  const ruleAfterStarted = exists(project, '.codex/rules/tk-side-copies.rules');
-  write(project, '.agents/tk/scripts/started.js', STARTED);
-  const startedRestored = run(project, plugin);
-  check('release review: setup writes no rule while any script in the copy was changed by hand',
-    startedChanged.status === 0 && !ruleAfterStarted && /not copied:[^\n]*\.codex\/rules\/tk-side-copies\.rules[^\n]*started\.js[^\n]*differs/.test(startedChanged.out)
-      && startedRestored.status === 0 && exists(project, '.codex/rules/tk-side-copies.rules'),
-    'rule after started change ' + ruleAfterStarted + ' | ' + startedChanged.out.slice(-400));
-  // A side copy gets the plain rules file and neither per-machine one.
+    first.status === 0 && readOr(project, '.codex/rules/tk-sends.rules') === SENDS && ignoredByGit(project, '.codex/rules/tk-sends.rules') === 1
+      && !(readOr(project, '.gitignore') || '').split(/\r?\n/).includes('/.codex/rules/tk-sends.rules')
+      && exists(project, '.codex/rules/tk-host-reads.rules') && ignoredByGit(project, '.codex/rules/tk-host-reads.rules') === 0,
+    'text ' + JSON.stringify((readOr(project, '.codex/rules/tk-sends.rules') || '').slice(0, 80)) + ' ignored ' + ignoredByGit(project, '.codex/rules/tk-sends.rules') + ' | ' + first.out.slice(-300));
+  // A side copy gets the plain rules file and no per-machine one.
   commitAll(project, 'set up');
   const side = path.join(os.tmpdir(), 'setup-routes-side-' + process.pid);
   fs.rmSync(side, { recursive: true, force: true });
   git(project, ['worktree', 'add', '-q', side, '-b', 'side']);
   const lib = require(SCRIPT);
   lib.applyAgentsLayout(side, lib.planAgentsLayout(side, plugin, ['codex']));
-  check('314: a side copy gets no route\'s rules file', !exists(side, '.codex/rules/tk-side-copies.rules') && readOr(side, '.codex/rules/tk-sends.rules') === SENDS,
-    'route rules there ' + exists(side, '.codex/rules/tk-side-copies.rules'));
+  check('314: a side copy gets no route\'s rules file', !exists(side, '.codex/rules/tk-host-reads.rules') && readOr(side, '.codex/rules/tk-sends.rules') === SENDS,
+    'route rules there ' + exists(side, '.codex/rules/tk-host-reads.rules'));
   git(project, ['worktree', 'remove', '--force', side]);
   for (const d of [plugin, project]) fs.rmSync(d, { recursive: true, force: true });
 }
@@ -2345,6 +2307,198 @@ fs.rmSync(layoutRepo, { recursive: true, force: true });
       && !/left in place[^\n]*tk-(side-copies|landing)\.rules/.test(r325.out),
     'status ' + r325.status + ' still there: ' + left.join(', ') + ' | ' + r325.out.slice(-600));
   for (const d of [plugin, project]) fs.rmSync(d, { recursive: true, force: true });
+}
+{
+  // Issue #325: the two rules Codex keeps (saving a checkpoint, reading from
+  // the host) name four fixed words: this machine's node program, the plugin's
+  // own copy of the script, `--project` and this project's folder. Nothing in
+  // the project decides what runs outside the sandbox. A rule is written only
+  // from a plugin folder Codex's sandbox cannot write, so the stand-in plugin
+  // sits under ~/.cache/llm-peer-review/tests/ (the plan's pick) and is removed
+  // when the block ends; its rule templates are the ones the build ships.
+  const BUILT_RULES = path.resolve(__dirname, '..', 'plugin', 'agents-layout', 'codex', 'rules');
+  const SRC_SCRIPTS = path.resolve(__dirname, '..', '.claude', 'scripts');
+  const hash = (t) => crypto.createHash('sha256').update(t).digest('hex');
+  const testsHome = path.join(os.homedir(), '.cache', 'llm-peer-review', 'tests');
+  fs.mkdirSync(testsHome, { recursive: true });
+  const made = [];
+  const MACHINE = ['.codex/rules/tk-checkpoint.rules', '.codex/rules/tk-host-reads.rules'];
+  // A plugin folder under `parent` with the shipped rule templates and the scripts they name.
+  const rulePlugin = (parent) => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(parent, 'setup-325-plugin-')));
+    made.push(root);
+    fs.cpSync(layoutPlugin, root, { recursive: true });
+    const mf = JSON.parse(read(root, 'agents-layout/tk/manifest.json'));
+    for (const name of ['tk-checkpoint.rules', 'tk-host-reads.rules']) {
+      const text = fs.readFileSync(path.join(BUILT_RULES, name), 'utf8');
+      write(root, 'agents-layout/codex/rules/' + name, text);
+      mf.files['codex/rules/' + name] = { path: '.codex/rules/' + name, tool: 'codex', local: true, template: true, sha256: hash(text) };
+    }
+    write(root, 'agents-layout/tk/manifest.json', JSON.stringify(mf, null, 2) + '\n');
+    for (const s of ['checkpoint.js', 'host-read.js', 'outside-git.js']) write(root, 'scripts/' + s, fs.readFileSync(path.join(SRC_SCRIPTS, s)));
+    return root;
+  };
+  const newProject = (prefix) => {
+    const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+    made.push(d);
+    initRepo(d);
+    write(d, 'README.md', '# app\n');
+    commitAll(d, 'init');
+    return d;
+  };
+  // The four words of a rules file, or null when it holds no four-word pattern.
+  const words = (root, rel) => {
+    const m = /^\s*pattern\s*=\s*\[\s*("(?:[^"\\]|\\.)*")\s*,\s*("(?:[^"\\]|\\.)*")\s*,\s*("(?:[^"\\]|\\.)*")\s*,\s*("(?:[^"\\]|\\.)*")\s*\]\s*,?\s*$/m.exec(readOr(root, rel) || '');
+    return m ? [1, 2, 3, 4].map(i => JSON.parse(m[i])) : null;
+  };
+  // A rule as v8.1.0 wrote it: node and the project's own copy of the script.
+  const oldRule = (root, script) => '# written by setup at v8.1.0\nprefix_rule(\n    pattern = [' + JSON.stringify(process.execPath) + ', ' + JSON.stringify(path.join(root, '.agents', 'tk', 'scripts', script)) + '],\n    decision = "allow",\n)\n';
+  const plantOld = (root) => { write(root, MACHINE[0], oldRule(root, 'checkpoint.js')); write(root, MACHINE[1], oldRule(root, 'host-read.js')); };
+  const removedLine = (out, rel) => new RegExp('^ {4}(removed|to remove)[^\\n]*' + rel.split('.').join('\\.'), 'm').test(out);
+  // The hook as setup wrote it up to v8.1.0: the project's copy first.
+  const OLD_HOOK = [
+    '#!/bin/sh',
+    '# pre-push: the LLM Peer Review toolkit\'s push check (M11), written by the',
+    '# plugin\'s setup command with --git-hook (issue #287). Before every push, by',
+    '# any agent or person, it scans what the push adds for secrets and for files',
+    '# that must never leave the machine, and a hit blocks the push. Remove this',
+    '# file to push without the check.',
+    '#',
+    '# Git runs it from the top of the working tree with the remote name as $1 and',
+    '# one line per pushed ref on stdin, which the check reads itself.',
+    'check=.agents/tk/scripts/pre-push-check.js',
+    'if [ ! -f "$check" ]; then',
+    '  check="$HOME/.claude/plugins/data/tk-llm-peer-review/current/scripts/pre-push-check.js"',
+    'fi',
+    'if [ ! -f "$check" ]; then',
+    '  printf \'%s\\n\' "pre-push: the toolkit\'s push check is missing (.agents/tk/scripts/pre-push-check.js), so this push is blocked. Run the plugin\'s setup command in Claude Code to put it back, or remove this hook to push without the check." >&2',
+    '  exit 1',
+    'fi',
+    'exec node "$check" --remote "$1"',
+    '',
+  ].join('\n');
+  // A home folder whose plugin link reaches a stand-in check that names itself and blocks.
+  const homeWithPlugin = (withScript) => {
+    const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'setup-325-home-')));
+    made.push(home);
+    const stub = path.join(home, 'plugin-cache', 'tk', '9.9.9');
+    if (withScript) write(stub, 'scripts/pre-push-check.js', '#!/usr/bin/env node\nconsole.error("PLUGIN-SCAN " + process.argv.slice(2).join(" "));\nprocess.exit(1);\n');
+    fs.mkdirSync(path.join(home, '.claude', 'plugins', 'data', 'tk-llm-peer-review'), { recursive: true });
+    fs.mkdirSync(stub, { recursive: true });
+    fs.symlinkSync(stub, path.join(home, '.claude', 'plugins', 'data', 'tk-llm-peer-review', 'current'));
+    return home;
+  };
+  // A push to a bare remote, run with `home` as the home folder.
+  const pushWith = (repo, home) => {
+    const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-325-bare-'));
+    made.push(bare);
+    execFileSync('git', ['init', '-q', '--bare', bare]);
+    git(repo, ['remote', 'add', 'origin', bare]);
+    git(repo, ['add', '-A']);
+    git(repo, ['commit', '-qm', 'set up', '--allow-empty']);
+    const r = spawnSync('git', ['push', 'origin', 'HEAD:main'], { cwd: repo, encoding: 'utf8', env: Object.assign({}, process.env, { HOME: home }) });
+    return { status: r.status, err: r.stderr || '' };
+  };
+  const hookOf = (repo) => readOr(repo, '.git/hooks/pre-push');
+  try {
+    const safe = rulePlugin(testsHome);
+    const inTemp = rulePlugin(os.tmpdir());
+
+    const p1 = newProject('setup-325-words-');
+    const r1 = run(p1, safe, ['--agents', 'codex']);
+    const cw = words(p1, MACHINE[0]);
+    const hw = words(p1, MACHINE[1]);
+    check("325: the checkpoint rule names the plugin's script and this project as fixed words",
+      r1.status === 0 && cw !== null && path.isAbsolute(cw[0]) && fs.existsSync(cw[0]) && cw[1] === path.join(safe, 'scripts', 'checkpoint.js') && cw[2] === '--project' && cw[3] === p1
+        && hw !== null && hw[0] === cw[0] && hw[1] === path.join(safe, 'scripts', 'host-read.js') && hw[2] === '--project' && hw[3] === p1
+        && !/\{\{/.test((readOr(p1, MACHINE[0]) || '{{') + (readOr(p1, MACHINE[1]) || '{{')),
+      'status ' + r1.status + ' checkpoint ' + JSON.stringify(cw) + ' host ' + JSON.stringify(hw) + ' | ' + r1.out.slice(-300));
+
+    // A rule as v8.1.0 wrote it names the project's own copy: from a safe
+    // plugin folder it is rewritten in the new shape, and from one in a temp
+    // folder it is removed, with the reason in the report.
+    const p2 = newProject('setup-325-old-');
+    plantOld(p2);
+    const r2 = run(p2, safe, ['--agents', 'codex']);
+    const p2t = newProject('setup-325-old-temp-');
+    plantOld(p2t);
+    const r2t = run(p2t, inTemp, ['--agents', 'codex']);
+    const rewritten = words(p2, MACHINE[0]);
+    check('325: a rule that names a script inside the project is replaced',
+      r2.status === 0 && rewritten !== null && rewritten[1] === path.join(safe, 'scripts', 'checkpoint.js') && rewritten[3] === p2
+        && r2t.status === 0 && MACHINE.every(rel => !exists(p2t, rel)) && /not copied:[^\n]*tk-checkpoint\.rules \([^)]*temp folder/.test(r2t.out),
+      'rewritten ' + JSON.stringify(rewritten) + ' | in temp, still there: ' + MACHINE.filter(rel => exists(p2t, rel)).join(', ') + ' | ' + r2t.out.slice(-400));
+
+    // Codex no longer chosen (another tool, or none), and a copy that claims a
+    // newer version than this plugin: the rules an earlier run wrote go, and
+    // the report names them (issue 321, gap 2).
+    const p3 = newProject('setup-325-unchosen-');
+    run(p3, safe, ['--agents', 'codex']);
+    const had3 = MACHINE.every(rel => exists(p3, rel));
+    const r3 = run(p3, safe, ['--agents', 'gemini']);
+    const p3n = newProject('setup-325-none-');
+    run(p3n, safe, ['--agents', 'codex']);
+    const r3n = run(p3n, safe, ['--agents', 'none']);
+    const p3v = newProject('setup-325-newer-');
+    run(p3v, safe, ['--agents', 'codex']);
+    const copyManifest = JSON.parse(read(p3v, '.agents/tk/manifest.json'));
+    write(p3v, '.agents/tk/manifest.json', JSON.stringify(Object.assign(copyManifest, { version: '99.0.0' }), null, 2) + '\n');
+    const r3v = run(p3v, safe);
+    const goneAll = [[p3, r3], [p3n, r3n], [p3v, r3v]].every(([p, r]) => r.status === 0 && MACHINE.every(rel => !exists(p, rel) && removedLine(r.out, rel)));
+    check('325: the rules go when Codex is no longer chosen and when the copy claims a newer version',
+      had3 && goneAll,
+      'had ' + had3 + ' | ' + [[p3, r3], [p3n, r3n], [p3v, r3v]].map(([p, r]) => 'status ' + r.status + ' left ' + MACHINE.filter(rel => exists(p, rel)).join(',') + ' :: ' + r.out.split('\n').filter(l => /rules|newer|none/.test(l)).join(' / ').slice(0, 200)).join(' || '));
+
+    // The push hook runs the plugin's check through the stable link under the
+    // home folder, never the project's copy (a stand-in that would say STUB-SCAN).
+    const p4 = newProject('setup-325-hook-');
+    const r4 = run(p4, layoutPlugin, ['--agents', 'codex', '--git-hook']);
+    const text4 = hookOf(p4) || '';
+    const push4 = pushWith(p4, homeWithPlugin(true));
+    check("325: the push hook runs the plugin's check through the stable link and never the project's copy",
+      r4.status === 0 && exists(p4, '.agents/tk/scripts/pre-push-check.js') && text4.includes('"$HOME/.claude/plugins/data/tk-llm-peer-review/current/scripts/pre-push-check.js"')
+        && !text4.includes('check=.agents/') && push4.status !== 0 && /PLUGIN-SCAN --remote origin/.test(push4.err) && !/STUB-SCAN/.test(push4.err),
+      'status ' + r4.status + ' push ' + push4.status + ' ' + push4.err.slice(0, 300));
+
+    // With the plugin's check gone, the push stops even though the project's copy is there.
+    const p5 = newProject('setup-325-hook-gone-');
+    run(p5, layoutPlugin, ['--agents', 'codex', '--git-hook']);
+    const push5 = pushWith(p5, homeWithPlugin(false));
+    check("325: the push hook stops the push when the plugin's check is gone, even with the project's copy there",
+      exists(p5, '.agents/tk/scripts/pre-push-check.js') && push5.status !== 0 && !/STUB-SCAN|PLUGIN-SCAN/.test(push5.err)
+        && /pre-push: [^\n]*blocked[^\n]*setup command[^\n]*remove this hook/.test(push5.err),
+      'push ' + push5.status + ' ' + push5.err.slice(0, 300));
+
+    // No rule from a plugin folder the sandbox can write: inside the project, or in a temp folder.
+    const p6 = newProject('setup-325-plugin-inside-');
+    const inside = path.join(p6, 'tools', 'tk-plugin');
+    fs.cpSync(safe, inside, { recursive: true });
+    const r6 = run(p6, inside, ['--agents', 'codex']);
+    const p6t = newProject('setup-325-plugin-temp-');
+    const r6t = run(p6t, inTemp, ['--agents', 'codex']);
+    check('325: no rule is written when the plugin folder is inside the project or a temp folder',
+      r6.status === 0 && r6t.status === 0 && MACHINE.every(rel => !exists(p6, rel) && !exists(p6t, rel))
+        && /not copied:[^\n]*tk-checkpoint\.rules \([^)]*inside the project/.test(r6.out) && /not copied:[^\n]*tk-checkpoint\.rules \([^)]*temp folder/.test(r6t.out),
+      'inside: ' + MACHINE.filter(rel => exists(p6, rel)).join(',') + ' ' + r6.out.slice(-250) + ' | temp: ' + MACHINE.filter(rel => exists(p6t, rel)).join(',') + ' ' + r6t.out.slice(-250));
+
+    // Setup rewrites the hook it wrote up to v8.1.0, and never a hook it did not
+    // write: one of the project's own, or its own hook edited here.
+    const p7 = newProject('setup-325-hook-old-');
+    write(p7, '.git/hooks/pre-push', OLD_HOOK);
+    const r7 = run(p7, layoutPlugin, ['--agents', 'codex']);
+    const p7own = newProject('setup-325-hook-own-');
+    write(p7own, '.git/hooks/pre-push', '#!/bin/sh\nexit 0\n');
+    const r7own = run(p7own, layoutPlugin, ['--agents', 'codex', '--git-hook']);
+    const p7edit = newProject('setup-325-hook-edited-');
+    write(p7edit, '.git/hooks/pre-push', OLD_HOOK + '# a line of my own\n');
+    const r7edit = run(p7edit, layoutPlugin, ['--agents', 'codex', '--git-hook']);
+    check('325: setup never rewrites a push hook it did not write',
+      r7.status === 0 && (hookOf(p7) || '').includes('"$HOME/.claude/plugins/data/tk-llm-peer-review/current/scripts/pre-push-check.js"') && !(hookOf(p7) || '').includes('check=.agents/')
+        && r7own.status === 0 && hookOf(p7own) === '#!/bin/sh\nexit 0\n' && r7edit.status === 0 && hookOf(p7edit) === OLD_HOOK + '# a line of my own\n',
+      'old rewritten ' + !(hookOf(p7) || '').includes('check=.agents/') + ' own kept ' + (hookOf(p7own) === '#!/bin/sh\nexit 0\n') + ' edited kept ' + (hookOf(p7edit) === OLD_HOOK + '# a line of my own\n') + ' | ' + r7.out.slice(-200));
+  } finally {
+    for (const d of made) fs.rmSync(d, { recursive: true, force: true });
+  }
 }
 {
   // Issue #314: two of Codex's limits that fail without a word. Codex stops

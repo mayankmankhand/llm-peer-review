@@ -487,8 +487,9 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   const entry = m && m.files ? m.files[rulesRel] : null;
   const parts = {
     script: has('tk/scripts/checkpoint.js') && fs.existsSync(source) && Buffer.from(live.files.get('tk/scripts/checkpoint.js')).equals(fs.readFileSync(source)),
-    rules: has(rulesRel) && rules.includes('\nprefix_rule(\n    pattern = [{{node}}, {{checkpoint}}],\n    decision = "allow",\n'),
-    oneRule: (rules.replace(/^#.*$/gm, '').match(/prefix_rule\(/g) || []).length === 1 && (rules.match(/\{\{[a-z]+\}\}/g) || []).join(',') === '{{node}},{{checkpoint}}',
+    // Issue #325: four fixed words, node, the plugin's own script, --project and the project.
+    rules: has(rulesRel) && rules.includes('\nprefix_rule(\n    pattern = [{{node}}, {{plugin:checkpoint.js}}, "--project", {{project}}],\n    decision = "allow",\n'),
+    oneRule: (rules.replace(/^#.*$/gm, '').match(/prefix_rule\(/g) || []).length === 1 && (rules.match(/\{\{[a-z:.-]+\}\}/g) || []).join(',') === '{{node}},{{plugin:checkpoint.js}},{{project}}',
     place: !!entry && entry.path === '.codex/rules/tk-checkpoint.rules' && entry.tool === 'codex' && entry.local === true && entry.template === true,
     // The only files written per machine are rules files: this one, and one for each route that ships (issue #314, pass 2).
     onlyLocal: !!m && !!m.files && Object.keys(m.files).filter(r => m.files[r].local).every(r => /^codex\/rules\/tk-[a-z-]+\.rules$/.test(r) && m.files[r].template === true) && m.files[rulesRel].local === true,
@@ -689,7 +690,7 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   const after = t.indexOf('- **Saving a checkpoint.**') !== -1 && t.indexOf('- **Side copies.**') > t.indexOf('- **Saving a checkpoint.**') && t.indexOf('- **Side copies.**') < t.indexOf('- **Local servers.**');
   const parts = state === 'carried' ? {
     scripts: has('tk/scripts/sidecopy.js') && has('tk/scripts/outside-git.js'),
-    rules: has(rulesRel) && L(rulesRel).includes('\nprefix_rule(\n    pattern = [{{node}}, {{script:sidecopy.js}}],\n    decision = "allow",\n'),
+    rules: has(rulesRel) && L(rulesRel).includes('\nprefix_rule(\n    pattern = [{{node}}, {{plugin:sidecopy.js}}, "--project", {{project}}],\n    decision = "allow",\n'),
     place: !!entry && entry.path === '.codex/rules/tk-side-copies.rules' && entry.tool === 'codex' && entry.local === true && entry.template === true,
     after,
     block: t.includes('- **Side copies.** Work in a side copy from a Codex session opened in the project\'s main folder. Git\'s folder is locked for side copies too. Run `node .agents/tk/scripts/sidecopy.js where` once: it prints the command that makes, renames or removes a side copy.')
@@ -721,7 +722,7 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   const after = t.indexOf('- **Reading from the host.**') > t.indexOf('- **Side copies.**') && t.indexOf('- **Side copies.**') !== -1 && t.indexOf('- **Reading from the host.**') < t.indexOf('- **Local servers.**');
   const parts = state === 'carried' ? {
     scripts: has('tk/scripts/host-read.js') && has('tk/scripts/outside-git.js'),
-    rules: has(rulesRel) && L(rulesRel).includes('\nprefix_rule(\n    pattern = [{{node}}, {{script:host-read.js}}],\n    decision = "allow",\n'),
+    rules: has(rulesRel) && L(rulesRel).includes('\nprefix_rule(\n    pattern = [{{node}}, {{plugin:host-read.js}}, "--project", {{project}}],\n    decision = "allow",\n'),
     place: !!entry && entry.path === '.codex/rules/tk-host-reads.rules' && entry.tool === 'codex' && entry.local === true && entry.template === true,
     after,
     block: t.includes('- **Reading from the host.** Codex\'s sandbox keeps the network off. To read an issue, a pull request, the list of pull requests, a pull request\'s changes or the newest landing, to fetch from `origin`, or to scan packages, run `node .agents/tk/scripts/host-read.js where` once and type the command it prints, on a line of its own, with `issue <n>`, `pr <n>`, `pr-list`, `pr-diff <n>`, `merged`, `fetch [<branch>]` or `audit`.')
@@ -755,7 +756,7 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   const after = at !== -1 && at > t.indexOf('- **Reading from the host.**') && t.indexOf('- **Reading from the host.**') !== -1 && at < t.indexOf('- **Local servers.**');
   const parts = state === 'carried' ? {
     scripts: has('tk/scripts/land.js') && has('tk/scripts/outside-git.js') && has('tk/scripts/merge-check.js'),
-    rules: has(rulesRel) && L(rulesRel).includes('\nprefix_rule(\n    pattern = [{{node}}, {{script:land.js}}],\n    decision = "allow",\n'),
+    rules: has(rulesRel) && L(rulesRel).includes('\nprefix_rule(\n    pattern = [{{node}}, {{plugin:land.js}}, "--project", {{project}}],\n    decision = "allow",\n'),
     place: !!entry && entry.path === '.codex/rules/tk-landing.rules' && entry.tool === 'codex' && entry.local === true && entry.template === true,
     after,
     block: t.includes('- **Landing.** Where the landing skill merges, takes one side of a file, finishes a merge, makes or removes a temporary side copy, removes a branch, pulls, or records the cut point, the landing style or the landing mark, run `node .agents/tk/scripts/land.js where` once and type the command it prints, on a line of its own, with the action its `help` lists for that step.')

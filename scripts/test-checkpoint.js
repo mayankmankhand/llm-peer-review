@@ -107,6 +107,22 @@ function refused(root, r, before, pattern) {
 // A shell script that leaves a marker file when it runs.
 const planter = (marker) => '#!/bin/sh\necho ran > "' + marker + '"\n';
 const SAVED = /^checkpoint saved: ([0-9a-f]{40})$/m;
+
+// Issue #325: the rule names four fixed words: node, the plugin's own copy of this script,
+// `--project` and the project's folder. That copy acts only on the project
+// named after --project; a project's own copy acts on its project and takes no
+// --project. The stand-in plugin sits under ~/.cache/llm-peer-review/tests/,
+// outside the temp folder as an installed plugin is, and goes when the suite ends.
+const TESTS_HOME = path.join(os.homedir(), '.cache', 'llm-peer-review', 'tests');
+function pluginFolder() {
+  fs.mkdirSync(TESTS_HOME, { recursive: true });
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(TESTS_HOME, 'checkpoint-plugin-')));
+  tempPaths.push(root);
+  write(root, 'scripts/checkpoint.js', fs.readFileSync(SOURCE));
+  write(root, 'scripts/outside-git.js', fs.readFileSync(KIT_SOURCE));
+  return root;
+}
+const fourWordRule = (words) => '# written by setup\nprefix_rule(\n    pattern = [' + words.map(w => JSON.stringify(w)).join(', ') + '],\n    decision = "allow",\n    justification = "test",\n)\n';
 // The `git apply` an undo in the main folder prints (issue #318), run in that
 // folder as the agent runs it, inside the sandbox.
 const NEXT = /^next, inside the sandbox: (git apply \S+)$/m;
@@ -422,22 +438,24 @@ if (process.platform !== 'win32' && !(process.getuid && process.getuid() === 0))
   const root = makeProject();
   const elsewhere = tmpDir('checkpoint-elsewhere-');
   const none = run(root, ['where'], { cwd: elsewhere });
-  write(root, RULES_REL, '# written by setup\nprefix_rule(\n    pattern = [' + JSON.stringify(process.execPath) + ', ' + JSON.stringify(copyOf(root)) + '],\n    decision = "allow",\n    justification = "test",\n)\n');
+  // The rule as setup writes it since issue #325: the plugin's script and this project.
+  const pluginScript = path.join(pluginFolder(), 'scripts', 'checkpoint.js');
+  write(root, RULES_REL, fourWordRule([process.execPath, pluginScript, '--project', root]));
   const r = run(root, ['where'], { cwd: elsewhere });
-  const command = process.execPath + ' ' + copyOf(root);
+  const command = process.execPath + ' ' + pluginScript + ' --project ' + root;
   check('314: where prints the full command for this project',
     r.status === 0 && r.stdout.includes(command + ' save --message-file <file> -- <path>') && r.stdout.includes(command + ' undo <commit>')
       && none.status === 3 && /no Codex rule/i.test(none.stdout) && !none.stdout.includes(' save --message-file'),
     show(r) + '; with no rules file: ' + show(none));
-  // A rules file that names another folder's script is not this project's rule.
-  write(root, RULES_REL, 'prefix_rule(\n    pattern = [' + JSON.stringify(process.execPath) + ', ' + JSON.stringify(path.join(elsewhere, COPY_REL)) + '],\n    decision = "allow",\n)\n');
+  // A rules file that names another project is not this project's rule.
+  write(root, RULES_REL, fourWordRule([process.execPath, pluginScript, '--project', elsewhere]));
   const moved = run(root, ['where']);
   check('314: where says so when the rules file names another folder', moved.status === 3 && /no Codex rule/i.test(moved.stdout), show(moved));
   // A rule written under a node program that is gone since (Node upgraded
   // through a version manager, say) names a command that cannot run: where
   // says so and prints no command (the v8.1.0 release review).
   const gone = path.join(elsewhere, 'node-gone', 'bin', 'node');
-  write(root, RULES_REL, 'prefix_rule(\n    pattern = [' + JSON.stringify(gone) + ', ' + JSON.stringify(copyOf(root)) + '],\n    decision = "allow",\n)\n');
+  write(root, RULES_REL, fourWordRule([gone, pluginScript, '--project', root]));
   const stale = run(root, ['where']);
   check('release review: where says so when the rule names a node program that is gone',
     stale.status === 3 && /no longer there/.test(stale.stdout) && !stale.stdout.includes(' save --message-file'), show(stale));
@@ -746,6 +764,49 @@ function nestedRepo(root, rel, marker) {
   check('release review: save and undo refuse while the project keeps a repository of its own, whose filter never runs',
     refused(root, saved, before, /repository of its own/) && refused(root, undone, before, /repository of its own/) && !fs.existsSync(marker),
     show(saved) + ' / ' + show(undone) + '; filter ran ' + fs.existsSync(marker));
+}
+
+// --- issue 325: the plugin's own copy, which the Codex rule names --------------------
+{
+  const script = path.join(pluginFolder(), 'scripts', 'checkpoint.js');
+  const target = makeProject();
+  const other = makeProject();
+  for (const root of [target, other]) {
+    write(root, 'a.txt', 'a changed in ' + (root === target ? 'the target' : 'the other') + '\n');
+    write(root, 'reports/message.txt', 'Change a\n');
+  }
+  const targetBefore = head(target);
+  const otherBefore = head(other);
+  const save = ['save', '--message-file', 'reports/message.txt', '--', 'a.txt'];
+  const r = run(target, ['--project', target].concat(save), { script, cwd: other });
+  const saved = head(target) !== targetBefore && git(target, ['show', 'HEAD:a.txt']).out === 'a changed in the target';
+  // Without --project, with a relative one, with a folder that is no repository,
+  // and from the project's own copy, which takes none: each refused.
+  const wrong = [
+    run(target, save, { script }),
+    run(target, ['--project', '.'].concat(save), { script, cwd: target }),
+    run(target, ['--project', tmpDir('checkpoint-not-a-repo-')].concat(save), { script }),
+    run(target, ['--project', target].concat(save)),
+  ];
+  check('325: a run from the plugin folder saves in the project named after --project and nowhere else',
+    r.status === 0 && SAVED.test(r.stdout) && saved && head(other) === otherBefore && status(other) === ' M a.txt'
+      && wrong.every(x => x.status === 2 && /^checkpoint\.js: refused: /m.test(x.stderr)),
+    show(r) + ' / ' + wrong.map(show).join(' / '));
+}
+{
+  const root = makeProject();
+  const script = path.join(pluginFolder(), 'scripts', 'checkpoint.js');
+  write(root, RULES_REL, fourWordRule([process.execPath, script, '--project', root]));
+  const r = run(root, ['where'], { cwd: tmpDir('checkpoint-elsewhere-') });
+  const command = process.execPath + ' ' + script + ' --project ' + root;
+  check("325: where in the project's copy prints the four words the rule names",
+    r.status === 0 && r.stdout.includes('  ' + command + ' save --message-file <file> -- <path>') && r.stdout.includes('  ' + command + ' undo <commit>'), show(r));
+  // The plugin was updated or removed since the rule was written.
+  const gone = path.join(TESTS_HOME, 'a-plugin-that-is-gone-' + process.pid, 'scripts', 'checkpoint.js');
+  write(root, RULES_REL, fourWordRule([process.execPath, gone, '--project', root]));
+  const g = run(root, ['where']);
+  check('325: where says so when the rule names a script that is gone',
+    g.status === 3 && g.stdout.includes(gone) && /no longer there/.test(g.stdout) && /upgrade command/.test(g.stdout) && !g.stdout.includes(' save --message-file'), show(g));
 }
 
 console.log('');

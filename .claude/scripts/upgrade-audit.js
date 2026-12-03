@@ -524,23 +524,51 @@ function unsafeRuleProgram(node, project, temps) {
   if (temps.some(t => insideFolder(t, node))) return 'this machine\'s node program is inside a temp folder, where Codex\'s sandbox can write';
   return null;
 }
-// The scripts a template names with {{script:<file>}}, each a plain file name.
-function templateScripts(source) {
-  return [...new Set(Array.from(source.toString('utf8').matchAll(/\{\{script:([A-Za-z0-9][A-Za-z0-9._-]*)\}\}/g), m => m[1]))];
+// Why no rule can name this plugin's scripts, or null when one can (issue
+// #325): the rule lets a script in this folder run outside Codex's sandbox, so
+// the folder must sit where that sandbox cannot write: not inside the project,
+// and not inside a temp folder. The toolkit's own repository, whose built
+// plugin/ sits inside it, is that case.
+function unsafePluginFolder(pluginRoot, project, temps) {
+  if (insideFolder(project, pluginRoot)) return 'the plugin\'s folder is inside the project, where Codex\'s sandbox can write';
+  if (temps.some(t => insideFolder(t, pluginRoot))) return 'the plugin\'s folder is inside a temp folder, where Codex\'s sandbox can write';
+  return null;
 }
-// A template's text for this project on this machine: {{node}} becomes the
-// node program that is running, {{checkpoint}} the project's own copy of the
-// checkpoint script, and {{script:<file>}} its own copy of that script (the
-// routes of issue #314, pass 2), each a quoted full path.
-function fillLayoutTemplate(source, project) {
-  let root = project;
-  try { root = fs.realpathSync(project); } catch (e) { root = path.resolve(project); }
-  const copyOf = (name) => JSON.stringify(path.join(root, '.agents', 'tk', 'scripts', name));
-  const words = { '{{node}}': JSON.stringify(process.execPath), '{{checkpoint}}': copyOf('checkpoint.js') };
-  for (const name of templateScripts(source)) words['{{script:' + name + '}}'] = copyOf(name);
-  let text = source.toString('utf8');
-  for (const [mark, word] of Object.entries(words)) text = text.split(mark).join(word);
-  return Buffer.from(text, 'utf8');
+// The temp folders Codex's sandbox leaves writable: the system's, and /tmp.
+const sandboxTemps = () => [os.tmpdir()].concat(process.platform === 'win32' ? [] : ['/tmp']);
+// A template's text for this project on this machine (issue #325): {{node}}
+// becomes the node program that is running, {{plugin:<file>}} the plugin's own
+// copy of that script, in the scripts folder of the plugin folder setup works
+// from, and {{project}} this project's folder, each a quoted full path through
+// no link. Returns { text } or { why } when no rule can be written: a script
+// the plugin does not carry, or a placeholder left (an older template that
+// named the project's own copy, which a pull can change).
+function fillLayoutTemplate(source, project, pluginRoot) {
+  const real = (p) => { try { return fs.realpathSync(p); } catch (e) { return path.resolve(p); } };
+  const scripts = real(path.join(pluginRoot, 'scripts'));
+  let text = source.toString('utf8').split('{{node}}').join(JSON.stringify(process.execPath)).split('{{project}}').join(JSON.stringify(real(project)));
+  const lacking = [];
+  text = text.replace(/\{\{plugin:([A-Za-z0-9][A-Za-z0-9._-]*)\}\}/g, (m, name) => {
+    const file = path.join(scripts, name);
+    let st = null;
+    try { st = fs.statSync(file); } catch (e) { st = null; }
+    if (st === null || !st.isFile()) lacking.push(name);
+    return JSON.stringify(file);
+  });
+  if (lacking.length) return { why: 'it names a script this plugin does not carry, ' + lacking.join(', ') };
+  if (/\{\{/.test(text)) return { why: 'it names a script inside the project, which a pull can change' };
+  return { text: Buffer.from(text, 'utf8') };
+}
+// The rules files setup writes per machine (issue #325): each lets one toolkit
+// script out of Codex's sandbox with no question. Setup owns them, so one
+// that is not due here is removed, whatever it holds, and named with `why`
+// (null: the reason is already among the plan's problems).
+const MACHINE_RULES = ['checkpoint', 'host-reads', 'side-copies', 'landing'].map(n => '.codex/rules/tk-' + n + '.rules');
+function dropMachineRules(project, plan, why, only) {
+  for (const dest of only || MACHINE_RULES) {
+    if (plan.rulesGone.some(g => g.dest === dest)) continue;
+    if (readIfFile(path.join(project, dest)) !== null) plan.rulesGone.push({ dest, why });
+  }
 }
 // What copying the plugin's layout would do for the chosen tools:
 //   { layout (false when the plugin carries none), version, manifest (its
@@ -554,8 +582,11 @@ function fillLayoutTemplate(source, project) {
 // last copy wrote that this layout no longer carries; `unchosen`, files for a
 // tool no longer chosen that the last copy wrote. Both are left in place.
 function planAgentsLayout(project, pluginRoot, agents, anyVersion, leaving) {
-  const plan = { layout: false, version: null, newer: null, manifest: null, files: [], stale: [], rulesGone: [], routesGone: [], unchosen: [], problems: [], sideCopy: [], ignoreAdd: [], ignoreDrop: [], oldProfile: null, warnings: [],
+  const plan = { layout: false, version: null, newer: null, manifest: null, files: [], stale: [], rulesGone: [], unchosen: [], problems: [], sideCopy: [], ignoreAdd: [], ignoreDrop: [], oldProfile: null, warnings: [],
     ownFound: 0, ownSkipped: [], ownGone: [], ownStale: [], ownLeft: [], ownRecord: null };
+  // Codex no longer chosen (another tool, or none): a rule an earlier run wrote
+  // here would still let a script out of its sandbox (issue #325).
+  if (!agents || !agents.includes('codex')) dropMachineRules(project, plan, 'Codex is no longer chosen for this project');
   if (!agents || !agents.length) return plan;
   const root = path.join(pluginRoot, LAYOUT_DIR);
   const manifestBytes = readIfFile(path.join(root, LAYOUT_MANIFEST));
@@ -573,7 +604,13 @@ function planAgentsLayout(project, pluginRoot, agents, anyVersion, leaving) {
   // maintainer build passes anyVersion: the toolkit's own copy follows the
   // source in that working copy, whichever way its version moved.
   const lastVersion = isJsonObject(oldManifest) ? validVersion(oldManifest.version) : null;
-  if (!anyVersion && plan.version !== null && lastVersion !== null && compareVersions(lastVersion, plan.version) === 1) { plan.newer = lastVersion; return plan; }
+  if (!anyVersion && plan.version !== null && lastVersion !== null && compareVersions(lastVersion, plan.version) === 1) {
+    // This plugin vouches for no rule beside a copy it did not write (issue
+    // 321, gap 2): the rules an earlier run wrote here go until it is updated.
+    plan.newer = lastVersion;
+    dropMachineRules(project, plan, 'the copy here is newer than this plugin, which vouches for no rule beside it');
+    return plan;
+  }
   const oldEntry = (rel) => (isJsonObject(oldFiles[rel]) && typeof oldFiles[rel].sha256 === 'string' ? oldFiles[rel] : null);
   // What `.git` is here: a folder in a main copy, a file in a side copy, and
   // nothing outside a repository.
@@ -597,13 +634,20 @@ function planAgentsLayout(project, pluginRoot, agents, anyVersion, leaving) {
     let status;
     if (entry.template === true) {
       // Written per machine, so never judged against the manifest's hash: the
-      // file is the toolkit's own, and is current when it holds this machine's text.
-      const unsafe = unsafeRuleProgram(process.execPath, project, [os.tmpdir()].concat(process.platform === 'win32' ? [] : ['/tmp']));
-      if (unsafe !== null) { plan.problems.push(dest + ' (' + unsafe + ', so no rule is written and Codex asks first)'); continue; }
-      // A rule for a script this copy does not carry would name a file that is not there.
-      const lacking = templateScripts(source).filter(name => !isJsonObject(manifest.files['tk/scripts/' + name]));
-      if (lacking.length) { plan.problems.push(dest + ' (it names a script this copy does not carry, ' + lacking.join(', ') + ', so no rule is written and Codex asks first)'); continue; }
-      next = fillLayoutTemplate(source, project);
+      // file is the toolkit's own, and is current when it holds this machine's
+      // text. Its words name this machine's node program and the plugin's own
+      // script (issue #325), so both must sit where Codex's sandbox cannot
+      // write. A rule that cannot be written here goes, if an earlier run
+      // wrote one: setup owns the file, and an old one may name the project's
+      // own copy of a script, which a pull can change.
+      const filled = fillLayoutTemplate(source, project, pluginRoot);
+      const why = unsafeRuleProgram(process.execPath, project, sandboxTemps()) || unsafePluginFolder(pluginRoot, project, sandboxTemps()) || filled.why || null;
+      if (why !== null) {
+        if (current !== null) dropMachineRules(project, plan, null, [dest]);
+        plan.problems.push(dest + ' (' + why + ', so no rule is written' + (current !== null ? ', the one here is removed,' : '') + ' and Codex asks first)');
+        continue;
+      }
+      next = filled.text;
       status = current === null ? 'new' : sha256Lf(current) === sha256Lf(next) ? 'same' : 'update';
     } else if (entry.block) {
       const text = current === null ? null : current.toString('utf8');
@@ -625,38 +669,16 @@ function planAgentsLayout(project, pluginRoot, agents, anyVersion, leaving) {
     // The permission profile issue #287 shipped, still in the settings file.
     if (dest === CODEX_SETTINGS && current !== null && /^default_permissions\s*=\s*"tk"/m.test(current.toString('utf8')) && status !== 'same') plan.oldProfile = status === 'kept' ? 'kept' : 'rewritten';
   }
-  // A rule lets the copy's scripts run outside Codex's sandbox with no question:
-  // the one it names, and every script that one loads or starts as a program of
-  // its own. So no rule is written while any script in the copy differs from
-  // the plugin's (kept, as setup keeps any hand edit: a teammate's pull, a clone
-  // of an edited project), and a rule an earlier run wrote here goes, since
-  // setup writes that file per machine and owns it. Every script counts, not
-  // only the ones a rule reaches: which script starts which is read from no file.
-  const changedScripts = plan.files.filter(f => f.status === 'kept' && /^tk\/scripts\/.+\.(c?js|mjs|sh)$/.test(f.rel)).map(f => f.rel.slice('tk/scripts/'.length));
-  if (changedScripts.length) {
-    const shown = changedScripts.slice(0, 3).join(', ') + (changedScripts.length > 3 ? ' and ' + (changedScripts.length - 3) + ' more' : '');
-    plan.files = plan.files.filter(f => {
-      if (!f.template) return true;
-      const there = readIfFile(path.join(project, f.dest)) !== null;
-      if (there) plan.rulesGone.push(f.dest);
-      plan.problems.push(f.dest + ' (' + shown + ' in the copy here differs from the plugin\'s, and a rule would let the copy\'s scripts run outside the sandbox, so no rule is written' + (there ? ', the one here is removed,' : '') + ' and Codex asks first)');
-      return false;
-    });
-  }
   // A route the build withholds (the copy's manifest names it `withheld`, issue
   // #325): its script is not in the copy and Codex asks before each of its
   // steps, so a rule an earlier run wrote here for it goes, whatever it names.
-  // Setup writes that file per machine and owns it.
   if (isJsonObject(manifest.routes)) {
-    for (const name of Object.keys(manifest.routes).sort()) {
-      if (manifest.routes[name] !== 'withheld' || !/^[a-z][a-z0-9-]*$/.test(name)) continue;
-      const dest = '.codex/rules/tk-' + name + '.rules';
-      if (readIfFile(path.join(project, dest)) !== null) plan.routesGone.push(dest);
-    }
+    const withheld = Object.keys(manifest.routes).sort().filter(name => manifest.routes[name] === 'withheld' && /^[a-z][a-z0-9-]*$/.test(name));
+    dropMachineRules(project, plan, 'rules for steps this toolkit no longer lets past Codex\'s sandbox, so Codex asks before each of them', withheld.map(name => '.codex/rules/tk-' + name + '.rules'));
   }
   for (const rel of Object.keys(oldFiles).sort()) {
     const last = oldEntry(rel);
-    if (manifest.files[rel] !== undefined || last === null || last.block || !safeLayoutPath(last.path) || plan.routesGone.includes(last.path)) continue;
+    if (manifest.files[rel] !== undefined || last === null || last.block || !safeLayoutPath(last.path) || plan.rulesGone.some(g => g.dest === last.path)) continue;
     if (fs.existsSync(path.join(project, last.path))) plan.stale.push(last.path);
   }
   // This project's own commands, skills and helpers: a pointer for each (the
@@ -752,6 +774,10 @@ function planAgentsLayout(project, pluginRoot, agents, anyVersion, leaving) {
 // which tells the next run what this one wrote. Returns the paths written.
 function applyAgentsLayout(project, plan) {
   const written = [];
+  // The per-machine rules that are not due here go first, a copy newer than
+  // this plugin included (planAgentsLayout says why for each). Each is kept out
+  // of git, so nothing is left to commit.
+  for (const gone of plan.rulesGone) { fs.rmSync(path.join(project, gone.dest), { force: true }); written.push(gone.dest); }
   if (plan.newer) return written;
   for (const f of plan.files) {
     if (f.status !== 'new' && f.status !== 'update') continue;
@@ -759,11 +785,6 @@ function applyAgentsLayout(project, plan) {
     fs.writeFileSync(path.join(project, f.dest), f.next);
     written.push(f.dest);
   }
-  // A rule while a script in the copy was changed by hand (planAgentsLayout says
-  // why). The file is kept out of git, so nothing is left to commit.
-  for (const dest of plan.rulesGone) fs.rmSync(path.join(project, dest), { force: true });
-  // The rules of the routes this layout withholds (issue #325).
-  for (const dest of plan.routesGone) { fs.rmSync(path.join(project, dest), { force: true }); written.push(dest); }
   for (const dest of plan.ownGone) {
     fs.rmSync(path.join(project, dest), { force: true });
     // The entry's own folder goes with it, when nothing else is left inside.
@@ -808,16 +829,26 @@ function applyAgentsLayout(project, plan) {
   }
   return written;
 }
+// The report's lines for the per-machine rules a run removes (issue #325), one
+// line for each reason; a rule whose reason is among the plan's problems is
+// named there instead.
+function rulesGoneLines(plan, done) {
+  const lines = [];
+  for (const why of [...new Set(plan.rulesGone.map(g => g.why).filter(Boolean))]) {
+    lines.push('    ' + (done ? 'removed' : 'to remove') + ' (' + why + '): ' + plan.rulesGone.filter(g => g.why === why).map(g => g.dest).join(', '));
+  }
+  return lines;
+}
 // The report's lines for the copy. `agents` is null when the project never
-// chose (no lines), `recorded` says the choice came from the state file, and
+// chose (no lines but a rule it removes), `recorded` says the choice came from the state file, and
 // `done` says the files were already written. Every file written is named, one
 // line per folder.
 function agentsLayoutReport(plan, agents, recorded, done) {
-  if (agents === null) return [];
-  if (!agents.length) return ['  Toolkit copy for other agents: none' + (recorded ? ' (the state file records none)' : ' chosen') + '.'];
+  if (agents === null) { const gone = rulesGoneLines(plan, done); return gone.length ? ['  Codex rules written here for this machine:'].concat(gone) : []; }
+  if (!agents.length) return ['  Toolkit copy for other agents: none' + (recorded ? ' (the state file records none)' : ' chosen') + '.'].concat(rulesGoneLines(plan, done));
   const who = agents.join(', ');
-  if (!plan.layout) return ['  Toolkit copy for ' + who + ': this plugin carries no such copy (no ' + LAYOUT_DIR + '/ folder), so nothing is written; update the plugin to one that does.'];
-  if (plan.newer) return ['  Toolkit copy for ' + who + ': the copy in this project is at toolkit ' + plan.newer + ', newer than this plugin\'s (' + plan.version + '), so nothing is written. Update the plugin, then run this again.'];
+  if (!plan.layout) return ['  Toolkit copy for ' + who + ': this plugin carries no such copy (no ' + LAYOUT_DIR + '/ folder), so nothing is written; update the plugin to one that does.'].concat(rulesGoneLines(plan, done));
+  if (plan.newer) return ['  Toolkit copy for ' + who + ': the copy in this project is at toolkit ' + plan.newer + ', newer than this plugin\'s (' + plan.version + '), so nothing is written. Update the plugin, then run this again.'].concat(rulesGoneLines(plan, done));
   const lines = ['  Toolkit copy for ' + who + ' (toolkit ' + (plan.version || 'of an unknown version') + ')' + (recorded ? ', as the state file records' : '') + ':'];
   const by = (s) => plan.files.filter(f => !f.own && f.status === s);
   const writes = by('new').concat(by('update')).filter(f => !f.local);
@@ -838,7 +869,7 @@ function agentsLayoutReport(plan, agents, recorded, done) {
   if (plan.oldProfile === 'kept') lines.push('    ' + CODEX_SETTINGS + ' still holds the old permission profile, edited here, so it is kept as it is: it opens git\'s folder to Codex\'s sandbox, with a known way round its locked hooks. Remove its default_permissions line and its [permissions.tk] tables (or delete the file), then run this again.');
   if (by('same').length) lines.push('    already current: ' + by('same').length);
   if (by('kept').length) lines.push('    kept as they are, edited here or not the toolkit\'s (its copy is not written): ' + by('kept').map(f => f.dest).join(', '));
-  if (plan.routesGone.length) lines.push('    ' + (done ? 'removed' : 'to remove') + ', rules for steps this toolkit no longer lets past Codex\'s sandbox, so Codex asks before each of them: ' + plan.routesGone.join(', '));
+  lines.push(...rulesGoneLines(plan, done));
   if (plan.stale.length) lines.push('    no longer in the toolkit, left in place (remove them by hand when unwanted): ' + plan.stale.join(', '));
   if (plan.unchosen.length) lines.push('    for a tool no longer chosen, left in place (remove them by hand when unwanted): ' + plan.unchosen.join(', '));
   const own = plan.files.filter(f => f.own);

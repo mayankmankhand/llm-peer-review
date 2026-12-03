@@ -2323,6 +2323,44 @@ if (OWN('7')) {
     s325.status === 0 && left.length === 0 && named(rulesOf.side) && named(rulesOf.land) && !/left in place[^\n]*tk-(side-copies|landing)\.rules/.test(s325.stderr),
     'status ' + s325.status + ' still there: ' + left.join(', ') + ' | ' + s325.stderr.slice(-600));
 }
+{
+  // Issue #325: the upgrade writes the rules Codex keeps the way setup does,
+  // naming four fixed words (node, the plugin's own copy of the script,
+  // `--project`, this project), and drops the rules as v8.1.0 wrote them, which
+  // named the project's own copy. A rule is written only from a plugin folder
+  // the sandbox cannot write, so the built plugin is copied under
+  // ~/.cache/llm-peer-review/tests/ for this case and removed after it.
+  const testsHome = path.join(require('os').homedir(), '.cache', 'llm-peer-review', 'tests');
+  fs.mkdirSync(testsHome, { recursive: true });
+  const cached = fs.realpathSync(fs.mkdtempSync(path.join(testsHome, 'upgrade-325-plugin-')));
+  try {
+    fs.cpSync(PLUGIN, cached, { recursive: true });
+    const proj = fs.realpathSync((() => { const d = path.join(TMP, 'stamp-325-rules'); fs.mkdirSync(d, { recursive: true }); return d; })());
+    const twin = fs.realpathSync((() => { const d = path.join(TMP, 'stamp-325-rules-twin'); fs.mkdirSync(d, { recursive: true }); return d; })());
+    const RULES = ['.codex/rules/tk-checkpoint.rules', '.codex/rules/tk-host-reads.rules'];
+    const old = (root, script) => 'prefix_rule(\n    pattern = [' + JSON.stringify(process.execPath) + ', ' + JSON.stringify(path.join(root, '.agents', 'tk', 'scripts', script)) + '],\n    decision = "allow",\n)\n';
+    for (const root of [proj, twin]) {
+      gitIn(root, ['init', '-q']);
+      write(root, '.claude/.toolkit-state.json', JSON.stringify({ version: '7.0.0', auditedVersion: '7.0.0', path: 'plugin', agents: ['codex'] }));
+    }
+    write(proj, RULES[0], old(proj, 'checkpoint.js'));
+    write(proj, RULES[1], old(proj, 'host-read.js'));
+    const up = spawnSync('node', stampWithRows([SCRIPT, '--project', proj, '--plugin-root', cached, '--stamp']), { encoding: 'utf8' });
+    const set = spawnSync('node', [path.join(cached, 'scripts', 'setup-project.js'), '--project', twin, '--plugin-root', cached, '--agents', 'codex'], { encoding: 'utf8' });
+    const textOf = (root, rel) => (fs.existsSync(path.join(root, rel)) ? read(path.join(root, rel)) : null);
+    const fourWords = (t) => { const m = /^\s*pattern\s*=\s*\[\s*("(?:[^"\\]|\\.)*")\s*,\s*("(?:[^"\\]|\\.)*")\s*,\s*("(?:[^"\\]|\\.)*")\s*,\s*("(?:[^"\\]|\\.)*")\s*\]\s*,?\s*$/m.exec(t || ''); return m ? [1, 2, 3, 4].map(i => JSON.parse(m[i])) : null; };
+    const cw = fourWords(textOf(proj, RULES[0]));
+    const hw = fourWords(textOf(proj, RULES[1]));
+    // What setup wrote in its twin, with the twin's folder read as this one's.
+    const same = RULES.every(rel => textOf(proj, rel) !== null && textOf(twin, rel) !== null && textOf(twin, rel).split(JSON.stringify(twin)).join(JSON.stringify(proj)) === textOf(proj, rel));
+    check('325: the upgrade writes the same four-word rules and drops the same old ones',
+      up.status === 0 && set.status === 0 && cw !== null && cw[1] === path.join(cached, 'scripts', 'checkpoint.js') && cw[2] === '--project' && cw[3] === proj
+        && hw !== null && hw[1] === path.join(cached, 'scripts', 'host-read.js') && hw[3] === proj && same,
+      'upgrade ' + up.status + ' setup ' + set.status + ' checkpoint ' + JSON.stringify(cw) + ' host ' + JSON.stringify(hw) + ' same ' + same + ' | ' + up.stderr.slice(-300) + ' | ' + (set.stdout + set.stderr).slice(-200));
+  } finally {
+    fs.rmSync(cached, { recursive: true, force: true });
+  }
+}
 }
 if (OWN('7b')) {
 

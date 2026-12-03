@@ -6,17 +6,20 @@
 // Why it exists: Codex's workspace sandbox blocks the network, so reading an
 // issue or a pull request, `git fetch` and `npm audit` fail inside it and Codex
 // asks before each one, where Claude Code runs them without a question. A Codex
-// rules file in the project's main folder names THIS script, by this machine's
-// node program and the script's own full path, with the decision `allow` ("Run
-// the command outside the sandbox without prompting"). It is started by an
-// agent that sits inside the sandbox, chooses the arguments and can write every
-// file in the working tree, and nothing that agent can write may get to run, or
-// to choose what is sent, out here. Every action only reads from the host; what
+// rules file in the project's main folder names the PLUGIN'S OWN copy of this
+// script by four fixed words, this machine's node program, the script's full
+// path inside the plugin's folder, `--project` and the project's folder (issue
+// #325), with the decision `allow` ("Run the command outside the sandbox
+// without prompting"). It is started by an agent that sits inside the sandbox,
+// chooses the arguments after those words and can write every file in the
+// working tree, and nothing that agent can write may get to run, or to choose
+// what is sent, out here. Every action only reads from the host; what
 // changes something there (a push, a new pull request, a landing, a new issue)
 // is not here and keeps Codex's own prompt.
 //
 // Usage, by the full paths `where` prints (a relative path matches no rule):
 //   node <project>/.agents/tk/scripts/host-read.js where
+//   node <plugin>/scripts/host-read.js --project <project> <action>, one of:
 //   ... host-read.js issue <n>        the issue's title and body
 //   ... host-read.js pr <n>           the pull request: number, title, body, branch, head commit, state, mergeable
 //   ... host-read.js pr-list          the newest pull requests, open and closed
@@ -32,9 +35,11 @@
 // means merge request, and the same actions call glab.
 //
 // What keeps it safe to run outside the sandbox:
-//   * The project is the one this copy of the script sits in, never the folder
-//     it was started in: the script must be at <project>/.agents/tk/scripts/,
-//     and <project> must be the top folder of a git repository.
+//   * The project is fixed, never the folder it was started in: the plugin's
+//     copy acts only on the folder named after --project, by its full path and
+//     reached through no link (the rule names it as a fixed word), and a
+//     project's own copy only on the project it sits in. Either way it must be
+//     the top folder of a git repository.
 //   * Its arguments have one fixed shape each: an action, and at most one
 //     number or one branch name. Any other word is refused, so the caller
 //     never adds an option, a field, an address or a second command. The
@@ -53,7 +58,8 @@
 //     runs `npm audit --json` there: a settings file planted in the project
 //     (.npmrc) is not read, and no package script runs.
 // What it relies on is what the checkpoint script relies on: Codex's sandbox
-// keeping .agents/ and .codex/ read-only, and Codex's handling of a typed line.
+// keeping .codex/ and the plugin's folder read-only, and Codex's handling of a
+// typed line.
 // The maintainer's sandbox test, scripts/probe-codex-access.js, measures both,
 // and tries each of this script's defences with the defence off first. The gh,
 // glab, git and npm programs and the user's own settings for them are trusted
@@ -71,7 +77,7 @@ const { spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { findProgram, inside, realOrNull } = require('./checkpoint.js');
+const { findProgram, inside, realOrNull, projectOf, ruleWords, typedWord } = require('./checkpoint.js');
 const { kit } = require('./outside-git.js');
 
 const RULES_REL = '.codex/rules/tk-host-reads.rules';
@@ -103,7 +109,8 @@ function readEnv(env) {
 }
 
 function main() {
-  const k = kit('host-read.js', __filename);
+  const proj = projectOf('host-read.js', __filename, process.argv.slice(2));
+  const k = kit('host-read.js', __filename, proj);
   const { root, refuse, git, ask, out } = k;
   const ENV = readEnv(k.ENV);
   const programs = {};
@@ -124,17 +131,20 @@ function main() {
     process.exit(1);
   };
 
-  const args = process.argv.slice(2);
+  const args = proj.args;
   const action = args[0];
 
   if (action === 'where') {
     if (args.length !== 1) refuse(USAGE);
-    const words = k.ruleWords(RULES_REL);
+    if (proj.fromPlugin) refuse('where is run from the project\'s own copy: node .agents/tk/scripts/host-read.js where');
+    // The four words this project's rule names (issue #325). A rule whose node
+    // program or plugin script is gone since makes ruleWords say so and exit 3.
+    const words = ruleWords(root, RULES_REL, 'host-read.js');
     if (words === null) {
-      console.log('No Codex rule names this script in this folder, so Codex will ask before each read from the host, each fetch and each package scan: run the usual command and let the user approve it. The plugin\'s setup command, run in Claude Code in this project\'s main folder, writes the rule (it is written per machine and never saved in git).');
+      console.log('No Codex rule in this folder names the plugin\'s host-read script for this project, so Codex will ask before each read from the host, each fetch and each package scan: run the usual command and let the user approve it. The plugin\'s setup command, run in Claude Code in this project\'s main folder, writes the rule (it is written per machine and never saved in git).');
       process.exit(3);
     }
-    const command = k.typed(words[0]) + ' ' + k.typed(words[1]);
+    const command = words.map(typedWord).join(' ');
     console.log('Read from the host, fetch, or scan packages: type one of these as it is printed, on a line of its own, from this project\'s main folder. Each prints what the matching gh, glab, git fetch or npm audit --json call prints.');
     for (const form of FORMS) console.log('  ' + command + ' ' + form);
     process.exit(0);
