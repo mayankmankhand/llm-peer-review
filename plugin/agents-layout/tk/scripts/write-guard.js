@@ -12,18 +12,30 @@
 // answer away and starts it once more. Rebuilt from issue 144's guard.
 //
 // Usage, from the project root, around one helper:
-//   node .agents/tk/scripts/write-guard.js begin <label>
+//   node .agents/tk/scripts/write-guard.js begin <label>        prints `key: <word>`
 //   ... start the helper and wait for its answer ...
-//   node .agents/tk/scripts/write-guard.js end <label>
+//   node .agents/tk/scripts/write-guard.js end <label> <word>
 // or around a batch, the helpers a stage starts together (issue #314):
 //   node .agents/tk/scripts/write-guard.js begin <label> --batch <name>,<name>
 //   ... start them all and wait for every answer ...
-//   node .agents/tk/scripts/write-guard.js end <label>
+//   node .agents/tk/scripts/write-guard.js end <label> <word>
+// and, for a guard another run left open:
+//   node .agents/tk/scripts/write-guard.js drop <label>
 //
 //   begin  records HEAD, and for every path git status shows, its index entry
 //          and a copy of its text, under reports/receipts/write-guard/<label>/.
-//          It refuses while another label is still open: one snapshot is open
-//          at a time. With --batch the one snapshot covers every helper named.
+//          It prints one line, `key: <word>`, a word made for this guard alone,
+//          and keeps only a fingerprint of it (issue #325): end takes the word,
+//          so only the run that began a guard can end it, and a later run never
+//          puts files back from a guard an earlier run left open, minutes or
+//          days ago. It refuses while another label is still open: one
+//          snapshot is open at a time, and the refusal names drop. With --batch
+//          the one snapshot covers every helper named.
+//   drop   closes a guard whose word this run does not have (issue #325): it
+//          puts nothing back, moves the copies begin kept (the files as they
+//          were when it began) into the kept-text folder below, and marks the
+//          guard closed, so the next begin is free. It prints one line,
+//          `DROPPED: ...`, naming that folder.
 //   end    compares the tree with the snapshot and restores every path that
 //          changed: its text (the copy, HEAD's version, or no file when the
 //          helper made it) and its index entry (a path the helper staged is
@@ -59,21 +71,29 @@
 //          holds only a link to one of its commits, and deleting its folder
 //          would lose work in it that was never pushed. It is left as it is,
 //          and the line says so: `(and could not put back <n> submodule(s):
-//          <paths>)`, INVALID like any other change.
+//          <paths>)`, INVALID like any other change. A new folder that holds a
+//          repository of its own is left the same way and named (issue #325).
+//          A path a commit changed while the guard was open is left as the
+//          commit left it, in the files and in git's staging: the guard cannot
+//          tell whose commit it was, and only the user decides about a commit.
 //          Before it puts a path back, end keeps a copy of the file's text as
 //          it found it, under reports/receipts/write-guard-undone/<label>/, and
-//          names that folder on stderr: a change made while the helper ran may
-//          have been the user's own, and the guard cannot tell whose it was.
+//          names that folder on the verdict line, `(kept text: <folder>)`: a
+//          change made while the helper ran may have been the user's own, and
+//          the guard cannot tell whose it was. A clean end removes the copies
+//          begin kept. End prints its verdict whatever it could not put back
+//          (git's folder locked, say), and names those paths on the line.
 //
 // What it cannot see: files git ignores (they never show in git status), and
 // paths under reports/ and artifacts/, which a run writes on purpose (receipts,
 // rendered pages, and this guard's own snapshots).
 //
-// Contract: stdout = the one verdict line (end) or nothing (begin); stderr =
-// notes. Exit 0 on begin and on either verdict; exit 2, with nothing written,
-// when the guard could not run: not a git repository, a bad label or batch,
-// another label still open, a label that would write over another guard's
-// verdict, no snapshot to end, or a label that already ended.
+// Contract: stdout = the one verdict line (end, drop) or `key: <word>`
+// (begin); stderr = notes. Exit 0 on begin, drop and either verdict; exit 2,
+// with nothing written, when the guard could not run: not a git repository, a
+// bad label or batch, another label still open, a label that would write over
+// another guard's verdict, no snapshot to end, a label that already ended, or
+// an end without the word its begin printed.
 // Dependency-free; git runs through execFileSync with argument arrays, never a
 // shell string, and with literal pathspecs, so a path holding * or [ is a name.
 
@@ -92,16 +112,21 @@ function git(args) {
 function tryGit(args) { try { return git(args); } catch (e) { return null; } }
 
 const [mode, label, ...extra] = process.argv.slice(2);
-const USAGE = 'usage: write-guard.js begin <label> [--batch <name>,<name>] | end <label>   (a label or a name: letters, digits, dot, dash, underscore; starting with a letter or digit; each name once)';
+const USAGE = 'usage: write-guard.js begin <label> [--batch <name>,<name>] | end <label> <word> | drop <label>   (a label or a name: letters, digits, dot, dash, underscore; starting with a letter or digit; each name once; the word is the one begin printed)';
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-if (!['begin', 'end'].includes(mode) || !label || !NAME.test(label)) die(USAGE);
+if (!['begin', 'end', 'drop'].includes(mode) || !label || !NAME.test(label)) die(USAGE);
 // The helpers of a batch, by name, or null for a single helper.
 let batch = null;
-if (extra.length) {
-  if (mode !== 'begin' || extra.length !== 2 || extra[0] !== '--batch') die(USAGE);
+// The word end was given, or null.
+let word = null;
+if (mode === 'begin' && extra.length) {
+  if (extra.length !== 2 || extra[0] !== '--batch') die(USAGE);
   batch = extra[1].split(',');
   if (batch.some(n => !NAME.test(n)) || new Set(batch).size !== batch.length) die(USAGE);
 }
+if (mode === 'end') { if (extra.length > 1) die(USAGE); word = extra.length ? extra[0] : null; }
+if (mode === 'drop' && extra.length) die(USAGE);
+const fingerprint = (w) => crypto.createHash('sha256').update(String(w)).digest('hex');
 
 let ROOT = null;
 try {
@@ -194,7 +219,7 @@ if (mode === 'begin') {
     : [];
   if (open.length) {
     const since = (n) => { try { return JSON.parse(fs.readFileSync(path.join(GUARD_DIR, n, 'state.json'), 'utf8')).began || 'an unknown time'; } catch (e) { return 'an unknown time'; } };
-    die(open.map(n => n + ' (begun ' + since(n) + ')').join(', ') + ' is still open. One snapshot is open at a time (helpers that start together share one, with --batch): end it first with `node ' + SELF + ' end ' + open[0] + '`. If no helper is running, an earlier run stopped part way: remove ' + path.relative(ROOT, path.join(GUARD_DIR, open[0])) + ' and begin again.');
+    die(open.map(n => n + ' (begun ' + since(n) + ')').join(', ') + ' is still open. One snapshot is open at a time (helpers that start together share one, with --batch): end it first with `node ' + SELF + ' end ' + open[0] + ' <its word>`, the word its begin printed. A guard whose word this run does not have was begun by another run: never end it; close it with `node ' + SELF + ' drop ' + open[0] + '`, which puts nothing back and keeps the files as they were when it began, then tell the user.');
   }
   // A batch's end writes each helper's verdict to <label>-<name>/result.txt, a
   // folder with no snapshot of its own. A label that names such a folder, or a
@@ -223,8 +248,43 @@ if (mode === 'begin') {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(path.join(ROOT, rel), dest);
   }
-  fs.writeFileSync(STATE_FILE, JSON.stringify(Object.assign({ label, began: new Date().toISOString(), head: headCommit() }, batch ? { batch } : {}, { files }), null, 2) + '\n');
-  console.error('write-guard: begin ' + label + (batch ? ', a batch of ' + batch.length + ' (' + batch.join(', ') + ')' : '') + ' (' + Object.keys(files).length + ' change(s) already in the tree recorded)');
+  // The word for this guard alone (issue #325): printed once, kept only as a fingerprint.
+  const key = crypto.randomBytes(8).toString('hex');
+  fs.writeFileSync(STATE_FILE, JSON.stringify(Object.assign({ label, began: new Date().toISOString(), head: headCommit(), key: fingerprint(key) }, batch ? { batch } : {}, { files }), null, 2) + '\n');
+  console.error('write-guard: begin ' + label + (batch ? ', a batch of ' + batch.length + ' (' + batch.join(', ') + ')' : '') + ' (' + Object.keys(files).length + ' change(s) already in the tree recorded); end it with the word on the line below');
+  console.log('key: ' + key);
+  process.exit(0);
+}
+
+// The folder of kept text for this label: the label's own, or the next free
+// `<label>-<n>` when an earlier round under the label kept one. It sits outside
+// the label's state folder, which the next begin clears.
+const UNDONE_ROOT = path.join(ROOT, 'reports', 'receipts', 'write-guard-undone');
+function freeUndoneDir() {
+  let dir = path.join(UNDONE_ROOT, label);
+  for (let n = 2; fs.existsSync(dir); n++) dir = path.join(UNDONE_ROOT, label + '-' + n);
+  return dir;
+}
+const shownDir = (dir) => path.relative(ROOT, dir).split(path.sep).join('/');
+
+if (mode === 'drop') {
+  // A guard another run left open (issue #325): nothing is put back, the copies
+  // begin kept move into the kept-text folder, and the guard is closed.
+  if (!fs.existsSync(STATE_FILE)) die('no snapshot for ' + label + ', so there is nothing to drop');
+  if (fs.existsSync(RESULT_FILE)) die(label + ' already ended (' + fs.readFileSync(RESULT_FILE, 'utf8').trim().split('\n')[0] + '), so there is nothing to drop');
+  let dropSnap = {};
+  try { dropSnap = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')); } catch (e) { dropSnap = {}; }
+  let keptDir = null;
+  if (fs.existsSync(COPY_DIR) && fs.readdirSync(COPY_DIR).length) {
+    keptDir = freeUndoneDir();
+    fs.mkdirSync(path.dirname(keptDir), { recursive: true });
+    fs.cpSync(COPY_DIR, keptDir, { recursive: true });
+  }
+  fs.rmSync(COPY_DIR, { recursive: true, force: true });
+  const dropLine = 'DROPPED: put nothing back; ' + (keptDir ? 'the files as they were when ' + label + ' began are kept under ' + shownDir(keptDir) : 'nothing was changed when ' + label + ' began, so nothing is kept');
+  const many = Array.isArray(dropSnap.batch) && dropSnap.batch.length;
+  fs.writeFileSync(RESULT_FILE, (many ? 'BATCH of ' + dropSnap.batch.length + ': ' : '') + dropLine + '\n' + (many ? dropSnap.batch.join('\n') + '\n' : ''));
+  console.log(dropLine);
   process.exit(0);
 }
 
@@ -232,15 +292,20 @@ if (mode === 'begin') {
 if (!fs.existsSync(STATE_FILE)) die('no snapshot for ' + label + '; run begin first');
 if (fs.existsSync(RESULT_FILE)) die(label + ' already ended (' + fs.readFileSync(RESULT_FILE, 'utf8').trim() + '); begin it again for another helper');
 const snap = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+// Only the run that began the guard ends it (issue #325): it holds the word.
+if (typeof snap.key !== 'string' || word === null || fingerprint(word) !== snap.key) {
+  die((word === null ? 'end takes the word begin printed for ' + label : 'that is not the word begin printed for ' + label) + '. A guard whose word this run does not have was begun by another run: never end it; close it with `node ' + SELF + ' drop ' + label + '`, which puts nothing back and keeps the files as they were when it began, then tell the user.');
+}
 const now = status();
 const index = indexEntries();
 const reverted = [];
 // Submodules that changed while the helper ran: named, never put back.
 const left = [];
-// The text end is about to undo, kept first. The folder is this label's, or
-// the next free `<label>-<n>` when an earlier round under the label kept one,
-// and it sits outside the label's state folder, which the next begin clears.
-const UNDONE_ROOT = path.join(ROOT, 'reports', 'receipts', 'write-guard-undone');
+// New folders that hold a repository of their own: named, never deleted (#325).
+const repos = [];
+// Paths whose text or staging end could not put back (git's folder locked, say).
+const stuck = [];
+// The text end is about to undo, kept first, in the label's kept-text folder.
 let undoneDir = null;
 const kept = [];
 function keepUndone(rel) {
@@ -248,17 +313,30 @@ function keepUndone(rel) {
   let st;
   try { st = fs.lstatSync(abs); } catch (e) { return; }
   if (!st.isFile()) return;
-  if (undoneDir === null) {
-    undoneDir = path.join(UNDONE_ROOT, label);
-    for (let n = 2; fs.existsSync(undoneDir); n++) undoneDir = path.join(UNDONE_ROOT, label + '-' + n);
-  }
+  if (undoneDir === null) undoneDir = freeUndoneDir();
   const dest = path.join(undoneDir, rel);
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.copyFileSync(abs, dest);
   kept.push(rel);
 }
+// The paths a commit made while the guard was open changed (issue #325): left
+// as the commit left them, in the files and in git's staging.
+const headNow = headCommit();
+const committed = new Set();
+if (headNow !== snap.head && headNow) {
+  const listed = snap.head ? tryGit(['diff', '--name-only', '-z', '--no-renames', snap.head, headNow]) : tryGit(['ls-tree', '-r', '--name-only', '-z', headNow]);
+  for (const p of String(listed || '').split('\0')) if (p) committed.add(p);
+}
+// A folder that holds a repository of its own, which git status lists with a
+// slash at the end: its own repository and work have no other copy.
+const ownRepository = (rel) => { try { return fs.lstatSync(path.join(ROOT, rel)).isDirectory() && fs.existsSync(path.join(ROOT, rel, '.git')); } catch (e) { return false; } };
 for (const rel of [...new Set([...Object.keys(now), ...Object.keys(snap.files)])].sort()) {
+  if (committed.has(rel)) continue;
   const before = snap.files[rel];
+  try {
+  // A new folder holding a repository of its own (not a submodule the last
+  // checkpoint keeps, which is named below as one).
+  if ((!before || before.state === 'absent') && ownRepository(rel) && !(headEntry(rel.replace(/\/$/, '')) || {}).submodule) { repos.push(rel.replace(/\/$/, '')); continue; }
   if (!before) {
     // Clean when the helper started: back to HEAD's version, or gone when HEAD
     // has no such path. The index entry is put back only when the helper
@@ -285,10 +363,12 @@ for (const rel of [...new Set([...Object.keys(now), ...Object.keys(snap.files)])
   if (!treeChanged && !indexChanged) continue;
   if (indexChanged) {
     const entries = before.index ? before.index.split('\n') : [];
-    if (!entries.length) tryGit(['rm', '-q', '--cached', '--ignore-unmatch', '--', rel]);
+    // tryGit: where git's folder is locked the staging stays as it is, named
+    // below, and end still prints its verdict (issue #325).
+    if (!entries.length) { if (tryGit(['rm', '-q', '--cached', '--ignore-unmatch', '--', rel]) === null) stuck.push(rel); }
     else if (entries.length === 1) {
       const [fileMode, object] = entries[0].split(' ');
-      git(['update-index', '--add', '--cacheinfo', fileMode, object, rel]);
+      if (tryGit(['update-index', '--add', '--cacheinfo', fileMode, object, rel]) === null) stuck.push(rel);
     }
     // A path that was mid-conflict keeps its index as the helper left it: only
     // the user can say which side wins. It is still named below.
@@ -307,17 +387,30 @@ for (const rel of [...new Set([...Object.keys(now), ...Object.keys(snap.files)])
     }
   }
   reverted.push(rel);
+  } catch (e) {
+    // One path that cannot be put back never costs the verdict (issue #325).
+    stuck.push(rel);
+  }
 }
-const head = headCommit();
+const head = headNow;
 const headMoved = head !== snap.head;
 const short = (sha) => (sha ? sha.slice(0, 7) : 'no commit');
-if (kept.length) console.error('write-guard: the text of ' + kept.length + ' file(s) the guard put back is kept under ' + path.relative(ROOT, undoneDir).split(path.sep).join('/') + ' in case a change was the user\'s own');
-if (headMoved) console.error('write-guard: HEAD moved from ' + short(snap.head) + ' to ' + short(head) + ' while ' + label + ' ran; the guard never rewinds a commit, so tell the user');
+if (kept.length) console.error('write-guard: the text of ' + kept.length + ' file(s) the guard put back is kept under ' + shownDir(undoneDir) + ' in case a change was the user\'s own: tell the user that folder');
+if (headMoved) console.error('write-guard: HEAD moved from ' + short(snap.head) + ' to ' + short(head) + ' while ' + label + ' ran; the guard never rewinds a commit' + (committed.size ? ' and left the ' + committed.size + ' path(s) it changed as they are' : '') + ', so tell the user');
 if (left.length) console.error('write-guard: ' + left.join(', ') + ' is a submodule, a repository inside this one, and it changed while ' + label + ' ran; the guard cannot put a submodule back and never deletes one, so the change is still there: tell the user');
-const line = reverted.length || left.length || headMoved
+if (repos.length) console.error('write-guard: ' + repos.join(', ') + ' is a new folder holding a repository of its own, made while ' + label + ' ran; the guard never deletes one, so it is still there: tell the user');
+if (stuck.length) console.error('write-guard: ' + stuck.join(', ') + ' could not be put back in full (git\'s folder may be locked), so tell the user');
+const uniqueStuck = [...new Set(stuck)];
+const line = reverted.length || left.length || repos.length || uniqueStuck.length || headMoved
   ? 'INVALID: reverted ' + reverted.length + ' change(s)' + (reverted.length ? ': ' + reverted.join(', ') : '')
-    + (left.length ? ' (and could not put back ' + left.length + ' submodule(s): ' + left.join(', ') + ')' : '') + (headMoved ? ' (and HEAD moved)' : '')
+    + (left.length ? ' (and could not put back ' + left.length + ' submodule(s): ' + left.join(', ') + ')' : '')
+    + (repos.length ? ' (and could not put back ' + repos.length + ' folder(s) holding a repository of their own: ' + repos.join(', ') + ')' : '')
+    + (uniqueStuck.length ? ' (and could not put back in full ' + uniqueStuck.length + ' path(s): ' + uniqueStuck.join(', ') + ')' : '')
+    + (headMoved ? ' (and HEAD moved)' : '')
+    + (kept.length ? ' (kept text: ' + shownDir(undoneDir) + ')' : '')
   : 'CLEAN';
+// A clean end needs none of the copies begin kept (issue #325).
+if (line === 'CLEAN') fs.rmSync(COPY_DIR, { recursive: true, force: true });
 if (Array.isArray(snap.batch) && snap.batch.length) {
   // A batch: the same verdict for every helper, each in a folder of its own.
   for (const name of snap.batch) {

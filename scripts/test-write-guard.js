@@ -63,9 +63,26 @@ function git(cwd, args) {
   const r = spawnSync('git', args, { cwd, env: ENV, encoding: 'utf8' });
   return { status: r.status, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
 }
-function guard(cwd, mode, label, env, extra) {
-  const r = spawnSync(process.execPath, [GUARD, mode, label].concat(extra || []), { cwd, env: env || ENV, encoding: 'utf8', timeout: 30000 });
-  return { status: r.status, stdout: (r.stdout || '').trim(), stderr: (r.stderr || '').trim() };
+// Issue #325: begin prints `key: <word>` and end takes that word. The helper
+// keeps each label's word and hands it to that label's end, unless `o.noKey`;
+// it takes the key line out of begin's stdout (into `key`), and the kept-text
+// note out of end's verdict lines, so the older cases read the verdict as they
+// always did. `raw` holds stdout as printed, for the cases about both.
+const KEYS = new Map();
+const keyOf = (cwd, label) => KEYS.get(cwd + '\0' + label);
+const bare = (text) => String(text).replace(/ \(kept text: [^)\n]*\)$/gm, '');
+function guard(cwd, mode, label, env, extra, o) {
+  const words = [GUARD, mode, label].concat(extra || []);
+  if (mode === 'end' && !(o && o.noKey) && !(extra && extra.length) && keyOf(cwd, label)) words.push(keyOf(cwd, label));
+  const r = spawnSync(process.execPath, words, { cwd, env: env || ENV, encoding: 'utf8', timeout: 30000 });
+  const raw = (r.stdout || '').trim();
+  let stdout = raw;
+  let key = null;
+  if (mode === 'begin') {
+    const m = /^key: (\S+)$/m.exec(raw);
+    if (m) { key = m[1]; KEYS.set(cwd + '\0' + label, key); stdout = raw.replace(/^key: \S+\n?/m, '').trim(); }
+  } else stdout = bare(raw);
+  return { status: r.status, stdout, raw, key, stderr: (r.stderr || '').trim() };
 }
 function write(root, rel, content) {
   const abs = path.join(root, rel);
@@ -94,7 +111,7 @@ const stateDir = (repo, label) => path.join(repo, 'reports', 'receipts', 'write-
 // A label's result.txt, or null when end never wrote one.
 function resultOf(repo, label) {
   const file = path.join(stateDir(repo, label), 'result.txt');
-  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+  return fs.existsSync(file) ? bare(fs.readFileSync(file, 'utf8')) : null;
 }
 
 console.log('\nthe write-guard around a helper');
@@ -458,6 +475,121 @@ const verdictFolders = (repo) => {
     begin.status === 0 && end.status === 0 && end.stdout === 'CLEAN' && resultOf(repo, 'r3-code-finder') === 'CLEAN\n' && state !== null && state.batch === undefined
       && verdictFolders(repo).join(',') === 'r3-code-finder',
     'end ' + show(end) + '; folders ' + verdictFolders(repo).join(','));
+}
+
+// --- issue 325: whose guard it is, and what end leaves alone ------------------------
+console.log('\nissue 325');
+const undoneRoot = (repo) => path.join(repo, 'reports', 'receipts', 'write-guard-undone');
+{
+  // The key: end refuses without it and with a wrong one, so a later run
+  // cannot put files back from a guard an earlier run left open.
+  const repo = makeRepo();
+  const begin = guard(repo, 'begin', 'keyed');
+  write(repo, 'a.txt', 'a changed by the helper\n');
+  const none = guard(repo, 'end', 'keyed', null, [], { noKey: true });
+  const wrong = guard(repo, 'end', 'keyed', null, ['0000000000000000']);
+  const stillChanged = read(repo, 'a.txt') === 'a changed by the helper\n';
+  const right = guard(repo, 'end', 'keyed', null, [begin.key || 'none']);
+  check('325: end refuses without the key begin printed',
+    begin.status === 0 && /^key: [0-9a-f]{8,}$/m.test(begin.raw) && none.status === 2 && wrong.status === 2 && /drop/.test(none.stderr) && stillChanged
+      && right.status === 0 && right.stdout.startsWith('INVALID: reverted 1 change(s): a.txt') && read(repo, 'a.txt') === 'a committed\n'
+      && !JSON.stringify(JSON.parse(fs.readFileSync(path.join(stateDir(repo, 'keyed'), 'state.json'), 'utf8'))).includes(begin.key || 'none'),
+    show(begin) + ' / ' + show(none) + ' / ' + show(wrong) + ' / ' + show(right));
+}
+{
+  // drop: closes a guard, puts nothing back, keeps the files as they were at
+  // begin in the kept-text folder, and the next begin is free.
+  const repo = makeRepo();
+  write(repo, 'b.txt', 'b edited by the user before begin\n');
+  guard(repo, 'begin', 'left-open');
+  write(repo, 'b.txt', 'b edited again, by whoever, after begin\n');
+  const dropped = guard(repo, 'drop', 'left-open');
+  const keptFile = path.join(undoneRoot(repo), 'left-open', 'b.txt');
+  const next = guard(repo, 'begin', 'next-one');
+  check('325: drop closes a guard, puts nothing back and keeps the files as they were at begin',
+    dropped.status === 0 && read(repo, 'b.txt') === 'b edited again, by whoever, after begin\n' && fs.existsSync(keptFile) && fs.readFileSync(keptFile, 'utf8') === 'b edited by the user before begin\n'
+      && /^DROPPED/.test(dropped.raw) && next.status === 0,
+    show(dropped) + ' / kept ' + fs.existsSync(keptFile) + ' / ' + show(next));
+}
+{
+  const repo = makeRepo();
+  guard(repo, 'begin', 'earlier-run');
+  const second = guard(repo, 'begin', 'this-run');
+  check('325: begin names drop for a guard another run left open',
+    second.status === 2 && /earlier-run/.test(second.stderr) && /write-guard\.js drop earlier-run/.test(second.stderr), show(second));
+}
+{
+  // A new folder holding a repository of its own: never deleted, named.
+  const repo = makeRepo();
+  guard(repo, 'begin', 'nest-finder');
+  const inner = path.join(repo, 'scratch', 'inner');
+  fs.mkdirSync(inner, { recursive: true });
+  git(inner, ['init', '-q', '-b', 'main']);
+  write(inner, 'work.txt', 'work only this folder holds\n');
+  write(repo, 'a.txt', 'a changed by the helper\n');
+  const end = guard(repo, 'end', 'nest-finder');
+  check('325: a folder holding its own repository made while the guard was open is kept and named',
+    end.status === 0 && exists(repo, 'scratch/inner/.git') && read(inner, 'work.txt') === 'work only this folder holds\n' && read(repo, 'a.txt') === 'a committed\n'
+      && /could not put back[^\n]*scratch\/inner/.test(end.stdout) && /scratch\/inner/.test(end.stderr),
+    show(end) + ' / inner kept ' + exists(repo, 'scratch/inner/.git'));
+}
+{
+  // A commit while the guard is open: its paths are left as the commit left
+  // them, in the files and in git's staging.
+  const repo = makeRepo();
+  write(repo, 'a.txt', 'a edited before begin\n');
+  guard(repo, 'begin', 'commit-finder');
+  write(repo, 'a.txt', 'a edited and committed during the run\n');
+  git(repo, ['commit', '-q', '-am', 'A commit during the run']);
+  const head = git(repo, ['rev-parse', 'HEAD']).out;
+  const end = guard(repo, 'end', 'commit-finder');
+  check('325: a commit made while the guard was open is left as it is',
+    end.status === 0 && read(repo, 'a.txt') === 'a edited and committed during the run\n' && status(repo) === '' && git(repo, ['rev-parse', 'HEAD']).out === head
+      && /HEAD moved/.test(end.stdout),
+    show(end) + ' / a.txt ' + JSON.stringify(read(repo, 'a.txt')) + ' / status ' + JSON.stringify(status(repo)));
+}
+{
+  // With git's folder locked, an index the guard cannot put back is named, and
+  // end still prints its verdict (skipped as root, who ignores the lock).
+  if (process.getuid && process.getuid() === 0) { passed++; console.log('  ok  325: end prints its verdict where git\'s folder is locked (skipped as root)'); }
+  else {
+    const repo = makeRepo();
+    write(repo, 'b.txt', 'b staged before begin\n');
+    git(repo, ['add', 'b.txt']);
+    guard(repo, 'begin', 'locked-index');
+    git(repo, ['reset', '-q', 'b.txt']);
+    write(repo, 'a.txt', 'a changed by the helper\n');
+    const gitDir = path.join(repo, '.git');
+    const index = path.join(gitDir, 'index');
+    fs.chmodSync(index, 0o444);
+    fs.chmodSync(gitDir, 0o555);
+    let end;
+    try { end = guard(repo, 'end', 'locked-index'); } finally { fs.chmodSync(gitDir, 0o755); fs.chmodSync(index, 0o644); }
+    check("325: end prints its verdict where git's folder is locked",
+      end.status === 0 && /^INVALID: reverted/.test(end.stdout) && resultOf(repo, 'locked-index') !== null && read(repo, 'a.txt') === 'a committed\n',
+      show(end));
+  }
+}
+{
+  const repo = makeRepo();
+  guard(repo, 'begin', 'kept-finder');
+  write(repo, 'a.txt', 'a changed by the helper\n');
+  const end = guard(repo, 'end', 'kept-finder');
+  check('325: the verdict line names the folder of kept text',
+    end.status === 0 && /^INVALID: reverted 1 change\(s\): a\.txt \(kept text: reports\/receipts\/write-guard-undone\/kept-finder\)$/.test(end.raw)
+      && fs.readFileSync(path.join(undoneRoot(repo), 'kept-finder', 'a.txt'), 'utf8') === 'a changed by the helper\n',
+    show(end));
+}
+{
+  const repo = makeRepo();
+  write(repo, 'b.txt', 'b edited before begin\n');
+  guard(repo, 'begin', 'clean-finder');
+  const copies = path.join(stateDir(repo, 'clean-finder'), 'content');
+  const hadCopies = fs.existsSync(path.join(copies, 'b.txt'));
+  const end = guard(repo, 'end', 'clean-finder');
+  check("325: a clean end removes the guard's own copies",
+    hadCopies && end.status === 0 && end.stdout === 'CLEAN' && !fs.existsSync(copies) && resultOf(repo, 'clean-finder') === 'CLEAN\n',
+    show(end) + ' / copies before ' + hadCopies + ' after ' + fs.existsSync(copies));
 }
 
 console.log('');
