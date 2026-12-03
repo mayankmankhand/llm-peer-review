@@ -387,18 +387,32 @@ function copyInstallBeside(startDir, state) {
 // of a checked shape are ever printed, since this output lands in Claude's
 // context.
 function pendingApply(projectDir) {
-  const git = (args, cwd) => spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
+  const env = Object.assign({}, process.env, { GIT_LITERAL_PATHSPECS: '1' });
+  const git = (args, cwd) => spawnSync('git', args, { cwd, env, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
   const where = git(['rev-parse', '--show-toplevel', '--absolute-git-dir'], projectDir);
   if (where.status !== 0) return null;
   const [top, gitDir] = String(where.stdout).trim().split('\n');
   if (!top || !gitDir) return null;
   const pend = path.join(gitDir, 'tk-pending');
   const rec = readJson(path.join(pend, 'record.json'));
-  if (!rec || !Array.isArray(rec.paths) || !rec.paths.length) return null;
+  if (!rec || !Array.isArray(rec.paths) || !rec.paths.length || typeof rec.from !== 'string' || !/^[0-9a-f]{40,64}$/.test(rec.from)) return null;
   const head = git(['rev-parse', '--verify', '-q', 'HEAD^{commit}'], top);
   if (head.status !== 0 || String(head.stdout).trim() !== (rec.head || rec.to)) return null;
-  if (git(['apply', '--check', path.join(pend, 'files.patch')], top).status !== 0) return null;
-  if (path.resolve(gitDir) === path.resolve(top, '.git')) return '`git apply .git/tk-pending/files.patch` in the project\'s main folder';
+  // Each file on its own (issue #325), as the Codex scripts judge them: a file
+  // still as it was before the step waits, and one changed by hand since is
+  // work of its own, so one hand edit never silences the others. Compared with
+  // no diff program and no text conversion.
+  const paths = rec.paths.filter(p => typeof p === 'string' && p !== '');
+  const waiting = paths.filter(p => git(['diff', '--quiet', '--no-ext-diff', '--no-textconv', rec.from, '--', p], top).status === 0);
+  if (!waiting.length) return null;
+  if (path.resolve(gitDir) === path.resolve(top, '.git')) {
+    if (waiting.length === paths.length) return '`git apply .git/tk-pending/files.patch` in the project\'s main folder';
+    // Only names of a plain shape are printed, since this text lands in Claude's context.
+    const plain = (p) => /^[A-Za-z0-9._/-]{1,200}$/.test(p) && !p.startsWith('-') && !p.split('/').includes('..');
+    return waiting.every(plain)
+      ? '`git apply ' + waiting.map(p => '--include=' + p).join(' ') + ' .git/tk-pending/files.patch` in the project\'s main folder (it brings the ' + waiting.length + ' file(s) still waiting; the others were changed by hand since)'
+      : 'the `git apply --include=...` line for the ' + waiting.length + ' file(s) still waiting, which the next Codex step in this folder prints';
+  }
   const name = path.basename(gitDir);
   return /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/.test(name)
     ? 'the `git -C .claude/worktrees/' + name + ' apply ...` line Codex printed for this side copy'
@@ -528,4 +542,4 @@ if (require.main === module) {
   try { main(); } catch (e) { note(e.message); process.exitCode = 0; }
 }
 
-module.exports = { validVersion, parseVersion, compareVersions, referenceVersion, PLUGIN_UPDATE_STEPS, copyInstallMarkers, copyInstallBeside, findUp, readStateUp, linkCurrent, notices };
+module.exports = { validVersion, parseVersion, compareVersions, referenceVersion, PLUGIN_UPDATE_STEPS, copyInstallMarkers, copyInstallBeside, findUp, readStateUp, linkCurrent, notices, pendingApply };

@@ -42,6 +42,15 @@
 // three times. A helper's cd is left alone (its input
 // carries agent_id): Claude Code does not carry it to the helper's next call.
 //
+// A commit is judged too (issue #325, issue 321's gap 3), wherever the shell
+// sits: a landing, pull or undo made in Codex moves git's records and leaves
+// its files to one `git apply` line, and until that line runs git shows the
+// files as changed back to their old version, so a commit typed here would
+// save the old files back over the change. A command with a part that starts
+// `git ... commit` in such a folder (the shell's, or the one after -C) is
+// denied, and the reason gives the line to run. The question is the session
+// start notice's (pendingApply in session-start.js beside this file).
+//
 // It never answers "allow", like the push guard: a hook's allow would skip a
 // prompt the owner's settings or auto mode would show. And it fails open: a
 // crash, a timeout, a missing CLAUDE_PROJECT_DIR or a missing command reader
@@ -93,7 +102,14 @@ function isWorkingCopyTop(folder) {
   if (r.status !== 0 || typeof r.stdout !== 'string' || r.stdout.trim() === '') return false;
   return samePath(realpath(r.stdout.trim()), realpath(folder), process.platform);
 }
-const DEFAULTS = { isWorkingCopyTop: isWorkingCopyTop, realpath: realpath, platform: process.platform };
+// The line that brings a folder's waiting files in, or null when none wait:
+// the session start's own check, loaded lazily (a missing copy: never waiting).
+function waitingApply(folder) {
+  let check = null;
+  try { check = require(path.join(__dirname, 'session-start.js')).pendingApply; } catch (e) { check = null; }
+  return typeof check === 'function' ? check(folder) : null;
+}
+const DEFAULTS = { isWorkingCopyTop: isWorkingCopyTop, realpath: realpath, platform: process.platform, waitingApply: waitingApply };
 
 // True when a command's first part is `cd <absolute path>`, followed by
 // nothing or by &&. The reader judges the whole command first; when it refuses
@@ -266,6 +282,35 @@ function cdTargets(command, here, env, platform) {
   return targets;
 }
 
+// The folders a command commits in (issue #325): for each part that starts
+// git (after any leading words and VAR=value settings) with the commit
+// subcommand, the folder after -C, read against the shell's folder, or the
+// shell's folder itself. A -C the guard cannot see (a variable, a wildcard)
+// gives null, which the guard leaves alone, as it fails open elsewhere.
+const GIT_VALUE_OPTIONS = new Set(['-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env', '--super-prefix']);
+function commitFolders(command, here, platform) {
+  const p = pathApi(platform);
+  const out = [];
+  for (const part of commandParts(command)) {
+    const words = partWords(part);
+    let k = 0;
+    while (k < words.length && !words[k].quoted && LEADS.has(words[k].text)) k++;
+    while (k < words.length && !words[k].quoted && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[k].text)) k++;
+    if (k >= words.length || words[k].text !== 'git') continue;
+    k++;
+    let folder = here;
+    while (k < words.length && words[k].text.startsWith('-')) {
+      const w = words[k].text;
+      if (w === '-C' && k + 1 < words.length) { folder = folder === null || words[k + 1].dynamic ? null : p.resolve(folder, words[k + 1].text); k += 2; continue; }
+      k += GIT_VALUE_OPTIONS.has(w) ? 2 : 1;
+    }
+    if (k < words.length && words[k].text === 'commit') out.push(folder);
+  }
+  return out;
+}
+function waitReason(folder, line) {
+  return 'folder-guard: a landing, pull or undo that Codex made in ' + folder + ' moved git\'s records, but its files are not in place yet, so git shows them as changed back to their old version and this commit would save the old files back over the change. Run ' + line + ' first, then commit.';
+}
 // A folder as Claude would type it in the step back: bare when plain, quoted
 // otherwise (a space, a quote, a backslash).
 function shellWord(p) {
@@ -316,6 +361,16 @@ function decide(input, env, deps) {
       try { targets = cdTargets(command, here, env, d.platform); } catch (e) { return null; }
       for (const t of targets) if (t === null || !allowed(t)) return { decision: 'deny', reason: cdReason(t, root) };
     }
+    // A commit over files a Codex step left waiting (issue #325), wherever the
+    // shell sits and whoever types it.
+    let committing = [];
+    try { committing = commitFolders(command, here, d.platform); } catch (e) { committing = []; }
+    for (const folder of committing) {
+      if (folder === null) continue;
+      let line = null;
+      try { line = d.waitingApply(folder); } catch (e) { line = null; }
+      if (line) return { decision: 'deny', reason: waitReason(folder, line) };
+    }
     if (hereOk) return null;
     // A step back written with the project folder variable names the root as
     // surely as its full path does; the word reader refuses any $, so the
@@ -344,4 +399,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { decide: decide, startsWithAbsoluteCd: startsWithAbsoluteCd, cdTargets: cdTargets, commandParts: commandParts };
+module.exports = { decide: decide, startsWithAbsoluteCd: startsWithAbsoluteCd, cdTargets: cdTargets, commandParts: commandParts, commitFolders: commitFolders };

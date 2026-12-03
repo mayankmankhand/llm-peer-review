@@ -335,6 +335,40 @@ check('282: no decision is ever allow',
     && outputs.every((o) => !/"permissionDecision"\s*:\s*"allow"/.test(o.stdout) && !/"decision"\s*:\s*"(?:allow|approve)"/.test(o.stdout)),
   JSON.stringify(decisions.filter((d) => d && d.decision !== 'deny' && d.decision !== 'block')).slice(0, 200));
 
+// Issue #325 (issue 321, gap 3): a landing, pull or undo made in Codex moved
+// git's records and left its files to one `git apply` line. A commit typed in a
+// Claude Code session before that line runs would save the old files back
+// over the change, so the guard stops it, wherever the command names it, and
+// gives the line to run. Any other command, and a commit once the files are in
+// place, passes.
+{
+  const proj = path.join(SCRATCH, 'pending-325');
+  fs.mkdirSync(proj);
+  git(proj, ['init', '-q']);
+  fs.writeFileSync(path.join(proj, 'f.txt'), 'old\n');
+  git(proj, ['add', '-A']); git(proj, ['commit', '-q', '-m', 'a']);
+  const from = git(proj, ['rev-parse', 'HEAD']).stdout.trim();
+  fs.writeFileSync(path.join(proj, 'f.txt'), 'new\n');
+  git(proj, ['commit', '-q', '-am', 'b']);
+  const to = git(proj, ['rev-parse', 'HEAD']).stdout.trim();
+  const patch = git(proj, ['diff', '--binary', '--full-index', from, to]).stdout;
+  fs.writeFileSync(path.join(proj, 'f.txt'), 'old\n');
+  fs.mkdirSync(path.join(proj, '.git', 'tk-pending'));
+  fs.writeFileSync(path.join(proj, '.git', 'tk-pending', 'files.patch'), patch);
+  fs.writeFileSync(path.join(proj, '.git', 'tk-pending', 'record.json'), JSON.stringify({ action: 'land', from, to, head: to, paths: ['f.txt'] }) + '\n');
+  const env = { CLAUDE_PROJECT_DIR: proj };
+  const plain = judge(bash('git commit -am "Save the work"', proj), env);
+  const chained = judge(bash('npm test && git commit -m x', proj), env);
+  const named = judge(bash('git -C ' + proj + ' commit -m x', PROJECT), ENV);
+  const other = judge(bash('git status', proj), env);
+  git(proj, ['apply', '.git/tk-pending/files.patch']);
+  const after = judge(bash('git commit -am "Save the work"', proj), env);
+  check('325: a commit is stopped while waiting files are not yet in place and the message gives the line to run',
+    denied(plain) && /git apply \.git\/tk-pending\/files\.patch/.test(plain.result.reason) && denied(chained) && denied(named) && silent(other) && silent(after),
+    [plain, chained, named, other, after].map(shown).join(' || ').slice(0, 600));
+  fs.rmSync(proj, { recursive: true, force: true });
+}
+
 git(PROJECT, ['worktree', 'remove', '--force', WORKTREE]);
 fs.rmSync(SCRATCH, { recursive: true, force: true });
 console.log('');

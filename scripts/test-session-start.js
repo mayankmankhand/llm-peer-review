@@ -623,6 +623,33 @@ check('287: a layout version of any other shape is never printed', r.status === 
     waiting.replace(/\s+/g, ' ').slice(0, 200) + ' / after: ' + r.stdout.slice(0, 100));
 }
 
+// Issue #325: the notice judges each waiting file on its own. One of two files
+// edited by hand since is work of its own, and the other still waits: the
+// notice still prints, and says which line brings that one.
+{
+  const g = (dir, args) => spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'commit.gpgsign=false'].concat(args), { cwd: dir, encoding: 'utf8' });
+  const proj = fresh('pending-partial');
+  fs.mkdirSync(proj, { recursive: true });
+  g(proj, ['init', '-q']);
+  write(proj, 'f.txt', 'f old\n');
+  write(proj, 'g.txt', 'g old\n');
+  g(proj, ['add', '-A']); g(proj, ['commit', '-qm', 'a']);
+  const from = g(proj, ['rev-parse', 'HEAD']).stdout.trim();
+  write(proj, 'f.txt', 'f new\n');
+  write(proj, 'g.txt', 'g new\n');
+  g(proj, ['commit', '-qam', 'b']);
+  const to = g(proj, ['rev-parse', 'HEAD']).stdout.trim();
+  const patch = g(proj, ['diff', '--binary', '--full-index', from, to]).stdout;
+  write(proj, 'f.txt', 'f old\n');
+  write(proj, 'g.txt', 'g edited by hand\n');
+  write(proj, '.git/tk-pending/files.patch', patch);
+  write(proj, '.git/tk-pending/record.json', JSON.stringify({ action: 'land', from, to, head: to, paths: ['f.txt', 'g.txt'] }) + '\n');
+  r = run(plugin, { data, project: proj });
+  check('325: the waiting files notice still prints after one waiting file was edited by hand',
+    /not in place yet/.test(r.stdout) && r.stdout.includes('--include=f.txt') && !r.stdout.includes('--include=g.txt') && /commit nothing/i.test(r.stdout),
+    r.stdout.replace(/\s+/g, ' ').slice(0, 300));
+}
+
 // A stdin that is never closed must not hang a session start: the safety
 // timeout ends the read and the hook still reports.
 console.log('\n8. a stdin that never closes');
