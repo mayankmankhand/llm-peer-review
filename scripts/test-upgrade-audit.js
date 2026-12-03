@@ -2305,6 +2305,24 @@ if (OWN('7')) {
     && two.status === 0 && second.includes('description: "Build the month report, in euros"') && fs.existsSync(path.join(proj, '.agents', 'skills', 'review', 'SKILL.md')),
     'one ' + one.status + ' pointer ' + JSON.stringify(first.slice(0, 80)) + ' record ' + JSON.stringify(recorded) + ' two ' + two.status + ' ' + JSON.stringify(second.slice(0, 80)) + ' | ' + one.stderr.slice(-400));
 }
+{
+  // Issue #325: landing and side copies in Codex ask again. The build withholds
+  // both routes, so the upgrade removes a rule an earlier run wrote here for
+  // either one, whatever it names, and says so, as setup does. The plugin root
+  // is the real build, and the two files are planted as an earlier run left them.
+  const proj = path.join(TMP, 'stamp-325-withheld');
+  const rulesOf = { side: '.codex/rules/tk-side-copies.rules', land: '.codex/rules/tk-landing.rules' };
+  const filled = (script) => '# A route\'s rule, as an earlier run wrote it.\nprefix_rule(\n    pattern = [' + JSON.stringify(process.execPath) + ', ' + JSON.stringify(path.join(proj, '.agents', 'tk', 'scripts', script)) + '],\n    decision = "allow",\n)\n';
+  write(proj, '.claude/.toolkit-state.json', JSON.stringify({ version: '7.0.0', auditedVersion: '7.0.0', path: 'plugin', agents: ['codex'] }));
+  write(proj, rulesOf.side, filled('sidecopy.js'));
+  write(proj, rulesOf.land, filled('land.js'));
+  const s325 = spawnSync('node', stampWithRows([SCRIPT, '--project', proj, '--plugin-root', PLUGIN, '--stamp']), { encoding: 'utf8' });
+  const left = Object.values(rulesOf).filter(rel => fs.existsSync(path.join(proj, rel)));
+  const named = (rel) => new RegExp('^upgrade-audit: +removed[^\\n]*' + rel.split('.').join('\\.'), 'm').test(s325.stderr);
+  check('325: the upgrade removes the landing and side copy rules an earlier run wrote',
+    s325.status === 0 && left.length === 0 && named(rulesOf.side) && named(rulesOf.land) && !/left in place[^\n]*tk-(side-copies|landing)\.rules/.test(s325.stderr),
+    'status ' + s325.status + ' still there: ' + left.join(', ') + ' | ' + s325.stderr.slice(-600));
+}
 }
 if (OWN('7b')) {
 

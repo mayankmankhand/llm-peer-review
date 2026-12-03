@@ -526,7 +526,7 @@ function fillLayoutTemplate(source, project) {
 // last copy wrote that this layout no longer carries; `unchosen`, files for a
 // tool no longer chosen that the last copy wrote. Both are left in place.
 function planAgentsLayout(project, pluginRoot, agents, anyVersion, leaving) {
-  const plan = { layout: false, version: null, newer: null, manifest: null, files: [], stale: [], rulesGone: [], unchosen: [], problems: [], sideCopy: [], ignoreAdd: [], ignoreDrop: [], oldProfile: null, warnings: [],
+  const plan = { layout: false, version: null, newer: null, manifest: null, files: [], stale: [], rulesGone: [], routesGone: [], unchosen: [], problems: [], sideCopy: [], ignoreAdd: [], ignoreDrop: [], oldProfile: null, warnings: [],
     ownFound: 0, ownSkipped: [], ownGone: [], ownStale: [], ownLeft: [], ownRecord: null };
   if (!agents || !agents.length) return plan;
   const root = path.join(pluginRoot, LAYOUT_DIR);
@@ -615,9 +615,20 @@ function planAgentsLayout(project, pluginRoot, agents, anyVersion, leaving) {
       return false;
     });
   }
+  // A route the build withholds (the copy's manifest names it `withheld`, issue
+  // #325): its script is not in the copy and Codex asks before each of its
+  // steps, so a rule an earlier run wrote here for it goes, whatever it names.
+  // Setup writes that file per machine and owns it.
+  if (isJsonObject(manifest.routes)) {
+    for (const name of Object.keys(manifest.routes).sort()) {
+      if (manifest.routes[name] !== 'withheld' || !/^[a-z][a-z0-9-]*$/.test(name)) continue;
+      const dest = '.codex/rules/tk-' + name + '.rules';
+      if (readIfFile(path.join(project, dest)) !== null) plan.routesGone.push(dest);
+    }
+  }
   for (const rel of Object.keys(oldFiles).sort()) {
     const last = oldEntry(rel);
-    if (manifest.files[rel] !== undefined || last === null || last.block || !safeLayoutPath(last.path)) continue;
+    if (manifest.files[rel] !== undefined || last === null || last.block || !safeLayoutPath(last.path) || plan.routesGone.includes(last.path)) continue;
     if (fs.existsSync(path.join(project, last.path))) plan.stale.push(last.path);
   }
   // This project's own commands, skills and helpers: a pointer for each (the
@@ -723,6 +734,8 @@ function applyAgentsLayout(project, plan) {
   // A rule while a script in the copy was changed by hand (planAgentsLayout says
   // why). The file is kept out of git, so nothing is left to commit.
   for (const dest of plan.rulesGone) fs.rmSync(path.join(project, dest), { force: true });
+  // The rules of the routes this layout withholds (issue #325).
+  for (const dest of plan.routesGone) { fs.rmSync(path.join(project, dest), { force: true }); written.push(dest); }
   for (const dest of plan.ownGone) {
     fs.rmSync(path.join(project, dest), { force: true });
     // The entry's own folder goes with it, when nothing else is left inside.
@@ -797,6 +810,7 @@ function agentsLayoutReport(plan, agents, recorded, done) {
   if (plan.oldProfile === 'kept') lines.push('    ' + CODEX_SETTINGS + ' still holds the old permission profile, edited here, so it is kept as it is: it opens git\'s folder to Codex\'s sandbox, with a known way round its locked hooks. Remove its default_permissions line and its [permissions.tk] tables (or delete the file), then run this again.');
   if (by('same').length) lines.push('    already current: ' + by('same').length);
   if (by('kept').length) lines.push('    kept as they are, edited here or not the toolkit\'s (its copy is not written): ' + by('kept').map(f => f.dest).join(', '));
+  if (plan.routesGone.length) lines.push('    ' + (done ? 'removed' : 'to remove') + ', rules for steps this toolkit no longer lets past Codex\'s sandbox, so Codex asks before each of them: ' + plan.routesGone.join(', '));
   if (plan.stale.length) lines.push('    no longer in the toolkit, left in place (remove them by hand when unwanted): ' + plan.stale.join(', '));
   if (plan.unchosen.length) lines.push('    for a tool no longer chosen, left in place (remove them by hand when unwanted): ' + plan.unchosen.join(', '));
   const own = plan.files.filter(f => f.own);

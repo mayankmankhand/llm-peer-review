@@ -2310,6 +2310,43 @@ fs.rmSync(layoutRepo, { recursive: true, force: true });
   for (const d of [plugin, project]) fs.rmSync(d, { recursive: true, force: true });
 }
 {
+  // Issue #325: landing and side copies in Codex ask again. The build withholds
+  // both routes (the copy's manifest names each `withheld`), so the copy
+  // carries neither their scripts nor their rules, and setup removes a rule an
+  // earlier run wrote here for either one, whatever it names, and says so. The
+  // two files are planted as an earlier run left them, with the last copy's
+  // manifest recording them, so the case does not depend on how a rule is
+  // written today.
+  const plugin = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-325-withheld-plugin-'));
+  fs.cpSync(layoutPlugin, plugin, { recursive: true });
+  const mf = JSON.parse(read(plugin, 'agents-layout/tk/manifest.json'));
+  mf.routes = { 'side-copies': 'withheld', 'host-reads': 'carried', landing: 'withheld' };
+  write(plugin, 'agents-layout/tk/manifest.json', JSON.stringify(mf, null, 2) + '\n');
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-325-withheld-'));
+  initRepo(project);
+  write(project, 'README.md', '# app\n');
+  commitAll(project, 'init');
+  const earlier = { side: '.codex/rules/tk-side-copies.rules', land: '.codex/rules/tk-landing.rules' };
+  const filled = (script) => '# A route\'s rule, as an earlier run wrote it.\nprefix_rule(\n    pattern = [' + JSON.stringify(process.execPath) + ', ' + JSON.stringify(path.join(project, '.agents', 'tk', 'scripts', script)) + '],\n    decision = "allow",\n)\n';
+  write(project, earlier.side, filled('sidecopy.js'));
+  write(project, earlier.land, filled('land.js'));
+  const oldFiles = Object.assign({}, mf.files, {
+    'codex/rules/tk-side-copies.rules': { path: earlier.side, tool: 'codex', local: true, template: true, sha256: 'a'.repeat(64) },
+    'codex/rules/tk-landing.rules': { path: earlier.land, tool: 'codex', local: true, template: true, sha256: 'b'.repeat(64) },
+  });
+  write(project, '.agents/tk/manifest.json', JSON.stringify({ version: mf.version, files: oldFiles, routes: { 'side-copies': 'carried', 'host-reads': 'carried', landing: 'carried' } }, null, 2) + '\n');
+  const r325 = run(project, plugin, ['--agents', 'codex']);
+  const left = [earlier.side, earlier.land].filter(rel => exists(project, rel));
+  // Named on the report's removal line. Setup prints its report before it
+  // writes, so the line reads "to remove", as its other lines read "to write".
+  const named = (rel) => new RegExp('^ {4}(removed|to remove)[^\\n]*' + rel.split('.').join('\\.'), 'm').test(r325.out);
+  check('325: setup removes the landing and side copy rules an earlier run wrote',
+    r325.status === 0 && left.length === 0 && named(earlier.side) && named(earlier.land)
+      && !/left in place[^\n]*tk-(side-copies|landing)\.rules/.test(r325.out),
+    'status ' + r325.status + ' still there: ' + left.join(', ') + ' | ' + r325.out.slice(-600));
+  for (const d of [plugin, project]) fs.rmSync(d, { recursive: true, force: true });
+}
+{
   // Issue #314: two of Codex's limits that fail without a word. Codex stops
   // reading project instructions at project_doc_max_bytes, 32 KiB by default
   // (its AGENTS.md page), and gives its list of skills 8,000 characters when it

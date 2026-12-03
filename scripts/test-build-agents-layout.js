@@ -700,7 +700,8 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
     withheld: state === 'withheld',
     noScript: !has('tk/scripts/sidecopy.js') && !has(rulesRel),
     after,
-    block: t.includes('- **Side copies.** Codex\'s sandbox keeps git\'s folder locked for side copies too. Making, renaming or removing a side copy, and saving a checkpoint inside one, each need the user\'s yes through Codex\'s own prompt: say in one line what the command does.'),
+    // Issue #325, the owner's wording 1.
+    block: t.includes('- **Side copies.** Work in a side copy from a Codex session opened in the project\'s main folder. Git\'s folder is locked for side copies too, and in this release no script is let past that lock for them: where a skill says `git worktree add`, `git branch -m`, `git checkout -b` or `git worktree remove`, run that command and let the user approve it. Save a checkpoint inside a side copy with the checkpoint command and `--in <the side copy\'s folder>` before `save`. This is for Codex only.'),
   };
   check('314: the rules block says how to work in a side copy', Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
 }
@@ -763,9 +764,31 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
     withheld: state === 'withheld',
     noScript: !has('tk/scripts/land.js') && !has(rulesRel),
     after,
-    block: t.includes('- **Landing.** Every step of a landing that writes git\'s folder needs the user\'s yes through Codex\'s own prompt. Before the first one, tell the user how many to expect.'),
+    // Issue #325, the owner's wording 2.
+    block: t.includes('- **Landing.** Each local step of a landing (a merge, one side of a file, a finished merge, a temporary side copy, a removed branch, a pull, the cut point, the landing style, the landing mark) writes git\'s folder, and in this release no script is let past that lock for it: run the command the landing skill names and let the user approve it. The push and the merge on the host still ask. This is for Codex only.'),
   };
   check('314: the rules block says how to land', Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
+}
+
+// Issue #325: landing and side copies in Codex ask again. The build's switch
+// (`ships` in ROUTES) is off for both, so the copy carries neither script nor
+// rules template for them and the manifest names each withheld, while
+// reading from the host still ships with the module the routes' scripts share,
+// which the checkpoint script's side-copy form loads too.
+{
+  let m = null;
+  try { m = JSON.parse(L('tk/manifest.json')); } catch (e) { /* reported below */ }
+  const routes = (m && m.routes) || {};
+  const files = Object.keys((m && m.files) || {});
+  const parts = {
+    switchOff: layoutLib.ROUTES.filter(r => !r.ships).map(r => r.name).sort().join(',') === 'landing,side-copies',
+    withheld: routes['side-copies'] === 'withheld' && routes.landing === 'withheld',
+    hostReadsKept: routes['host-reads'] === 'carried' && has('tk/scripts/host-read.js') && has('tk/scripts/outside-git.js') && has('codex/rules/tk-host-reads.rules'),
+    noScripts: !has('tk/scripts/sidecopy.js') && !has('tk/scripts/land.js'),
+    noRules: !has('codex/rules/tk-side-copies.rules') && !has('codex/rules/tk-landing.rules'),
+    noEntries: files.length > 0 && !files.some(k => /^tk\/scripts\/(sidecopy|land)\.js$|^codex\/rules\/tk-(side-copies|landing)\.rules$/.test(k)),
+  };
+  check('325: the copy carries no rule and no script for landing or side copies', Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
 }
 
 // Issue #314, pass 2: what leaves the machine asks. The copy carries one more
