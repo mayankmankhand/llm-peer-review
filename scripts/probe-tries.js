@@ -220,9 +220,13 @@ function approvalRequestsIn(text) {
   return out;
 }
 // Every approval request of one run: its approver sessions, read in name order.
+// Null when the run kept no approver-sessions folder at all: that is no record
+// of what was asked, never a record that nothing was (issue #325).
 function requestsOf(runDir) {
+  const dir = path.join(runDir, 'approver-sessions');
+  if (!fs.existsSync(dir)) return null;
   const out = [];
-  for (const file of filesUnder(path.join(runDir, 'approver-sessions'))) out.push(...approvalRequestsIn(read(file)));
+  for (const file of filesUnder(dir)) out.push(...approvalRequestsIn(read(file)));
   return out;
 }
 
@@ -352,12 +356,14 @@ function rowFor(command, o, fx, states) {
   }
   row.typed = String(record.typed || '');
   row.build = String(record.build || '').slice(0, 7) + (record.buildDirty ? '+' : '');
-  for (const r of requestsOf(tryDir)) row.requests.push(Object.assign({ command: r.command, outcome: r.outcome }, classify(command, r.command, fx)));
+  const asked = requestsOf(tryDir);
+  for (const r of asked || []) row.requests.push(Object.assign({ command: r.command, outcome: r.outcome }, classify(command, r.command, fx)));
   const brokenCall = (record.calls || []).find(c => c.timedOut || c.exit !== 0);
   const missing = missingProofs(entry.proof, tryDir, record.started);
   if (entry.limit) row.result = 'cannot work in Codex: ' + entry.limit;
   else if (brokenCall) { row.result = 'failed: ' + (brokenCall.timedOut ? 'a call was stopped at its time limit' : 'a call exited ' + brokenCall.exit); row.stops.push(row.result); }
   else if (missing.length) { row.result = 'failed: no ' + missing.join(', no '); row.stops.push(row.result); }
+  else if (asked === null) { row.result = 'worked, requests to leave the sandbox unknown (no record of the approval requests)'; row.stops.push('no record of its approval requests'); }
   else row.result = row.requests.length ? 'worked after ' + row.requests.length + ' yes' : 'worked';
   if (!entry.limit) {
     for (const r of row.requests) {
@@ -461,6 +467,9 @@ function sessionFilesFor(o, project, since) {
 }
 function copySessions(o, project, since, dirs) {
   const count = { own: 0, helper: 0, approver: 0 };
+  // The approver's folder is made even when nobody was asked, so an empty one
+  // says the run was read and none was, and a missing one says nothing (#325).
+  if (dirs.approver) fs.mkdirSync(dirs.approver, { recursive: true });
   for (const f of sessionFilesFor(o, project, since)) {
     fs.mkdirSync(dirs[f.kind], { recursive: true });
     fs.copyFileSync(f.abs, path.join(dirs[f.kind], path.basename(f.abs)));
@@ -735,7 +744,9 @@ function realRunVerdict(runDir, entry) {
   if (entry.uses && !ranScript(texts, entry.uses)) return 'failed: the route\'s script was never run';
   const missing = missingProofs(entry.proof, runDir, record.started);
   if (missing.length) return 'failed: no ' + missing.join(', no ');
-  const n = requestsOf(runDir).length;
+  const asked = requestsOf(runDir);
+  if (asked === null) return 'unknown: no record of the approval requests';
+  const n = asked.length;
   return n === 0 ? 'no request to leave the sandbox' : n + ' request' + (n === 1 ? '' : 's') + ' to leave the sandbox';
 }
 

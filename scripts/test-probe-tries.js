@@ -198,6 +198,8 @@ function handTry(w, command, requests, how) {
   // Its own session marks each requested call, and one more that a rule let out with nobody asked.
   write(dir, 'sessions/rollout-1.jsonl', [JSON.stringify({ type: 'session_meta', payload: { cwd: path.join(dir, 'project'), source: 'exec' } })].concat((requests || []).concat(['node /project/.agents/tk/scripts/checkpoint.js save --message-file m.txt -- a.txt']).map((c, i) => marked('c' + i, c))).join('\n') + '\n');
   fs.rmSync(path.join(dir, 'approver-sessions'), { recursive: true, force: true });
+  // Kept even when nobody was asked: a missing folder is no record (issue #325).
+  if (!how.noApprovals) fs.mkdirSync(path.join(dir, 'approver-sessions'), { recursive: true });
   if ((requests || []).length) write(dir, 'approver-sessions/rollout-approver-1.jsonl', approverSession(requests));
   return dir;
 }
@@ -374,6 +376,7 @@ console.log('\nthe tries rig');
     const named = JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '# AGENTS.md instructions for /project\n\nRun `node .agents/tk/scripts/sidecopy.js where` once.' }] } });
     const lines = [(how || {}).noScript ? '{"note":"nothing ran"}' : (how || {}).onlyNamed ? named : JSON.stringify({ type: 'event_msg', payload: { type: 'item_completed', item: { type: 'CommandExecution', command: ['/bin/bash', '-lc', 'node .agents/tk/scripts/sidecopy.js add 1'], status: 'completed' } } })];
     write(dir, 'sessions/rollout-1.jsonl', lines.concat(requests.concat(['node .agents/tk/scripts/checkpoint.js where']).map((c, i) => marked('c' + i, c))).join('\n') + '\n');
+    if (!(how || {}).noApprovals) fs.mkdirSync(path.join(dir, 'approver-sessions'), { recursive: true });
     if (requests.length) write(dir, 'approver-sessions/rollout-approver-1.jsonl', approverSession(requests));
     return dir;
   };
@@ -386,6 +389,16 @@ console.log('\nthe tries rig');
   check('314: a real run whose script is only named in the rules text reads never run', /^failed: the route's script was never run$/.test(onlyNamed), onlyNamed);
   const w = world(Object.assign(fixturesFor('$review-code'), { realRuns: { 'side-copies': Object.assign({ line: 'make a side copy' }, entry) } }), 'route side-copies: not shipped\n');
   const notShipped = run(w, ['--real-run', 'side-copies']);
+  // Issue #325: no approver's sessions folder is no record: unknown, never none,
+  // in a real run and in the tries table.
+  const realUnknown = verdict(runDir('no-approvals', [], { noApprovals: true }));
+  const wt = world(fixturesFor('$review-code leave the report'));
+  handTry(wt, 'review-code', [], { noApprovals: true });
+  const table = run(wt, ['--table']);
+  const unknownRow = rowOf(table.table, 'review-code');
+  check('325: a missing approvals folder reads as unknown in the tries table',
+    /unknown/.test(realUnknown) && !/no request/.test(realUnknown) && /unknown/.test(unknownRow) && !/^\| review-code \| worked \|/.test(unknownRow),
+    realUnknown + ' | ' + unknownRow + ' | ' + table.stderr);
   check('314: a real run reads no request, or its count',
     none === 'no request to leave the sandbox' && two === '2 requests to leave the sandbox' && /^failed: the route's script was never run$/.test(noScript) && noProof === 'failed: no side copy' &&
     notShipped.status === 0 && /^real run side-copies: not run, the route did not ship$/m.test(read(w.realRuns)),

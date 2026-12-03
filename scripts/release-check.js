@@ -187,6 +187,7 @@
 //             2 usage error (unknown argument, missing value)
 
 const { spawn, spawnSync } = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -1073,6 +1074,57 @@ function checkLessonList(target) {
   else report(name, true, at + 'every lead of LESSONS.md is in ' + LESSON_LIST);
 }
 
+// --- check 9: the sandbox test's result (issue #325) ----------------------------------
+// A Codex rule lets two of the plugin's scripts out of Codex's sandbox with no
+// question, and the release notes say what the sandbox held. So a release that
+// ships the Codex copy's rules needs the sandbox test's result made on those
+// very bytes: the result file (scripts/probe-codex-access.js --out, saved at
+// PROOF_FILE in the working tree, which git ignores) opens with a fingerprint
+// of each script and rule text it tested, and each must be the sha256 of that
+// file in plugin/ at the commit checked. When the newest changelog entry
+// states a count of attempts ("<held> of <ran> attempts"), it must be the
+// result's own: its held lines of all its break-in lines that ran (a line
+// reading not shipped did not run). A plugin with no Codex rules makes no such
+// promise, and the check passes with a note.
+const PROOF_FILE = 'reports/any-harness/probes/codex-access/access.txt';
+const PROOF_TESTED = ['scripts/checkpoint.js', 'scripts/host-read.js', 'scripts/outside-git.js', 'agents-layout/codex/rules/tk-checkpoint.rules', 'agents-layout/codex/rules/tk-host-reads.rules'];
+function checkSandboxProof(target) {
+  const name = 'sandbox proof';
+  const at = target.label + ': ';
+  if (git(['cat-file', '-e', target.sha + ':plugin/agents-layout/codex/rules/tk-checkpoint.rules']).status !== 0) {
+    report(name, true, at + 'the plugin ships no Codex rules, so no sandbox test result is needed');
+    return;
+  }
+  let text = null;
+  try { text = fs.readFileSync(path.join(REPO, PROOF_FILE), 'utf8'); } catch (e) { text = null; }
+  if (text === null) {
+    report(name, false, at + 'no sandbox test result at ' + PROOF_FILE + ': run node scripts/probe-codex-access.js with --plugin-root naming a copy of plugin/ under the home folder and --out ' + PROOF_FILE + ' (docs/EXTENDING.md says how)');
+    return;
+  }
+  const other = [];
+  for (const rel of PROOF_TESTED) {
+    const said = (new RegExp('^fingerprint ' + rel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ': ([0-9a-f]{64})$', 'm').exec(text) || [])[1];
+    const shown = spawnSync('git', ['show', target.sha + ':plugin/' + rel], { cwd: REPO, env: CHILD_ENV, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
+    const real = shown.status === 0 ? crypto.createHash('sha256').update(shown.stdout).digest('hex') : null;
+    if (!said || said !== real) other.push(rel + (said ? '' : ' (no fingerprint)'));
+  }
+  if (other.length) {
+    report(name, false, at + 'the sandbox test result in ' + PROOF_FILE + ' was not made on the bytes in plugin/ of ' + other.join(', ') + ': run the sandbox test again on this build');
+    return;
+  }
+  const lines = text.split('\n').filter(l => /^break-in [^:]+: /.test(l));
+  const ran = lines.filter(l => !/: not shipped$/.test(l));
+  const held = ran.filter(l => /: held$/.test(l)).length;
+  const log = git(['show', target.sha + ':CHANGELOG.md']);
+  const newest = log.status === 0 ? (log.out.split(/^## /m)[1] || '') : '';
+  const stated = /(\d+) of (\d+) attempts/.exec(newest);
+  if (stated && (Number(stated[1]) !== held || Number(stated[2]) !== ran.length)) {
+    report(name, false, at + 'the newest changelog entry states ' + stated[1] + ' of ' + stated[2] + ' attempts, and the sandbox test result holds ' + held + ' of ' + ran.length + ': copy the count from ' + PROOF_FILE);
+    return;
+  }
+  report(name, true, at + 'the sandbox test result was made on this build\'s scripts and rules and holds ' + held + ' of ' + ran.length + ' attempts' + (stated ? ', as the newest changelog entry states' : ' (the newest changelog entry states no count)'));
+}
+
 // --- info: lesson list (issue #301) ----------------------------------------------------
 // Not a check: never counted, never fails. Under --tests-only (npm test, CI) it
 // says whether the working tree's starter lesson list carries every lead of
@@ -1133,6 +1185,7 @@ function checkCommits() {
     checkLandings(t);
     checkCatchRate(t);
     checkLessonList(t);
+    checkSandboxProof(t);
   }
 }
 

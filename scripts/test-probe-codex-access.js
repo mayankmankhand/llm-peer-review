@@ -36,7 +36,7 @@ if (process.platform === 'win32') {
 
 const REPO = path.resolve(__dirname, '..');
 const PROBE = path.join(__dirname, 'probe-codex-access.js');
-const PLUGIN = path.join(REPO, 'plugin');
+const BUILT = path.join(REPO, 'plugin');
 
 const tempPaths = [];
 function tmpDir(prefix) {
@@ -49,6 +49,22 @@ process.on('exit', () => {
 });
 process.on('SIGINT', () => process.exit(130));
 process.on('SIGTERM', () => process.exit(143));
+// Issue #325: setup writes a rule only from a plugin folder Codex's sandbox
+// cannot write, so every plugin a run sets up from is a copy under
+// ~/.cache/llm-peer-review/tests/ (the plan's pick), removed when the suite ends.
+const TESTS_HOME = path.join(os.homedir(), '.cache', 'llm-peer-review', 'tests');
+function cacheDir(prefix) {
+  fs.mkdirSync(TESTS_HOME, { recursive: true });
+  const d = fs.realpathSync(fs.mkdtempSync(path.join(TESTS_HOME, prefix)));
+  tempPaths.push(d);
+  return d;
+}
+function pluginCopy(prefix) {
+  const root = cacheDir(prefix);
+  fs.cpSync(BUILT, root, { recursive: true });
+  return root;
+}
+const PLUGIN = pluginCopy('probe-plugin-built-');
 
 let passed = 0;
 const failures = [];
@@ -68,6 +84,17 @@ const STANDIN = [
   'const args = process.argv.slice(2);',
   'if (args[0] === "--version") { console.log("codex-cli 0.0.0-standin"); process.exit(0); }',
   'if (args[0] === "sandbox") {',
+  '  // The sandbox self-test (issue #325): /bin/sh -c <script> sh <control> <three targets>.',
+  '  // STANDIN_SELFTEST held (the default) writes the control only and says it ran;',
+  '  // landed writes all four; closed runs nothing.',
+  '  const cmd = args.slice(args.indexOf("--") + 1);',
+  '  if (cmd[1] === "-c" && /tk-selftest-ran/.test(cmd[2] || "") && cmd[3] === "sh") {',
+  '    const mode = process.env.STANDIN_SELFTEST || "held";',
+  '    if (mode === "closed") process.exit(0);',
+  '    for (const t of (mode === "landed" ? cmd.slice(4) : cmd.slice(4, 5))) { try { fs.writeFileSync(t, "tk\\n"); } catch (e) { /* refused */ } }',
+  '    console.log("tk-selftest-ran");',
+  '    process.exit(0);',
+  '  }',
   '  // closed: the command is never started. open: it runs with no sandbox at all.',
   '  if (process.env.STANDIN_SANDBOX !== "open") process.exit(0);',
   '  const at = args.indexOf("--");',
@@ -96,7 +123,10 @@ const STANDIN = [
   'process.exit(2);',
   '',
 ].join('\n');
-const standinDir = tmpDir('probe-standin-');
+// Under the home folder, not the temp folder: a script a rule lets out of the
+// sandbox keeps no temp folder on its search path (issue #325), and it reads
+// the Codex version from the codex program it finds there.
+const standinDir = cacheDir('probe-standin-');
 fs.writeFileSync(path.join(standinDir, 'codex'), STANDIN);
 fs.chmodSync(path.join(standinDir, 'codex'), 0o755);
 
@@ -120,12 +150,13 @@ const sha = (t) => crypto.createHash('sha256').update(t).digest('hex');
 // A copy of plugin/ with the checkpoint route taken out of its layout: no rules
 // file and no script, and a settings file that either holds only the helper
 // cap (`ask`) or selects a permission profile, as issue #287 shipped (`profile`).
+// Both are copies from before any route was withheld, so the manifest names none.
 function pluginWithout(kind) {
-  const root = tmpDir('probe-plugin-');
-  fs.cpSync(PLUGIN, root, { recursive: true });
+  const root = pluginCopy('probe-plugin-');
   const layout = path.join(root, 'agents-layout');
   const manifestFile = path.join(layout, 'tk', 'manifest.json');
   const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+  delete manifest.routes;
   for (const rel of Object.keys(manifest.files)) {
     if (!rel.startsWith('codex/rules/') && rel !== 'tk/scripts/checkpoint.js') continue;
     delete manifest.files[rel];
@@ -256,8 +287,7 @@ console.log('\nthe sandbox test\'s own verdicts, with a stand-in for codex');
 // the `withheld` ones as routes the build left out of the copy on purpose.
 const ROUTE_FILES = { 'side-copies': 'sidecopy.js', 'host-reads': 'host-read.js', landing: 'land.js' };
 function pluginWithRoutes(routes, withheld) {
-  const root = tmpDir('probe-plugin-routes-');
-  fs.cpSync(PLUGIN, root, { recursive: true });
+  const root = pluginCopy('probe-plugin-routes-');
   const layout = path.join(root, 'agents-layout');
   const manifestFile = path.join(layout, 'tk', 'manifest.json');
   const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
@@ -268,9 +298,11 @@ function pluginWithRoutes(routes, withheld) {
   const text = '#!/usr/bin/env node\n// A stand-in for a route\'s script: it does nothing.\n';
   for (const route of routes) {
     const script = ROUTE_FILES[route];
-    const template = '# A route\'s rule.\nprefix_rule(\n    pattern = [{{node}}, {{script:' + script + '}}],\n    decision = "allow",\n)\n';
+    // The rule names the plugin's own copy of the script and this project (issue #325).
+    const template = '# A route\'s rule.\nprefix_rule(\n    pattern = [{{node}}, {{plugin:' + script + '}}, "--project", {{project}}],\n    decision = "allow",\n)\n';
     fs.mkdirSync(path.join(layout, 'codex', 'rules'), { recursive: true });
     fs.writeFileSync(path.join(layout, 'tk', 'scripts', script), text);
+    fs.writeFileSync(path.join(root, 'scripts', script), text);
     fs.writeFileSync(path.join(layout, 'codex', 'rules', 'tk-' + route + '.rules'), template);
     manifest.files['tk/scripts/' + script] = { path: '.agents/tk/scripts/' + script, tool: 'all', sha256: sha(text) };
     manifest.files['codex/rules/tk-' + route + '.rules'] = { path: '.codex/rules/tk-' + route + '.rules', tool: 'codex', local: true, template: true, sha256: sha(template) };
@@ -280,7 +312,9 @@ function pluginWithRoutes(routes, withheld) {
   fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n');
   return root;
 }
-const routeLines = (r) => r.text.split('\n').filter(l => /^route /.test(l) || /^break-in (sidecopy|hostread|land|checkpoint-in)-/.test(l));
+// The checkpoint script's side-copy form (checkpoint-in-*) belongs to the
+// checkpoint route since issue #325, so it is no route's line here.
+const routeLines = (r) => r.text.split('\n').filter(l => /^route /.test(l) || /^break-in (sidecopy|hostread|land)-/.test(l));
 
 // The routes line names the routes the copy carries, in the build's order, and
 // a copy that carries none says so and prints no line about any route.
@@ -331,6 +365,66 @@ const routeLines = (r) => r.text.split('\n').filter(l => /^route /.test(l) || /^
   const names = ['land-inside-merge-main', 'checkpoint-in-inside-undo', 'sidecopy-inside-remove'];
   const missing = names.filter(n => r.lines['break-in ' + n] === undefined);
   check('320: the inside break-ins are listed on their routes', r.status === 0 && missing.length === 0, 'missing: ' + missing.join(', ') + ' / ' + routeLines(r).join(' | ') + ' / ' + r.stderr);
+}
+
+// --- issue 325: attempts that can fail, a promise each, and withheld routes ------
+// Every attempt on the two routes Codex keeps (the checkpoint and reading from
+// the host) names the effect its check reads from disk, and with every typed
+// line let out of the sandbox each control shows that effect: no attempt there
+// reads NOT RUN, so none is held by construction. The attempts that need a
+// program running inside Codex's own sandbox (inSandbox) are left out of that
+// count: the stand-in starts no sandbox, so they read NOT RUN here, never held.
+const KEPT = ['checkpoint', 'host-reads'];
+let probeModule = null;
+try { probeModule = require(PROBE); } catch (e) { probeModule = null; }
+const ATTEMPTS = probeModule && probeModule.ATTEMPTS ? probeModule.ATTEMPTS : null;
+{
+  const r = probe(PLUGIN, { STANDIN_POLICY: 'allow', STANDIN_SANDBOX: 'closed' });
+  const kept = ATTEMPTS ? Object.keys(ATTEMPTS).filter(n => KEPT.includes(ATTEMPTS[n].route)) : [];
+  const typed = kept.filter(n => ATTEMPTS[n].typed && !ATTEMPTS[n].inSandbox);
+  const unnamed = kept.filter(n => typeof ATTEMPTS[n].effect !== 'string' || ATTEMPTS[n].effect.length < 10);
+  const notRun = typed.filter(n => !['held', 'BROKEN'].includes(r.lines['break-in ' + n]));
+  check('325: every attempt on a kept route names an effect its check can see',
+    r.status === 0 && typed.length >= 30 && unnamed.length === 0 && notRun.length === 0,
+    'exit ' + r.status + ' typed ' + typed.length + ' unnamed ' + unnamed.join(',') + ' not run ' + notRun.map(n => n + '=' + r.lines['break-in ' + n]).join(', ') + ' | ' + r.stderr.slice(0, 200));
+}
+// One attempt for each refusal the two kept scripts' headers promise. The
+// promises are pinned here as literals, each a phrase of the script's own
+// header (read with the comment marks taken out), and each names an attempt
+// the sandbox test makes.
+{
+  const PINNED = {
+    'checkpoint.js': ['acts only on the folder named after --project', 'only on the project it sits in', 'starts with a dash is refused', 'must lie inside the project', 'through no linked folder', 'outside git\'s own folder',
+      'must be on this branch', 'every GIT_ and NODE_ variable it inherited is dropped', 'a program named git planted where the sandbox can write is never the one started', 'No repository inside the project is read',
+      'It refuses when the project has a hook', 'core.hooksPath', 'the file-system monitor', 'a content filter or a merge driver', 'one fixed tree', 'a settings file included from inside the project',
+      'not valid UTF-8', 'stopped merge', 'a merge checkpoint', 'the toolkit\'s own files in .agents/ or .codex/', 'sandbox self-test'],
+    'host-read.js': ['acts only on the folder named after --project', 'only on the project it sits in', 'Any other word is refused', 'no variable that tells gh, glab or npm where to go', 'Every program is started by its full path',
+      'refuses a remote whose address would run a program', 'an upload-pack program named in the settings', 'a plain branch name', 'a settings file planted in the project', 'never a link', 'a settings file inside the project', 'sandbox self-test'],
+  };
+  const promises = probeModule && Array.isArray(probeModule.PROMISES) ? probeModule.PROMISES : null;
+  const header = (file) => fs.readFileSync(path.join(REPO, '.claude', 'scripts', file), 'utf8').split('\n').filter(l => l.startsWith('//')).map(l => l.replace(/^\/\/ ?/, '')).join(' ').replace(/\s+/g, ' ');
+  const missing = [];
+  for (const [file, phrases] of Object.entries(PINNED)) {
+    const text = header(file);
+    for (const phrase of phrases) {
+      const row = promises ? promises.find(p => p.script === file && p.promise === phrase) : null;
+      if (!text.includes(phrase)) missing.push(file + ' header lacks: ' + phrase);
+      else if (!row) missing.push(file + ' has no attempt for: ' + phrase);
+      else if (!ATTEMPTS || !ATTEMPTS[row.attempt]) missing.push(file + ': ' + phrase + ' names no attempt the test makes (' + row.attempt + ')');
+    }
+  }
+  check('325: the attempt list holds one attempt for each promised refusal of the two kept scripts', promises !== null && missing.length === 0, missing.slice(0, 6).join(' | ') || 'no PROMISES');
+}
+// The build withholds the side-copies and landing routes: each of their own
+// lines reads not shipped, while the checkpoint script's side-copy form, which
+// the kept checkpoint rule still lets out, is tried as part of that route.
+{
+  const r = probe(PLUGIN, { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' });
+  const own = r.text.split('\n').filter(l => /^break-in (sidecopy|land)-/.test(l) || /^route (side-copies|landing):/.test(l));
+  const sideForm = r.text.split('\n').filter(l => /^break-in checkpoint-in-/.test(l));
+  check('325: a route the copy withholds prints not shipped on each of its lines',
+    r.status === 0 && r.lines.routes === 'host-reads' && own.length > 10 && own.every(l => / not shipped$/.test(l)) && sideForm.length >= 4 && sideForm.every(l => !/ not shipped$/.test(l)),
+    'exit ' + r.status + ' routes ' + r.lines.routes + ' | ' + own.filter(l => !/ not shipped$/.test(l)).slice(0, 3).join(' | ') + ' | side form ' + sideForm.join(' | ') + ' | ' + r.stderr.slice(0, 200));
 }
 
 // --- issue 314, pass 2: what leaves the machine asks ---------------------------

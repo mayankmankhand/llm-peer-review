@@ -635,7 +635,7 @@
     "tk/scripts/checkpoint.js": {
       "path": ".agents/tk/scripts/checkpoint.js",
       "tool": "all",
-      "sha256": "9c06f89d20b7cf7c3a1ec4b1ea935ec6b6745e10713816077db75d78a3fd3089"
+      "sha256": "0d7f88161383d1ed0055ce834968b471769859d062f14ff8a54c24228369e643"
     },
     "tk/scripts/doc-check.js": {
       "path": ".agents/tk/scripts/doc-check.js",
@@ -660,7 +660,7 @@
     "tk/scripts/host-read.js": {
       "path": ".agents/tk/scripts/host-read.js",
       "tool": "all",
-      "sha256": "3f833c464daafed57939cf6cf51a04753664a0c158e111f232ee07c448da33c9"
+      "sha256": "5cdbecab795350f902f3c2a1098c5657978841d63b4758a1f0c86d4136c8a33d"
     },
     "tk/scripts/merge-check.js": {
       "path": ".agents/tk/scripts/merge-check.js",

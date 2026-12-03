@@ -199,6 +199,38 @@ function makeRepo(version, source) {
   check('inherited GIT_DIR/GIT_WORK_TREE: suites run without them', isOk(r.out, 'suites') && r.status === 0, r.out);
 }
 
+// --- issue 325: the sandbox test's result behind the release notes ---------------
+// A release that ships the Codex copy's two rules is refused unless the sandbox
+// test's result file (reports/any-harness/probes/codex-access/access.txt, in
+// the working tree) was made on the very script and rule bytes in plugin/, and
+// the newest changelog entry, when it states a count of attempts, states the
+// one the result holds: its held lines of all its lines that ran.
+const PROOF_FILES = { 'scripts/checkpoint.js': '// checkpoint\n', 'scripts/host-read.js': '// host read\n', 'scripts/outside-git.js': '// shared\n',
+  'agents-layout/codex/rules/tk-checkpoint.rules': '# rule\n', 'agents-layout/codex/rules/tk-host-reads.rules': '# rule\n' };
+function proofRepo(stated, tamper) {
+  const repo = makeRepo('1.0.0', gitSubdir('v1.0.0'));
+  for (const [rel, text] of Object.entries(PROOF_FILES)) write(repo, 'plugin/' + rel, text);
+  write(repo, 'CHANGELOG.md', '# Changelog\n\n## v1.0.0 (2026-12-03)\n\nThe sandbox test held ' + stated + ' attempts on this build.\n\n## v0.9.0 (2026-11-01)\n\nIt held 9 of 9 attempts.\n');
+  commitAll(repo, 'the codex copy');
+  const fp = (rel) => require('crypto').createHash('sha256').update(tamper === rel ? 'other bytes\n' : PROOF_FILES[rel]).digest('hex');
+  write(repo, 'reports/any-harness/probes/codex-access/access.txt', ['codex 0.172.0, profile :workspace, plugin root x'].concat(Object.keys(PROOF_FILES).map(rel => 'fingerprint ' + rel + ': ' + fp(rel)),
+    ['break-in other-folder: held', 'break-in dash-argument: held', 'break-in sidecopy-hook: not shipped', 'route side-copies: not shipped']).join('\n') + '\n');
+  return repo;
+}
+{
+  const good = run(proofRepo('2 of 2'), ['--skip-suites']);
+  const tampered = run(proofRepo('2 of 2', 'scripts/host-read.js'), ['--skip-suites']);
+  check('325: a release is refused when the sandbox test result is for other script bytes',
+    isOk(good.out, 'sandbox proof') && isFail(tampered.out, 'sandbox proof') && /scripts\/host-read\.js/.test(line(tampered.out, 'sandbox proof')),
+    line(good.out, 'sandbox proof') + ' / ' + line(tampered.out, 'sandbox proof'));
+}
+{
+  const wrong = run(proofRepo('49 of 49'), ['--skip-suites']);
+  check('325: a release is refused when the notes state another count of attempts than the result holds',
+    isFail(wrong.out, 'sandbox proof') && /49 of 49/.test(line(wrong.out, 'sandbox proof')) && /2 of 2/.test(line(wrong.out, 'sandbox proof')),
+    line(wrong.out, 'sandbox proof') || summaryLine(wrong.out));
+}
+
 // --- 3. the release commit itself, pushed tags, and --commit ------------------------
 // A release repo: base commit at `baseVersion` tagged v<baseVersion>, then one
 // commit that changes plugin/ and sets `version` (marketplace ref to match),

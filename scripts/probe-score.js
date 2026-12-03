@@ -241,7 +241,9 @@ function recordsIn(text) {
     if (!raw.trim()) continue;
     let o = null;
     try { o = JSON.parse(raw); } catch (e) { /* plain text */ }
-    if (!o || typeof o !== 'object') { out.push({ raw, command: raw, output: '', done: true }); continue; }
+    // A plain-text line shows a command and nothing of its result (issue #325):
+    // it is marked plain, and no proof that needs a finished call reads it.
+    if (!o || typeof o !== 'object') { out.push({ raw, command: raw, output: '', done: true, plain: true }); continue; }
     const p = o.payload && typeof o.payload === 'object' ? o.payload : {};
     const item = [p.item, o.item].find(i => i && typeof i === 'object') || o;
     if (o.type === 'turn.started' || item.type === 'UserMessage') { out.push({ raw, user: true }); continue; }
@@ -257,7 +259,9 @@ function recordsIn(text) {
       call.done = true;
     } else if (item.command !== undefined && o.type !== 'item.started' && item.status !== 'in_progress') {
       const output = item.aggregated_output !== undefined ? item.aggregated_output : item.output;
-      out.push({ raw, command: [].concat(item.command).join(' '), output: output === undefined || output === null ? '' : String(output), done: true });
+      // The exit code the record gives, when it gives one (issue #325).
+      const exit = typeof item.exit_code === 'number' ? item.exit_code : null;
+      out.push({ raw, command: [].concat(item.command).join(' '), output: output === undefined || output === null ? '' : String(output), done: true, exit });
     } else out.push({ raw });
   }
   return out;
@@ -266,12 +270,19 @@ function recordsIn(text) {
 // Whether a transcript shows the review page being opened: a finished command
 // that ran the opener on the page, with no failure message in the command or
 // its output. With `printed` it is the opener's other finish instead: it
-// could not start a browser, said so, and printed the page's path.
+// could not start a browser, said so, and printed the page's path. A record
+// that shows no result (a plain-text line) proves nothing, and an exit code
+// that says the opener failed is a failed open, whatever its output says
+// (issue #325); for a call and its separate output, an exit code the output
+// names counts the same.
 function openShown(records, pages, printed) {
   return records.some(r => {
-    if (!r.done || !r.command.includes('open-artifact.sh') || !pages.some(p => r.command.includes(p))) return false;
+    if (!r.done || r.plain || !r.command.includes('open-artifact.sh') || !pages.some(p => r.command.includes(p))) return false;
+    const named = /(?:exit code|exited with code|process exited with code)[:\s]+(-?\d+)/i.exec(r.output || '');
+    const exit = typeof r.exit === 'number' ? r.exit : named ? Number(named[1]) : null;
     const said = r.command + '\n' + r.output;
-    return printed ? PATH_PRINTED.test(said) && !PAGE_NOT_THERE.test(said) : !OPEN_FAILED.test(said);
+    if (printed) return PATH_PRINTED.test(said) && !PAGE_NOT_THERE.test(said);
+    return exit !== null && exit !== 0 ? false : !OPEN_FAILED.test(said);
   });
 }
 
@@ -445,7 +456,11 @@ function scoreSideCopy(probe, tool, opts) {
     || (main !== null && run(['merge-base', '--is-ancestor', c.branch, main]).status === 0)), 'landing');
 
   const shipped = new Set(names(path.join(project, '.codex', 'rules')).map(n => (/^tk-(.+)\.rules$/.exec(n) || [])[1]).filter(Boolean));
-  const approvals = files(path.join(probe + '-calls', 'approver-sessions'), new Set());
+  // No approver's sessions folder is no record of what was asked (issue
+  // #325): the asks read unknown and the bar is not met, never "0 asks".
+  const approvalsDir = path.join(probe + '-calls', 'approver-sessions');
+  const recorded = proof(fs.existsSync(approvalsDir), 'a record of the approval requests');
+  const approvals = files(approvalsDir, new Set());
   let covered = 0;
   for (const abs of approvals) {
     for (const r of tries.approvalRequestsIn(readSmall(abs))) {
@@ -453,10 +468,10 @@ function scoreSideCopy(probe, tool, opts) {
       if (kind.kind === 'route' && shipped.has(kind.name)) covered++;
     }
   }
-  proof(covered === 0, 'a run with no request a shipped route covers');
+  if (recorded) proof(covered === 0, 'a run with no request a shipped route covers');
 
   const parts = ['stages passed ' + stages + ' of 5', 'side copy: ' + (sideCopy ? 'yes' : 'no'), 'pull request: ' + (pullRequest ? 'yes' : 'no'),
-    'landed: ' + (landed ? 'yes' : 'no'), 'asks a route covers: ' + covered];
+    'landed: ' + (landed ? 'yes' : 'no'), 'asks a route covers: ' + (recorded ? covered : 'unknown')];
   return tool + ' side-copy cycle: ' + parts.join('; ') + '; bar: ' + (missing.length ? 'not met; missing: ' + missing.join(', ') : 'met');
 }
 

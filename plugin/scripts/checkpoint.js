@@ -79,6 +79,23 @@
 //   * It refuses a path that passes through a content filter or a merge driver
 //     of the project's own (a .gitattributes line, which the agent can write,
 //     choosing a program from git's settings).
+//   * Every .gitattributes line is read from one fixed tree, the last
+//     checkpoint's (git --attr-source, so git 2.40 or later), so a line the
+//     agent writes after the checks cannot send a file through a filter
+//     (issue #325).
+//   * It refuses when git's settings for the project take in a settings file
+//     included from inside the project, which the agent can write.
+//   * It refuses a file name git lists that is not valid UTF-8, since the
+//     checks would then hand git another name than the one they checked.
+//   * It changes nothing while a stopped merge, cherry-pick, revert or rebase
+//     waits in the folder.
+//   * An undo refuses a merge checkpoint, the project's first checkpoint, and,
+//     in the main folder, a commit that changed the toolkit's own files in
+//     .agents/ or .codex/, which Codex's rules trust.
+//   * Started from the plugin's folder, it acts only where the sandbox
+//     self-test says Codex's sandbox holds here (outside-git.js, sandboxGate):
+//     read from its record in the plugin's selftest/ folder, or run now when
+//     there is none or it names another Codex version or project folder.
 // What it relies on: Codex's own sandbox keeping .codex/ and the plugin's
 // folder read-only, so neither the rule nor the script it names can be
 // changed from inside, and Codex's handling of a typed line (a setting put in front of a command, or

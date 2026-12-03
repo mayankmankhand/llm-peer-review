@@ -59,6 +59,8 @@
 //     there is none, so a branch this machine has never moves (issue #325).
 //   * A read or a fetch refuses while git's settings include a settings file
 //     inside the project, which an agent inside the sandbox can write (#325).
+//   * Started from the plugin's folder, it acts only where the sandbox
+//     self-test says Codex's sandbox holds here, as the checkpoint script does.
 //   * audit never runs npm in the project. It copies package.json and the lock
 //     file, each a plain file of this project and never a link, into a fresh
 //     folder under the user's home folder, where the sandbox cannot write, and

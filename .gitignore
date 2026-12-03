@@ -20,6 +20,10 @@ npm-debug.log*
 /tmp/
 /_tmp/
 
+# The Codex sandbox self-test's records (issue #325): setup writes them into
+# the plugin folder it works from, and a practice run works from plugin/.
+/plugin/selftest/
+
 # Plan files (local working docs, stored in plans/)
 plans/PLAN-*.md
 plans/PLAN-*.html

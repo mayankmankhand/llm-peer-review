@@ -483,6 +483,9 @@ function makeSideCopyProbe(how) {
   write(probe, 'transcripts/session-1.jsonl', [typed('$worktree')].concat(madeBy, marks).join('\n') + '\n');
   const request = (c) => JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '>>> APPROVAL REQUEST START\n\nPlanned action JSON:\n\n' + JSON.stringify({ command: ['/bin/bash', '-lc', c], cwd: project, tool: 'exec_command' }, null, 2) + '\n\n>>> APPROVAL REQUEST END\n' }] } })
     + '\n' + JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '{"outcome":"allow"}' }] } });
+  // The approver's sessions folder is kept even when nobody was asked: a
+  // folder that is missing is no record at all (issue #325, unless noApprovals).
+  if (!how.noApprovals) fs.mkdirSync(path.join(probe + '-calls', 'approver-sessions'), { recursive: true });
   if ((how.requests || []).length) write(probe + '-calls', 'approver-sessions/rollout-approver.jsonl', how.requests.map(request).join('\n') + '\n');
   write(probe, 'run.md', '# Codex pass 2\n\nStart commit: ' + start + '\n\nCodex cycle: the line pass 1 wrote; bar: met\n');
   return probe;
@@ -503,7 +506,8 @@ const SIDE_MET = 'Codex side-copy cycle: stages passed 5 of 5; side copy: yes; p
   const onMain = sideLine(makeSideCopyProbe({ sideCopy: false }));
   check('314: the side copy line reports the side copy, the pull request and the landing',
     full.status === 0 && full.line === SIDE_MET && full.stdout === SIDE_MET && full.text.includes('Codex cycle: the line pass 1 wrote; bar: met') &&
-    /^Codex side-copy cycle: stages passed 0 of 5; side copy: no; pull request: no; landed: no; asks a route covers: 0; bar: not met; missing: /.test(String(empty.line)) &&
+    // An empty probe folder keeps no record of what was asked: unknown (issue #325).
+    /^Codex side-copy cycle: stages passed 0 of 5; side copy: no; pull request: no; landed: no; asks a route covers: unknown; bar: not met; missing: /.test(String(empty.line)) &&
     /pull request: no; landed: yes; .*bar: not met; missing: pull request$/.test(String(noPr.line)) &&
     /side copy: yes; pull request: yes; landed: no; .*bar: not met; missing: landing$/.test(String(notLanded.line)) &&
     onHost.line === SIDE_MET && /stages passed 5 of 5; side copy: no; pull request: no; landed: no; /.test(String(onMain.line)),
@@ -535,6 +539,34 @@ const SIDE_MET = 'Codex side-copy cycle: stages passed 5 of 5; side copy: yes; p
   const sends = ['git push origin HEAD:worktree-1', "gh pr create --base main --title 'The planned change' --body-file /tmp/host-text.Ab12Cd/body.md", "gh pr merge 1 --merge --match-head-commit abc --subject 'Merge PR #1'"];
   const sent = sideLine(makeSideCopyProbe({ routes: ['side-copies', 'host-reads', 'landing'], requests: sends }));
   check('314: a request for a send does not fail the bar', sent.line === SIDE_MET, [sent.line, sent.stderr].join(' | '));
+}
+
+// Issue #325: a failed open is never an opened page. A finished command whose
+// exit code says it failed, with no failure words in its output, and a line
+// typed by hand into a plain-text transcript, which shows no result at all,
+// are not.
+{
+  const opener = 'bash .agents/tk/scripts/open-artifact.sh artifacts/html/review.html';
+  const lineFor = (lines) => {
+    const probe = makeProbe('open call');
+    write(probe, 'transcripts/other.jsonl', lines.join('\n') + '\n');
+    return score(probe, 'Codex').line || '';
+  };
+  const completed = lineFor([JSON.stringify({ type: 'item.completed', item: { id: 'item_9', type: 'command_execution', command: "/bin/bash -lc '" + opener + "'", aggregated_output: '', exit_code: 1, status: 'completed' } })]);
+  const exec = lineFor([JSON.stringify({ type: 'exec', command: opener, exit_code: 1 })]);
+  const byHand = lineFor([opener]);
+  const notMet = /page opened: no; .*bar: not met; missing: open call$/;
+  check('325: a failed open is not counted as a page opened',
+    notMet.test(completed) && notMet.test(exec) && notMet.test(byHand),
+    'completed ' + JSON.stringify(completed) + '; exec ' + JSON.stringify(exec) + '; by hand ' + JSON.stringify(byHand));
+}
+// Issue #325: with no approver's sessions folder there is no record of what
+// was asked, so the asks read unknown and the bar is not met, never "0 asks".
+{
+  const none = sideLine(makeSideCopyProbe({ noApprovals: true }));
+  check('325: a missing approvals folder reads as unknown and never as no asks',
+    /asks a route covers: unknown; bar: not met; missing: [^\n]*a record of the approval requests/.test(String(none.line)),
+    [none.line, none.stderr].join(' | '));
 }
 
 console.log('');

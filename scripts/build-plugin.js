@@ -979,12 +979,15 @@ function writeTree(outDir, files) {
 
 // The output tree is walked WITHOUT the source allowlist filter: the seed
 // legitimately carries a settings.local.json copy, and a stale file of any
-// name in plugin/ must be reported, not skipped.
+// name in plugin/ must be reported, not skipped. The one folder left out is
+// selftest/ at the top: the Codex sandbox self-test's records (issue #325),
+// which setup writes into the plugin folder a rule names, never the build.
 function walkAll(dir, rel, out) {
   if (!fs.existsSync(dir)) return out;
   for (const name of fs.readdirSync(dir).sort()) {
     const abs = path.join(dir, name);
     const r = rel ? rel + '/' + name : name;
+    if (r === 'selftest') continue;
     if (fs.statSync(abs).isDirectory()) walkAll(abs, r, out); else out.push({ rel: r, abs });
   }
   return out;
