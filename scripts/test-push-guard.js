@@ -583,6 +583,27 @@ console.log('\n812. push shapes the guard could not see (issue 325)');
   check('812: a push through the PowerShell or Monitor tool is checked',
     mon.decision === 'deny' && ps.decision === 'deny' && /shell tool/.test(ps.reason) && monQuiet.decision === 'none',
     show(mon) + ' / ' + show(ps) + ' / ' + show(monQuiet));
+
+  // Review of issue 325: three more shapes the guard missed.
+  // A quoted push word or program name in PowerShell runs all the same.
+  const psCases = ['git "push" origin main', "& 'git' push origin main", "& 'git.exe' 'push'", 'g`it push origin main', 'glab mr create -fy', "gh repo create my/app '--push'"];
+  const psRuns = psCases.map(function (c) { return runHook(toolCall('PowerShell', c)); });
+  const psQuiet = ['git status', 'git commit -m "update the push guard"', 'Get-ChildItem'].map(function (c) { return runHook(toolCall('PowerShell', c)); });
+  check('325 review: a PowerShell push with a quoted word or a clustered switch is refused',
+    psRuns.every(function (r) { return r.decision === 'deny'; }) && psQuiet.every(function (r) { return r.decision === 'none'; }),
+    psCases.map(function (c, i) { return c + ' -> ' + psRuns[i].decision; }).join(' | ') + ' / quiet: ' + psQuiet.map(function (r) { return r.decision; }).join(','));
+  // glab reads -fy as --fill --yes, and --fill=true as --fill.
+  const clustered = ['glab mr create -fy', 'glab mr create -yf', 'glab mr create --fill=true', 'glab mr create -y -f'];
+  const clusterOk = ['glab mr create -t fix -y', 'glab mr create -tfoo -y', 'glab mr create --fill=false --title x'];
+  check('325 review: glab mr create with fill in a short switch cluster is refused',
+    clustered.every(function (c) { return denied(c, /git push/); }) && clusterOk.every(passes), report(clustered.concat(clusterOk)));
+  // git difftool runs its -x command once per file; git filter-branch runs its
+  // filters once per commit.
+  const more = ["git difftool -x 'git push origin main' HEAD~1", "git difftool --extcmd='git push' HEAD~1", 'git difftool --extcmd "git push" HEAD~1',
+    "git filter-branch --tree-filter 'git push origin main' HEAD", "git filter-branch --msg-filter 'git push; cat' HEAD"];
+  const moreOk = ["git difftool -x 'diff -u' HEAD~1", "git filter-branch --tree-filter 'rm -f secret.txt' HEAD", 'git difftool --tool-help'];
+  check('325 review: git difftool and filter-branch with a push in them are refused',
+    more.every(function (c) { return denied(c); }) && moreOk.every(passes), report(more.concat(moreOk)));
 })();
 
 console.log('');

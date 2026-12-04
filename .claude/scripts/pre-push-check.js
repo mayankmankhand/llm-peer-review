@@ -116,9 +116,10 @@ const NEVER_PUSH_PATHS = [".claude/settings.local.json"];
 // Every .env.<name> (issue 325, ledger F4: .env.production and
 // .env.development.local were pushed), except a name ending in .example,
 // .sample or .template (.env.example, .env.local.example), which a project
-// shares on purpose.
+// shares on purpose, and since the review of issue 325 .dist, .defaults (a
+// template and its defaults) and .vault (dotenv-vault's encrypted copy).
 const ENV_VARIANT = /^\.env\.[^/]+$/;
-const ENV_SHARED = /\.(?:example|sample|template)$/;
+const ENV_SHARED = /\.(?:example|sample|template|dist|defaults|vault)$/;
 const NEVER_PUSH_BASENAMES = [
   ".env", ".env.local",
   "correction-ledger.jsonl", "correction-heartbeat.jsonl",
@@ -424,12 +425,17 @@ const PATTERNS = [
   },
   // A secret written without quotes (issue 325, ledger F4), read only in
   // env-style files, where KEY=value is how a secret is written: .env files,
-  // .ini, .properties, .cfg, .conf and shell files. The name must hold a secret
-  // word, and the value needs a digit (the netrc rule's test for a real value),
-  // is not a variable ($X) and is not a "your-..." placeholder.
+  // .ini, .properties, .cfg, .conf and shell files, and since the review of
+  // issue 325 YAML files (key: value, or - KEY=value in a compose list) and
+  // .npmrc. The name must hold a secret word, and the value needs a digit (the
+  // netrc rule's test for a real value), is not a variable ($X) and is not a
+  // "your-..." placeholder. A name that ends in Name, Ref, Path, File, Id, Dir
+  // or Url points at a secret rather than holding one (secretName:
+  // tls-secret-2024, DB_PASSWORD_FILE=/run/secrets/db2), so it is skipped.
   {
     name: "unquoted-secret",
-    re: /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*?(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)[A-Za-z0-9_]*\s*[=:]\s*)(?!["'$])(?!(?:[a-z]+[-_])*your(?:[-_][a-z]+)*(?:\s|$))(?=[^\s#;]*\d)([^\s#;"']{8,})/i,
+    skipMatch: (line, m) => /(?:name|ref|path|file|id|dir|url)\s*[=:]\s*$/i.test(m[1]),
+    re: /^\s*(?:-\s+)?(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*?(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)[A-Za-z0-9_]*\s*[=:]\s*)(?!["'$])(?!(?:[a-z]+[-_])*your(?:[-_][a-z]+)*(?:\s|$))(?=[^\s#;]*\d)([^\s#;"']{8,})/i,
     onlyFile: (file) => ENV_STYLE_FILE.test(file),
     hide: (m) => [m.index + m[0].length - m[2].length, m.index + m[0].length],
   },
@@ -441,7 +447,7 @@ const PATTERNS = [
 // leave a second secret on the same line readable in the report. Each twin
 // carries its pattern's hide rule, if it has one.
 // The files the unquoted-secret pattern reads.
-const ENV_STYLE_FILE = /(?:^|\/)\.env(?:\.[^/]+)?$|\.(?:ini|properties|cfg|conf|env|sh|bash|zsh)$|(?:^|\/)\.(?:bashrc|zshrc|profile|bash_profile)$/;
+const ENV_STYLE_FILE = /(?:^|\/)\.env(?:\.[^/]+)?$|\.(?:ini|properties|cfg|conf|env|sh|bash|zsh|yml|yaml)$|(?:^|\/)\.(?:bashrc|zshrc|profile|bash_profile|npmrc)$/;
 
 // Whether a pattern hits a text, through its skipMatch when it has one: each
 // match is judged on its own, so a skipped one does not hide a later one.
@@ -891,8 +897,9 @@ function refLineDestinations(remote, head) {
 }
 
 // The commits the destination's branches and tags point at, from git
-// ls-remote, or null when it cannot be read. GIT_TERMINAL_PROMPT=0 keeps a
-// remote that wants a password from waiting on a terminal.
+// ls-remote, as { all, heads } (heads: the branch tips alone), or null when
+// it cannot be read. GIT_TERMINAL_PROMPT=0 keeps a remote that wants a
+// password from waiting on a terminal.
 function destinationCommits(remote) {
   const r = spawnSync("git", ["-c", "core.quotePath=false", "ls-remote", "--heads", "--tags", remote], {
     encoding: "utf8",
@@ -902,7 +909,11 @@ function destinationCommits(remote) {
     env: Object.assign({}, process.env, { GIT_TERMINAL_PROMPT: "0" }),
   });
   if (r.error || r.status !== 0) return null;
-  return [...new Set(r.stdout.split("\n").map((l) => l.split("\t")[0]).filter((s) => OBJECT_ID.test(s)))];
+  const rows = r.stdout.split("\n").map((l) => l.split("\t")).filter((x) => OBJECT_ID.test(x[0]));
+  return {
+    all: [...new Set(rows.map((x) => x[0]))],
+    heads: [...new Set(rows.filter((x) => /^refs\/heads\//.test(x[1] || "")).map((x) => x[0]))],
+  };
 }
 
 // Whether the destination holds a commit: one of its refs is that commit, or
@@ -952,7 +963,16 @@ function outgoingCommits(argv) {
       if (held === null) {
         d.note = "the destination could not be read (git ls-remote " + remoteName + " failed), so full history";
         d.base = null;
-      } else if (!destinationHolds(d.base, held)) {
+      } else if (!destinationHolds(d.base, held.all)) {
+        // A branch tip this clone has not fetched may well hold the base: the
+        // destination moved ahead since the last fetch (review of issue 325).
+        // Whether it holds the base cannot be worked out without it, and a
+        // full-history scan would report what was pushed long ago, so this
+        // asks for a fetch, as a pushed branch that moved ahead already does.
+        const unknown = held.heads.filter((c) => commitOf(c) === null);
+        if (unknown.length) {
+          fail(remoteName + " has " + (unknown.length === 1 ? "a branch at " + unknown[0].slice(0, 12) + ", a commit" : unknown.length + " branches at commits") + " this clone does not have, so whether it holds base " + d.base.slice(0, 7) + " cannot be worked out. Fetch first (git fetch " + remoteName + "), then push again.");
+        }
         d.note = "the destination does not hold base " + d.base.slice(0, 7) + " - full history";
         d.base = null;
       }

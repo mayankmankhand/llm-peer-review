@@ -1550,6 +1550,69 @@ function settingsMergeTests() {
 
 // --- 812. the destination, the missing secret shapes, the joined string (issue 325)
 // Every fixture is built from pieces, so this file never trips the scanner it tests.
+// The review of issue 325's work: YAML and npm config files hold unquoted
+// secrets too, three more env names are shared on purpose, and a destination
+// whose branches moved ahead since the last fetch asks for a fetch instead of
+// scanning the whole history.
+function review325Tests() {
+  console.log('\nreview of issue 325: YAML secrets, shared env names, a destination that moved ahead');
+  const fresh = function (label) {
+    const s = remoteRepo(label);
+    commitFile(s, 'README.md', 'seed\n', 'init');
+    s.g(['push', '-q', '-u', 'origin', 'main']);
+    return s;
+  };
+
+  let sb = fresh('r325-yaml');
+  try {
+    commitFile(sb, 'deploy/compose.yml', 'services:\n  db:\n    environment:\n      DB_PASS' + 'WORD: ' + 'hunter22' + 'horse\n', 'compose');
+    commitFile(sb, 'k8s/values.yaml', 'api_to' + 'ken: ' + 'abc123' + 'def456\n', 'values');
+    commitFile(sb, '.npmrc', '_auth' + 'Token=' + 'abc123' + 'def456ghi\n', 'npmrc');
+    commitFile(sb, '.github/workflows/ci.yml', 'env:\n  GH_TO' + 'KEN: ${{ secrets.GH_TOKEN }}\n', 'workflow');
+    commitFile(sb, 'k8s/ingress.yaml', 'tls:\n  - secret' + 'Name: tls-secret-2024\n', 'ingress');
+    commitFile(sb, 'deploy/db.env', 'DB_PASS' + 'WORD_FILE=/run/secrets/db2\n', 'secret file path');
+    const r = runWith(sb.repo, ['origin', 'main']);
+    check('325 review: an unquoted secret in a YAML or npm config file is a hit',
+      r.status === 1 && hitOn(r.stdout, 'unquoted-secret', 'deploy/compose.yml', 4) && hitOn(r.stdout, 'unquoted-secret', 'k8s/values.yaml', 1)
+        && hitOn(r.stdout, 'unquoted-secret', '.npmrc', 1)
+        && r.stdout.indexOf('ci.yml') === -1 && r.stdout.indexOf('ingress.yaml') === -1 && r.stdout.indexOf('db.env') === -1,
+      show(r));
+  } finally { cleanup(sb); }
+
+  sb = fresh('r325-shared-env');
+  try {
+    commitFile(sb, '.env.vault', 'DOTENV_VAULT_DEVELOPMENT="encrypted"\n', 'vault');
+    commitFile(sb, '.env.dist', 'MODE=\n', 'dist');
+    commitFile(sb, '.env.defaults', 'MODE=dev\n', 'defaults');
+    commitFile(sb, '.env.staging', 'MODE=staging\n', 'staging');
+    const r = runWith(sb.repo, ['origin', 'main']);
+    check('325 review: vault, dist and defaults env files are shared, other env files are not',
+      r.status === 1 && /\.env\.staging @ [0-9a-f]{7}/.test(r.stdout)
+        && r.stdout.indexOf('.env.vault') === -1 && r.stdout.indexOf('.env.dist') === -1 && r.stdout.indexOf('.env.defaults') === -1,
+      show(r));
+  } finally { cleanup(sb); }
+
+  sb = fresh('r325-ahead');
+  try {
+    const other = path.join(sb.root, 'other');
+    execFileSync('git', ['clone', '-q', '-b', 'main', sb.bare, other], { stdio: ['ignore', 'pipe', 'ignore'] });
+    fs.writeFileSync(path.join(other, 'b.txt'), 'from the other machine\n');
+    const og = (args) => execFileSync('git', ['-C', other, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid'].concat(args), { stdio: ['ignore', 'pipe', 'ignore'] });
+    og(['add', 'b.txt']);
+    og(['commit', '-qm', 'ahead']);
+    og(['push', '-q', '--no-verify', 'origin', 'HEAD:main']);
+    sb.g(['checkout', '-q', '-b', 'feature']);
+    commitFile(sb, 'src/a.js', 'console.log(1);\n', 'feature work');
+    const before = runWith(sb.repo, ['origin', 'feature']);
+    sb.g(['fetch', '-q', 'origin']);
+    const after = runWith(sb.repo, ['origin', 'feature']);
+    check('325 review: a destination that moved ahead since the last fetch asks for a fetch, not a full-history scan',
+      before.status === 2 && /Fetch first \(git fetch origin\)/.test(before.stderr)
+        && after.status === 0 && after.stderr.indexOf('full history') === -1,
+      show(before) + ' / ' + show(after));
+  } finally { cleanup(sb); }
+}
+
 function issue812Tests() {
   console.log('\n812. the destination, the missing secret shapes and the joined string (issue 325)');
 
@@ -1671,6 +1734,7 @@ byteContainerTests();
 forcedBinaryTests();
 settingsMergeTests();
 issue812Tests();
+review325Tests();
 
 console.log('');
 if (failures.length === 0) {

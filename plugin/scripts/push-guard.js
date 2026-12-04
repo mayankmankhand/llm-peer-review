@@ -430,6 +430,19 @@ function runnerOf(words, g) {
 // for the guard to read. Text that only names them (echo, a quoted body) is
 // not a run of them.
 const HOST_PUSH_HINT = 'Create it without --push or --fill, then send the branch with git push, which the guard scans.';
+// glab reads a cluster of short switches letter by letter (-fy is --fill
+// --yes) until a letter that takes a value, which takes the rest of the word
+// (-tfoo is the title foo), and --fill=true as --fill (review of issue 325).
+const GLAB_VALUE_SHORTS = 'abdilmstRH';
+function glabFills(w) {
+  if (w === '--fill' || (/^--fill=/.test(w) && w !== '--fill=false')) return true;
+  if (!/^-[A-Za-z]+$/.test(w)) return false;
+  for (const ch of w.slice(1)) {
+    if (ch === 'f') return true;
+    if (GLAB_VALUE_SHORTS.indexOf(ch) !== -1) return false;
+  }
+  return false;
+}
 function hostPush(words) {
   for (let k = 0; k + 2 < words.length; k++) {
     const name = base(words[k]);
@@ -440,7 +453,7 @@ function hostPush(words) {
     if (name === 'gh' && words[k + 1] === 'repo' && words[k + 2] === 'create' && rest.some(pushes)) {
       return deny('host-push', 'gh repo create --push sends the branch itself, past the scan', HOST_PUSH_HINT);
     }
-    if (name === 'glab' && words[k + 1] === 'mr' && words[k + 2] === 'create' && rest.some((w) => pushes(w) || w === '--fill' || w === '-f')) {
+    if (name === 'glab' && words[k + 1] === 'mr' && words[k + 2] === 'create' && rest.some((w) => pushes(w) || glabFills(w))) {
       return deny('host-push', 'glab mr create --fill or --push sends the branch itself, past the scan', HOST_PUSH_HINT);
     }
   }
@@ -449,10 +462,25 @@ function hostPush(words) {
 
 // A git command that runs other commands, or pushes on its own (issue 325,
 // ledger F2): git submodule foreach, git rebase --exec (-x) and git bisect
-// run start the command they are given, and git subtree push sends a split
+// run start the command they are given, git difftool -x (--extcmd) runs its
+// command for each changed file and git filter-branch runs its filters for
+// each commit (review of issue 325), and git subtree push sends a split
 // branch to a remote. A push inside any of them is refused, read the way a
 // shell's -c script is.
 const RUNS_PUSH_HINT = 'Run the push as its own command, git push, which the guard scans.';
+const FILTER_BRANCH_FILTERS = ['--env-filter', '--tree-filter', '--index-filter', '--parent-filter', '--msg-filter', '--commit-filter', '--tag-name-filter'];
+// The script an option hands to git: `<flag> <script>`, `<long>=<script>`, or
+// for a short flag the rest of its word (-x'git push').
+function optionScripts(rest, longs, short) {
+  const out = [];
+  for (let i = 0; i < rest.length; i++) {
+    const w = rest[i];
+    if (longs.indexOf(w) !== -1 || w === short) out.push(rest[i + 1] || '');
+    else if (longs.some((l) => w.startsWith(l + '='))) out.push(w.slice(w.indexOf('=') + 1));
+    else if (short && w.startsWith(short) && w.length > short.length && !w.startsWith('--')) out.push(w.slice(short.length));
+  }
+  return out;
+}
 function innerPush(sub, rest, level) {
   const runsPush = (script) => level >= MAX_DEPTH ? namesGitPush(shellText(script)) : classify(script, level + 1).decision !== 'none';
   if (sub === 'subtree' && rest[0] === 'push') {
@@ -462,15 +490,14 @@ function innerPush(sub, rest, level) {
     const script = rest.slice(rest.indexOf('foreach') + 1).filter((w) => w !== '--recursive' && w !== '-q' && w !== '--quiet').join(' ');
     if (runsPush(script)) return deny('runs-push', 'git submodule foreach runs a push in each submodule, where the guard cannot check it', RUNS_PUSH_HINT);
   }
-  if (sub === 'rebase') {
-    for (let i = 0; i < rest.length; i++) {
-      const w = rest[i];
-      let script = null;
-      if (w === '--exec' || w === '-x') script = rest[i + 1] || '';
-      else if (w.startsWith('--exec=')) script = w.slice(7);
-      else if (/^-x./.test(w)) script = w.slice(2);
-      if (script !== null && runsPush(script)) return deny('runs-push', 'git rebase --exec runs a push after each commit, where the guard cannot check it', RUNS_PUSH_HINT);
-    }
+  if (sub === 'rebase' && optionScripts(rest, ['--exec'], '-x').some(runsPush)) {
+    return deny('runs-push', 'git rebase --exec runs a push after each commit, where the guard cannot check it', RUNS_PUSH_HINT);
+  }
+  if (sub === 'difftool' && optionScripts(rest, ['--extcmd'], '-x').some(runsPush)) {
+    return deny('runs-push', 'git difftool -x runs a push for each changed file, where the guard cannot check it', RUNS_PUSH_HINT);
+  }
+  if (sub === 'filter-branch' && optionScripts(rest, FILTER_BRANCH_FILTERS, null).some(runsPush)) {
+    return deny('runs-push', 'git filter-branch runs a push in a filter for each commit, where the guard cannot check it', RUNS_PUSH_HINT);
   }
   if (sub === 'bisect' && rest[0] === 'run' && runsPush(rest.slice(1).join(' '))) {
     return deny('runs-push', 'git bisect run runs a push at each step, where the guard cannot check it', RUNS_PUSH_HINT);
@@ -859,8 +886,11 @@ function respond(call, command) {
 }
 
 // A push in a PowerShell command: git, any options, then push; or a host
-// command that pushes on its own.
-const POWERSHELL_PUSH = /\bgit(?:\.exe)?(?:\s+-\S+(?:\s+\S+)?)*\s+push\b|\bgh(?:\.exe)?\s+repo\s+create\b[^\n]*--push|\bglab(?:\.exe)?\s+mr\s+create\b[^\n]*(?:--fill|--push|\s-f\b)/i;
+// command that pushes on its own. It is read with every quote and backtick
+// taken out, since PowerShell runs & 'git' "push" and g`it push all the same
+// (review of issue 325), and a glab short switch cluster holding f is --fill.
+const POWERSHELL_PUSH = /\bgit(?:\.exe)?(?:\s+-\S+(?:\s+\S+)?)*\s+push\b|\bgh(?:\.exe)?\s+repo\s+create\b[^\n]*--push\b(?!=false)|\bglab(?:\.exe)?\s+mr\s+create\b[^\n]*(?:--fill\b(?!=false)|--push\b(?!=false)|\s-[A-Za-z]*f)/i;
+const powershellPush = (command) => POWERSHELL_PUSH.test(command.replace(/[`'"]/g, ''));
 
 // The hook's entry: read the call, print the answer. A failure is judged by
 // the command once it is known, by the raw input before that.
@@ -888,7 +918,7 @@ function main() {
       result = respond(call, command);
     } else if (call.tool_name === 'PowerShell' && typeof command === 'string') {
       judged = command;
-      if (POWERSHELL_PUSH.test(command)) {
+      if (powershellPush(command)) {
         result = answer('deny', denyReason('it runs in the PowerShell tool, whose commands the guard does not read', 'Push from the shell tool instead, where the guard reads the push and scans it.'));
       }
     }

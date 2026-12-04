@@ -2870,6 +2870,57 @@ section('812c. npm audit in its reading form, the receipt that confirms a packag
   check('812: npm audit runs only in its reading form', bad.length === 0, bad.join(' | '));
 });
 
+// The review of issue 325's work found three more ways a test runner check
+// could write a file or start another program: Go reads --name and -test.name
+// as -name, three runners have writing flags the lists never named, and tsc
+// reads a false after --noEmit (and any option name in any case).
+section('325 review. the test runners refuse the other spellings of their writing flags', function () {
+  const { guardCheck } = require(SCRIPT);
+  write('f.txt', 'hello\n');
+  const judge = (pairs) => {
+    const bad = [];
+    for (const [c, re] of pairs) {
+      const got = guardCheck(c, proj);
+      if (re === null ? got !== null : !(typeof got === 'string' && re.test(got))) bad.push(c + ' -> ' + got);
+    }
+    return bad;
+  };
+  const W = /writes a file|runs another program/;
+  const goBad = judge([
+    ['go test --toolexec=f.txt ./...', W],
+    ['go vet --vettool=f.txt ./...', W],
+    ['go test --exec f.txt ./...', W],
+    ['go test -test.coverprofile=f.txt ./...', W],
+    ['go test --test.outputdir=f.txt ./...', W],
+    ['go test --run=TestX ./...', null],
+    ['go test -test.run TestX ./...', null],
+    ['go test -v ./...', null],
+  ]);
+  check('325 review: go reads a double-dash or test-prefixed writing flag as the plain one', goBad.length === 0, goBad.join(' | '));
+  const otherBad = judge([
+    ['pytest --log-file=f.txt', W],
+    ['python3 -m pytest --debug', W],
+    ['npx vitest run --outputFile.json=f.txt', W],
+    ['npx jest --outputFile.json=f.txt', W],
+    ['bun test --reporter-outfile=f.txt', W],
+    ['bun test --coverage-dir=f.txt', W],
+    ['pytest --log-level=INFO f.txt', null],
+    ['bun test', null],
+  ]);
+  check('325 review: pytest, vitest and bun refuse their other writing flags', otherBad.length === 0, otherBad.join(' | '));
+  const tscBad = judge([
+    ['npx tsc --noEmit false', /writes a file/],
+    ['npx tsc --noEmit=false', /writes a file/],
+    ['npx tsc --noemit --outdir f.txt', W],
+    ['npx tsc --noEmit --OUTFILE f.txt', W],
+    ['npx tsc --noEmit', null],
+    ['npx tsc --noemit', null],
+    ['npx tsc --noEmit true', null],
+    ['npx tsc --noEmit -p f.txt', null],
+  ]);
+  check('325 review: tsc refuses a switched-off noEmit and writing flags in any case', tscBad.length === 0, tscBad.join(' | '));
+});
+
 console.log('');
 if (failures.length === 0) { console.log(passed + ' checks passed.\n'); process.exit(0); }
 console.log(failures.length + ' FAILED, ' + passed + ' passed:');

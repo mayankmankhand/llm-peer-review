@@ -863,7 +863,9 @@ function runnerWritingFlag(runner, args, names, attached) {
   for (const a of args) {
     if (a === '--') break;
     const opt = a.split('=')[0];
-    let hit = names.indexOf(opt) !== -1;
+    // A dotted name is the same flag for one reporter (vitest and jest take
+    // --outputFile.json=<file>), so it counts as the flag itself.
+    let hit = names.some((n) => opt === n || (n.startsWith('--') && opt.startsWith(n + '.')));
     if (!hit && attached) hit = attached.some((s) => a.startsWith(s) && a.length > s.length && !a.startsWith('--'));
     if (hit) return 'refused: ' + runner + " argument '" + a + "' writes a file or runs another program";
   }
@@ -876,19 +878,38 @@ const MOCHA_WRITES = ['--reporter-option', '--reporter-options', '-O'];
 const AVA_WRITES = ['-u', '--update-snapshots'];
 const TAP_WRITES = ['-o', '--output-file', '--output-dir'];
 const PLAYWRIGHT_WRITES = ['--output', '-u', '--update-snapshots'];
-const TSC_WRITES = ['-b', '--build', '--outDir', '--outFile', '--declarationDir', '--generateTrace', '--init', '-w', '--watch', '--tsBuildInfoFile'];
+const TSC_WRITES = ['-b', '--build', '--outdir', '--outfile', '--declarationdir', '--generatetrace', '--init', '-w', '--watch', '--tsbuildinfofile'];
+// tsc reads every option name in any case, and a true or false word after a
+// yes-no option as its value, so --noemit counts and --noEmit false switches
+// writing back on (review of issue 325). The names compare in lower case.
+function tscRule(rest) {
+  const low = rest.map((a) => (a.startsWith('-') ? a.toLowerCase() : a));
+  const at = [];
+  low.forEach((a, i) => { if (a === '--noemit') at.push(i); });
+  if (!at.length) return 'refused: tsc without --noEmit writes a file for each source file';
+  if (at.some((i) => /^false$/i.test(low[i + 1] || ''))) return 'refused: tsc with --noEmit false writes a file for each source file';
+  return runnerWritingFlag('tsc', low, TSC_WRITES);
+}
 // pytest: -p loads a plugin of the caller's choosing (but -p no:<name> only
 // turns one off, which checks use), -c and -o swap its settings, and
 // --pastebin sends the results to a web service.
-const PYTEST_WRITES = ['--basetemp', '-p', '--junitxml', '--junit-xml', '--resultlog', '--result-log', '--pastebin', '-c', '--config-file', '-o', '--override-ini'];
+// --log-file and --debug write a log of the caller's choosing.
+const PYTEST_WRITES = ['--basetemp', '-p', '--junitxml', '--junit-xml', '--resultlog', '--result-log', '--pastebin', '-c', '--config-file', '-o', '--override-ini', '--log-file', '--debug'];
 function pytestArgs(args) {
   const rest = args.filter((a, i) => !(a === '-p' && /^no:/.test(args[i + 1] || '')) && !(args[i - 1] === '-p' && /^no:/.test(a)) && !/^-pno:/.test(a));
   return runnerWritingFlag('pytest', rest, PYTEST_WRITES, ['-p', '-c', '-o']);
 }
 const GO_WRITES = ['-o', '-c', '-exec', '-toolexec', '-vettool', '-coverprofile', '-cpuprofile', '-memprofile', '-blockprofile',
-  '-mutexprofile', '-trace', '-outputdir', '--o', '--exec', '--coverprofile', '--outputdir'];
+  '-mutexprofile', '-trace', '-outputdir'];
+// Go's flag reader takes --name the same as -name, and go test also takes each
+// test flag as -test.name, so every spelling is read as the plain -name before
+// the list is checked (review of issue 325).
+function goFlag(a) {
+  if (a === '--' || !a.startsWith('-')) return a;
+  return '-' + a.replace(/^--?/, '').replace(/^test\./, '');
+}
 const CARGO_WRITES = ['--fix', '--target-dir', '--config', '--allow-dirty', '--allow-staged'];
-const BUN_WRITES = ['-u', '--update-snapshots'];
+const BUN_WRITES = ['-u', '--update-snapshots', '--reporter-outfile', '--coverage-dir'];
 const DOTNET_WRITES = ['-o', '--output', '--results-directory', '--diag', '-d'];
 const RSPEC_WRITES = ['-o', '--out'];
 // npx downloads and runs any package by name, so only the named runners, each
@@ -910,9 +931,7 @@ function npxRule(args) {
     case 'playwright':
       if (rest[0] !== 'test') return "refused: playwright only as 'npx playwright test' (install downloads browsers, and its other commands start another program)";
       return runnerWritingFlag('playwright', rest.slice(1), PLAYWRIGHT_WRITES);
-    case 'tsc':
-      if (rest.indexOf('--noEmit') === -1) return 'refused: tsc without --noEmit writes a file for each source file';
-      return runnerWritingFlag('tsc', rest, TSC_WRITES);
+    case 'tsc': return tscRule(rest);
     default: return null;
   }
 }
@@ -922,7 +941,7 @@ function pythonRule(args) {
 }
 function goRule(args) {
   if (args[0] !== 'test' && args[0] !== 'vet') return 'refused: go only as go test or go vet';
-  return runnerWritingFlag('go ' + args[0], args.slice(1), GO_WRITES);
+  return runnerWritingFlag('go ' + args[0], args.slice(1).map(goFlag), GO_WRITES);
 }
 function cargoRule(args) {
   if (['test', 'check', 'clippy'].indexOf(args[0]) === -1) return 'refused: cargo only as cargo test, cargo check or cargo clippy';
