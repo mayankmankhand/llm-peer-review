@@ -1942,7 +1942,7 @@ function cycle162ReviewTests() {
   // this until the other list and the samples below catch up.
   const SECRET_NAMES = ['private-key-block', 'aws-access-key', 'github-token', 'openai-key',
     'google-api-key', 'fal-key', 'slack-token', 'gitlab-pat', 'gitlab-token', 'npm-token',
-    'pypi-token', 'jwt', 'netrc-record', 'url-with-credentials', 'secret-assignment'];
+    'pypi-token', 'jwt', 'netrc-record', 'url-with-credentials', 'secret-assignment', 'unquoted-secret'];
   const listNames = function (rel, decl) {
     const src = fs.readFileSync(path.join(REPO, rel), 'utf-8');
     const start = src.indexOf(decl);
@@ -1952,7 +1952,7 @@ function cycle162ReviewTests() {
   };
   const maskerNames = listNames('.claude/scripts/render-html.js', 'const RECEIPT_SECRET_PATTERNS = [');
   const checkerNames = listNames('.claude/scripts/pre-push-check.js', 'const PATTERNS = [');
-  check('masker: the page masker and the push checker name the same 15 patterns',
+  check('masker: the page masker and the push checker name the same 16 patterns',
     maskerNames.join() === SECRET_NAMES.join() && checkerNames.join() === SECRET_NAMES.join(),
     'page masker: ' + (maskerNames.join(', ') || 'no names') + ' | push checker: ' + checkerNames.join(', '));
 
@@ -1975,10 +1975,11 @@ function cycle162ReviewTests() {
     'jwt': { text: ['ey' + 'JhJwtHeader00', 'ey' + 'JpJwtPayload00', 'JwtSignature00'].join('.'), hide: 'JwtPayload00' },
     'netrc-record': { text: ['machine', 'example.com', 'login', 'alice', 'pass' + 'word', 'NetrcPass9'].join(' '), hide: 'NetrcPass9' },
     'url-with-credentials': { text: ['https', '//alice:UrlPass77@example.com/x'].join(':'), hide: 'UrlPass77' },
-    'secret-assignment': { text: ['pass', 'word="AssignValue99"'].join(''), hide: 'AssignValue99' }
+    'secret-assignment': { text: ['pass', 'word="AssignValue99"'].join(''), hide: 'AssignValue99' },
+    'unquoted-secret': { text: ['DB_PASS', 'WORD=Unquoted', '99value'].join(''), hide: 'Unquoted99value' }
   };
-  // A page keeps only the first 6 lines of a receipt, so the 15 samples travel
-  // three to a line: 5 lines, every one of them on the page, and each line also
+  // A page keeps only the first 6 lines of a receipt, so the 16 samples travel
+  // three to a line: 6 lines, every one of them on the page, and each line also
   // proves a second and third secret on one line are masked beside the first.
   // The private key goes last, because everything after a BEGIN line is hidden.
   const sampleOrder = SECRET_NAMES.slice(1).concat(SECRET_NAMES[0]);
@@ -1995,7 +1996,7 @@ function cycle162ReviewTests() {
   const asFound = finds(island(as.html))[0];
   const asOut = asFound && asFound.receipt ? asFound.receipt.stdout.join('\n') : '';
   const leaked = SECRET_NAMES.filter(function (n) { return !SECRET_SAMPLES[n] || as.html.indexOf(SECRET_SAMPLES[n].hide) !== -1; });
-  check('masker: all 15 push-checker patterns are hidden on the page',
+  check('masker: all 16 push-checker patterns are hidden on the page',
     leaked.length === 0 && (asOut.match(/\[redacted\]/g) || []).length >= SECRET_NAMES.length,
     'left readable, or with no sample: ' + (leaked.join(', ') || 'none') + ' | redacted runs: ' + (asOut.match(/\[redacted\]/g) || []).length);
 
@@ -2058,8 +2059,10 @@ function cycle162ReviewTests() {
     ['secret_key=abcd1234efgh5678', 'secret_key=[redacted]'],
     ['aws_secret_access_key = wJalrXUtnFEMI/K7MDENG', 'aws_secret_access_key = [redacted]'],
     ['db_password_prod=hunter2hunter2', 'db_password_prod=[redacted]'],
-    ['SECRET_KEY="abcd1234efgh5678"', 'SECRET_KEY="[redacted]"'],
-    ["AWS_SECRET_ACCESS_KEY='abcd1234efgh'", "AWS_SECRET_ACCESS_KEY='[redacted]'"],
+    // Built from pieces since issue 325 widened the push check's key names, so
+    // this file never trips the scanner (the strings are the same at run time).
+    ['SECRET' + '_KEY="abcd1234efgh5678"', 'SECRET' + '_KEY="[redacted]"'],
+    ["AWS_SECRET" + "_ACCESS_KEY='abcd1234efgh'", "AWS_SECRET" + "_ACCESS_KEY='[redacted]'"],
     ['MY_TOKEN_V2="abcd1234efgh"', 'MY_TOKEN_V2="[redacted]"'],
     ['PWD=/home/mayank/Projects', 'PWD=/home/mayank/Projects']
   ];

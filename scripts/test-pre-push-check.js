@@ -1548,6 +1548,111 @@ function settingsMergeTests() {
   cleanup(sb);
 }
 
+// --- 812. the destination, the missing secret shapes, the joined string (issue 325)
+// Every fixture is built from pieces, so this file never trips the scanner it tests.
+function issue812Tests() {
+  console.log('\n812. the destination, the missing secret shapes and the joined string (issue 325)');
+
+  // Ledger F1: origin re-pointed at a new repository keeps the old remote's
+  // tracking refs, so the base came from what the OLD remote had and the
+  // whole history went out unscanned.
+  let sb = remoteRepo('812-repoint');
+  try {
+    commitFile(sb, 'README.md', 'seed\n', 'init');
+    commitFile(sb, 'ci/token.env', TOKEN_LINE, 'a token, pushed unchecked to the old remote');
+    sb.g(['push', '-q', '--no-verify', '-u', 'origin', 'main']);
+    commitFile(sb, 'src/a.js', 'console.log(1);\n', 'clean');
+    const fresh = path.join(sb.root, 'fresh.git');
+    execFileSync('git', ['init', '-q', '--bare', fresh], { stdio: ['ignore', 'pipe', 'ignore'] });
+    sb.g(['remote', 'set-url', 'origin', fresh]);
+    const head = sb.sha('HEAD');
+    const named = runWith(sb.repo, ['origin', 'main']);
+    const hook = runWith(sb.repo, ['--remote', 'origin'], 'refs/heads/main ' + head + ' refs/heads/main ' + ZERO + '\n');
+    check('812: a push to a re-pointed remote scans what the destination lacks',
+      named.status === 1 && named.stdout.indexOf('[gitlab-pat] ci/token.env') !== -1
+        && hook.status === 1 && hook.stdout.indexOf('[gitlab-pat] ci/token.env') !== -1,
+      show(named) + ' / ' + show(hook));
+  } finally { cleanup(sb); }
+
+  // A fresh destination for the content cases below: everything after the
+  // seed commit is new to it.
+  const fresh = function (label) {
+    const s = remoteRepo(label);
+    commitFile(s, 'README.md', 'seed\n', 'init');
+    s.g(['push', '-q', '-u', 'origin', 'main']);
+    return s;
+  };
+
+  // Ledger F4: .env.production and .env.development.local were not never-push
+  // names; the example files stay pushable.
+  sb = fresh('812-env');
+  try {
+    commitFile(sb, 'config/.env.production', 'MODE=prod\n', 'prod env');
+    commitFile(sb, '.env.development.local', 'MODE=dev\n', 'dev env');
+    commitFile(sb, '.env.example', 'MODE=\n', 'example env');
+    commitFile(sb, '.env.sample', 'MODE=\n', 'sample env');
+    commitFile(sb, '.env.local.example', 'MODE=\n', 'local example env');
+    const r = runWith(sb.repo, ['origin', 'main']);
+    check('812: env file variants are never-push files',
+      r.status === 1 && /config\/\.env\.production @ [0-9a-f]{7}/.test(r.stdout) && /\.env\.development\.local @ [0-9a-f]{7}/.test(r.stdout)
+        && r.stdout.indexOf('.env.example') === -1 && r.stdout.indexOf('.env.sample') === -1 && r.stdout.indexOf('.env.local.example') === -1,
+      show(r));
+  } finally { cleanup(sb); }
+
+  // Ledger F4: a secret written without quotes in an env-style file was missed.
+  // Only env-style files are read this way, and the value needs a digit.
+  sb = fresh('812-unquoted');
+  try {
+    commitFile(sb, 'deploy/app.ini', 'DB_PASS' + 'WORD=' + 'hunter22' + 'horse\n', 'ini');
+    commitFile(sb, 'scripts/run.sh', 'export API_TO' + 'KEN=' + 'abc123' + 'def456\n', 'shell');
+    commitFile(sb, 'docs/setup.md', 'DB_PASS' + 'WORD=' + 'hunter22' + 'horse\n', 'docs');
+    commitFile(sb, 'deploy/other.ini', 'API_TO' + 'KEN=${' + 'API_TOKEN}\nDB_PASS' + 'WORD=changeme\n', 'refs');
+    const r = runWith(sb.repo, ['origin', 'main']);
+    check('812: an unquoted secret in an env-style file is a hit',
+      r.status === 1 && hitOn(r.stdout, 'unquoted-secret', 'deploy/app.ini', 1) && hitOn(r.stdout, 'unquoted-secret', 'scripts/run.sh', 1)
+        && r.stdout.indexOf('docs/setup.md') === -1 && r.stdout.indexOf('deploy/other.ini') === -1,
+      show(r));
+  } finally { cleanup(sb); }
+
+  // Ledger F4: SECRET_KEY and aws_secret_access_key were not key names.
+  sb = fresh('812-keys');
+  try {
+    commitFile(sb, 'src/config.py', 'SECRET' + '_KEY = "' + 'k3y-v4lue-9x8y7z' + '"\n', 'django');
+    commitFile(sb, 'src/aws.py', 'aws_secret' + '_access_key = "' + 'wJalrXUtnFEMI2K7' + 'MDENG"\n', 'aws');
+    const r = runWith(sb.repo, ['origin', 'main']);
+    check('812: SECRET_KEY and aws_secret_access_key assignments are hits',
+      r.status === 1 && hitOn(r.stdout, 'secret-assignment', 'src/config.py', 1) && hitOn(r.stdout, 'secret-assignment', 'src/aws.py', 1),
+      show(r));
+  } finally { cleanup(sb); }
+
+  // Ledger F4: a commit message was never scanned.
+  sb = fresh('812-message');
+  try {
+    fs.writeFileSync(path.join(sb.repo, 'src.js'), 'console.log(1);\n');
+    sb.g(['add', 'src.js']);
+    sb.g(['commit', '-qm', 'deploy with ' + GITLAB_PAT]);
+    const r = runWith(sb.repo, ['origin', 'main']);
+    check('812: a secret in a commit message is a hit',
+      r.status === 1 && /\[gitlab-pat\] commit message @ [0-9a-f]{7}/.test(r.stdout), show(r));
+  } finally { cleanup(sb); }
+
+  // The v8.1.1 false alarm: `const token = 'tk-selftest-' + ...` is a piece
+  // of a joined string, not a whole secret. The same value standing alone,
+  // and a real one later on the same line, still hit.
+  sb = fresh('812-joined');
+  try {
+    commitFile(sb, 'scripts/joined.js', 'const tok' + "en = 'tk-selftest-' + Date.now();\n", 'joined');
+    const joined = runWith(sb.repo, ['origin', 'main']);
+    commitFile(sb, 'scripts/alone.js', 'const tok' + "en = 'tk-selftest-abcdef12';\n", 'alone');
+    commitFile(sb, 'scripts/both.js', 'const a = { tok' + "en: 'tk-prefix-' + x, pass" + "word: 'hunter22horse9' };\n", 'both');
+    const alone = runWith(sb.repo, ['origin', 'main']);
+    check('812: a quoted prefix joined to more text is not a secret',
+      joined.status === 0 && joined.stdout === '' && alone.status === 1 && hitOn(alone.stdout, 'secret-assignment', 'scripts/alone.js', 1)
+        && hitOn(alone.stdout, 'secret-assignment', 'scripts/both.js', 1) && alone.stdout.indexOf('scripts/joined.js') === -1,
+      show(joined) + ' / ' + show(alone));
+  } finally { cleanup(sb); }
+}
+
 maskingTest();
 exitCodeTests();
 pluginCopyTests();
@@ -1565,6 +1670,7 @@ rangeInvalidTests();
 byteContainerTests();
 forcedBinaryTests();
 settingsMergeTests();
+issue812Tests();
 
 console.log('');
 if (failures.length === 0) {

@@ -695,12 +695,12 @@
     "tk/scripts/pre-push-check.js": {
       "path": ".agents/tk/scripts/pre-push-check.js",
       "tool": "all",
-      "sha256": "4ada784a93e6877f6b94ce5943d8a0d7fa02697b27f8b13e7c96429d1c019f5e"
+      "sha256": "29d132d95c9603c608e8fc94106f60425de921f5908ba8d200578fbe7be5a7bc"
     },
     "tk/scripts/render-html.js": {
       "path": ".agents/tk/scripts/render-html.js",
       "tool": "all",
-      "sha256": "9b23dc6318360681b9c93c7ead22285ecb63594d4a40e55f9f2115d6878b2387"
+      "sha256": "92068703fcb44d5c28a246c6ba45d57d23406a97813f3959901768bf9d761e3a"
     },
     "tk/scripts/run-checks.js": {
       "path": ".agents/tk/scripts/run-checks.js",

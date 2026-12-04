@@ -1192,7 +1192,7 @@ const RECEIPT_MAX_BYTES = 64 * 1024;
 // onto a page that may be published. The pre-push tripwire never sees a
 // publish, so the same shapes it scans for are masked here before a line is
 // kept (review of the #162 cycle, R12). The list mirrors PATTERNS in
-// pre-push-check.js, by the same 15 names in the same order, and
+// pre-push-check.js, by the same 16 names in the same order, and
 // scripts/test-render-html.js holds the two together: a pattern added to either
 // fails that test until the other catches up. (It had drifted to 8 of 15 while
 // this comment only asked for both to be updated together.) Global flags, so a
@@ -1204,6 +1204,10 @@ const RECEIPT_MAX_BYTES = 64 * 1024;
 //   - netrc-record masks everywhere. The tripwire steps aside in markdown
 //     files, where documentation shows such records; a receipt is a check's
 //     output, not a document, so there is no prose to spare.
+//   - unquoted-secret masks in any text. The tripwire reads it only in
+//     env-style files; a page has no file type, and its line-start anchor
+//     rarely fires on a receipt line, where secret-named-value below already
+//     masks the same values.
 // secret-assignment carries the tripwire's hide rule, so only the value is
 // masked and the key name, the operator and both quotes stay readable.
 const RECEIPT_SECRET_PATTERNS = [
@@ -1223,10 +1227,16 @@ const RECEIPT_SECRET_PATTERNS = [
   { name: 'url-with-credentials', re: /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@'"]+:[^\s/:@'"]+@[^\s/]+/gi },
   {
     name: 'secret-assignment',
-    re: /((?:password|passwd|pwd|secret|token|api[_-]?key)["']?\s*[:=]\s*(["']))(?!(?:\$\{[a-z_]\w*\}|\$\{\{\s*[a-z_]\w*(?:\.[a-z_]\w*)*\s*\}\}|(?:[a-z]+[-_])*your(?:[-_][a-z]+)*)\2)(?=[^"']{8,}["']|(?:\\[\s\S]|(?!\2)[^\\]){8,}\2)(?:\\[\s\S]|(?!\2)[^\\])*(\2?)/gi,
+    re: /((?:password|passwd|pwd|secret(?:[_-]?(?:access[_-]?)?key)?|token|api[_-]?key)["']?\s*[:=]\s*(["']))(?!(?:\$\{[a-z_]\w*\}|\$\{\{\s*[a-z_]\w*(?:\.[a-z_]\w*)*\s*\}\}|(?:[a-z]+[-_])*your(?:[-_][a-z]+)*)\2)(?=[^"']{8,}["']|(?:\\[\s\S]|(?!\2)[^\\]){8,}\2)(?:\\[\s\S]|(?!\2)[^\\])*(\2?)/gi,
     // The value only: group 1 is the key through the opening quote and group 3
     // the closing quote (empty when the line ends first).
     hide: function (m) { return [m.index + m[1].length, m.index + m[0].length - m[3].length]; }
+  },
+  {
+    name: 'unquoted-secret',
+    re: /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*?(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)[A-Za-z0-9_]*\s*[=:]\s*)(?!["'$])(?!(?:[a-z]+[-_])*your(?:[-_][a-z]+)*(?:\s|$))(?=[^\s#;]*\d)([^\s#;"']{8,})/gi,
+    // The value only: group 2.
+    hide: function (m) { return [m.index + m[0].length - m[2].length, m.index + m[0].length]; }
   }
 ];
 

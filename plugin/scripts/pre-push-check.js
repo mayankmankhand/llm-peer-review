@@ -113,6 +113,12 @@ const SELF_PATHS = [".claude/scripts/pre-push-check.js", "plugin/scripts/pre-pus
 // still catches them: .gitignore does not stop `git add -f`, and a copy made into
 // a repo for any reason would carry verbatim fragments of what the user typed.
 const NEVER_PUSH_PATHS = [".claude/settings.local.json"];
+// Every .env.<name> (issue 325, ledger F4: .env.production and
+// .env.development.local were pushed), except a name ending in .example,
+// .sample or .template (.env.example, .env.local.example), which a project
+// shares on purpose.
+const ENV_VARIANT = /^\.env\.[^/]+$/;
+const ENV_SHARED = /\.(?:example|sample|template)$/;
 const NEVER_PUSH_BASENAMES = [
   ".env", ".env.local",
   "correction-ledger.jsonl", "correction-heartbeat.jsonl",
@@ -403,11 +409,29 @@ const PATTERNS = [
   // the tail after an apostrophe is never printed (#178).
   {
     name: "secret-assignment",
-    re: /((?:password|passwd|pwd|secret|token|api[_-]?key)["']?\s*[:=]\s*(["']))(?!(?:\$\{[a-z_]\w*\}|\$\{\{\s*[a-z_]\w*(?:\.[a-z_]\w*)*\s*\}\}|(?:[a-z]+[-_])*your(?:[-_][a-z]+)*)\2)(?=[^"']{8,}["']|(?:\\[\s\S]|(?!\2)[^\\]){8,}\2)(?:\\[\s\S]|(?!\2)[^\\])*(\2?)/i,
+    // The key names gained secret_key and secret_access_key (issue 325, ledger
+    // F4: SECRET_KEY and aws_secret_access_key were missed); the old names are
+    // all still here.
+    re: /((?:password|passwd|pwd|secret(?:[_-]?(?:access[_-]?)?key)?|token|api[_-]?key)["']?\s*[:=]\s*(["']))(?!(?:\$\{[a-z_]\w*\}|\$\{\{\s*[a-z_]\w*(?:\.[a-z_]\w*)*\s*\}\}|(?:[a-z]+[-_])*your(?:[-_][a-z]+)*)\2)(?=[^"']{8,}["']|(?:\\[\s\S]|(?!\2)[^\\]){8,}\2)(?:\\[\s\S]|(?!\2)[^\\])*(\2?)/i,
     // What mask() hides of a match: the value only. Group 1 is the key through
     // the opening quote and group 3 the closing quote (empty when the line ends
     // first), so the key, the operator and both quotes stay readable.
     hide: (m) => [m.index + m[1].length, m.index + m[0].length - m[3].length],
+    // A quoted value followed by + is a piece of a joined string, not a whole
+    // secret (issue 325: `const token = 'tk-selftest-' + ...` blocked the v8.1.1
+    // push). Judged per match, so a real value later on the same line still hits.
+    skipMatch: (line, m) => m[3] !== "" && /^\s*\+/.test(line.slice(m.index + m[0].length)),
+  },
+  // A secret written without quotes (issue 325, ledger F4), read only in
+  // env-style files, where KEY=value is how a secret is written: .env files,
+  // .ini, .properties, .cfg, .conf and shell files. The name must hold a secret
+  // word, and the value needs a digit (the netrc rule's test for a real value),
+  // is not a variable ($X) and is not a "your-..." placeholder.
+  {
+    name: "unquoted-secret",
+    re: /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*?(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)[A-Za-z0-9_]*\s*[=:]\s*)(?!["'$])(?!(?:[a-z]+[-_])*your(?:[-_][a-z]+)*(?:\s|$))(?=[^\s#;]*\d)([^\s#;"']{8,})/i,
+    onlyFile: (file) => ENV_STYLE_FILE.test(file),
+    hide: (m) => [m.index + m[0].length - m[2].length, m.index + m[0].length],
   },
 ];
 
@@ -416,6 +440,23 @@ const PATTERNS = [
 // Used only for masking: a non-global regex finds one occurrence, which would
 // leave a second secret on the same line readable in the report. Each twin
 // carries its pattern's hide rule, if it has one.
+// The files the unquoted-secret pattern reads.
+const ENV_STYLE_FILE = /(?:^|\/)\.env(?:\.[^/]+)?$|\.(?:ini|properties|cfg|conf|env|sh|bash|zsh)$|(?:^|\/)\.(?:bashrc|zshrc|profile|bash_profile)$/;
+
+// Whether a pattern hits a text, through its skipMatch when it has one: each
+// match is judged on its own, so a skipped one does not hide a later one.
+function patternHits(p, text) {
+  if (!p.skipMatch) return p.re.test(text);
+  if (!p.global) p.global = new RegExp(p.re.source, p.re.flags.includes("g") ? p.re.flags : p.re.flags + "g");
+  p.global.lastIndex = 0;
+  let m;
+  while ((m = p.global.exec(text)) !== null) {
+    if (!p.skipMatch(text, m)) return true;
+    if (m[0] === "") p.global.lastIndex++;
+  }
+  return false;
+}
+
 const MASK_PATTERNS = PATTERNS.map((p) => ({
   re: new RegExp(p.re.source, p.re.flags.includes("g") ? p.re.flags : p.re.flags + "g"),
   hide: p.hide,
@@ -849,6 +890,32 @@ function refLineDestinations(remote, head) {
   return destinations;
 }
 
+// The commits the destination's branches and tags point at, from git
+// ls-remote, or null when it cannot be read. GIT_TERMINAL_PROMPT=0 keeps a
+// remote that wants a password from waiting on a terminal.
+function destinationCommits(remote) {
+  const r = spawnSync("git", ["-c", "core.quotePath=false", "ls-remote", "--heads", "--tags", remote], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+    timeout: 30000,
+    maxBuffer: 64 * 1024 * 1024,
+    env: Object.assign({}, process.env, { GIT_TERMINAL_PROMPT: "0" }),
+  });
+  if (r.error || r.status !== 0) return null;
+  return [...new Set(r.stdout.split("\n").map((l) => l.split("\t")[0]).filter((s) => OBJECT_ID.test(s)))];
+}
+
+// Whether the destination holds a commit: one of its refs is that commit, or
+// a commit this clone has whose history holds it.
+function destinationHolds(base, held) {
+  if (held.includes(base)) return true;
+  for (const s of held) {
+    const c = commitOf(s);
+    if (c !== null && git(["merge-base", "--is-ancestor", base, c]) !== null) return true;
+  }
+  return false;
+}
+
 // Resolve the destinations the arguments name, then the merged commit list.
 // `summary` is the stderr line's description of what was checked, and `remote`
 // the remote the push goes to, which the settings gate reads (issue #243).
@@ -871,6 +938,26 @@ function outgoingCommits(argv) {
     destinations = argv[0] === "--remote" ? refLineDestinations(remote, head) : [namedDestination(remote, argv[1], head)];
   }
   const range = destinations.filter((d) => !d.deleted);
+  // A base is used only when the destination holds it (issue 325, ledger F1).
+  // A remote re-pointed at another repository keeps the old one's tracking
+  // refs, and a new ref's base came from them, so the whole history went out
+  // unscanned. The destination says what it holds through one git ls-remote
+  // (the push needs the network anyway); when that read fails, or the
+  // destination holds no commit that holds the base, every commit is scanned.
+  const remoteName = remote !== null ? remote : (destinations[0] && destinations[0].remote) || null;
+  if (remoteName !== null && range.some((d) => d.base !== null)) {
+    const held = destinationCommits(remoteName);
+    for (const d of range) {
+      if (d.base === null) continue;
+      if (held === null) {
+        d.note = "the destination could not be read (git ls-remote " + remoteName + " failed), so full history";
+        d.base = null;
+      } else if (!destinationHolds(d.base, held)) {
+        d.note = "the destination does not hold base " + d.base.slice(0, 7) + " - full history";
+        d.base = null;
+      }
+    }
+  }
   const commits = [];
   const seen = new Set();
   for (const d of range) {
@@ -900,13 +987,24 @@ function scanCommit(sha, hits) {
   const short = sha.slice(0, 7);
   scanPatch(patch, sha, hits, new Set());
 
+  // The commit's message is pushed too, and was never scanned (issue 325,
+  // ledger F4). Every pattern that is not tied to a kind of file reads it.
+  const message = git(["log", "-1", "--format=%B", sha]);
+  if (message === null) fail("git log failed on commit " + sha + ".");
+  for (const text of message.split("\n")) {
+    for (const p of PATTERNS) {
+      if (p.onlyFile || p.skipFile) continue;
+      if (patternHits(p, text)) hits.secrets.push("[" + p.name + "] commit message @ " + short + ": " + mask(text));
+    }
+  }
+
   // File-level checks ride on the same commit walk. -z keeps paths raw and
   // NUL-separated, so nothing here needs unquoting.
   const names = git(["diff-tree", "-r", "--name-only", "--no-commit-id", "--root", "-m", "-z", sha]);
   if (names === null) fail("git diff-tree --name-only failed on commit " + sha + ".");
   for (const f of new Set(names.split("\0").filter(Boolean))) {
     const basename = f.split("/").pop();
-    if (NEVER_PUSH_PATHS.includes(f) || NEVER_PUSH_BASENAMES.includes(basename)) {
+    if (NEVER_PUSH_PATHS.includes(f) || NEVER_PUSH_BASENAMES.includes(basename) || (ENV_VARIANT.test(basename) && !ENV_SHARED.test(basename))) {
       hits.neverPushRaw.push({ path: f, short: short });
     }
     if (f === SETTINGS_PATH) hits.settingsCommits.add(short);
@@ -953,7 +1051,8 @@ function scanPatch(patch, sha, hits, rescanned) {
             // what teaches the "push anyway" reflex - but a heuristic whose false
             // positives all land in one file type may decline that file type.
             if (p.skipFile && p.skipFile(file)) continue;
-            if (p.re.test(added)) {
+            if (p.onlyFile && !p.onlyFile(file)) continue;
+            if (patternHits(p, added)) {
               hits.secrets.push("[" + p.name + "] " + file + " @ " + short + " line " + newLine + ": " + mask(added));
             }
           }
