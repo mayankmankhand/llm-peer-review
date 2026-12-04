@@ -2779,6 +2779,11 @@ section('812. allowed reading flags only: git grep, git config, curl, jq, make, 
     ['node .claude/scripts/merge-findings.js f.json --root .', null],
     ['node .claude/scripts/pre-push-check.js origin main', null],
     ['node .claude/scripts/upgrade-audit.js --from 7.6.0', null],
+    // The call-back every upgrade finding's receipt runs, found missing by the
+    // full test run at the first checkpoint; --earlier --out writes a file.
+    ['node .claude/scripts/upgrade-audit.js --project . --receipt C-1 --release 8.1.1', null],
+    ['node .claude/scripts/upgrade-audit.js --release-notes', null],
+    ['node .claude/scripts/upgrade-audit.js --release-notes --earlier --out f.txt', /upgrade-audit\.js argument/],
   ]);
   check('812: the toolkit scripts refuse the flags that write', ownBad.length === 0, ownBad.join(' | '));
 });

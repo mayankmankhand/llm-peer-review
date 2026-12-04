@@ -768,14 +768,17 @@ const NODE_SCRIPT_FLAGS = {
     '--summary', '--plan', '--report', '--ledger'],
   'merge-findings': ['--verdicts', '--tier', '--ids', '--root', '--rev', '--base'],
   'pre-push-check': ['--remote'],
-  'upgrade-audit': ['--project', '--plugin-root', '--conventions', '--from', '--help', '-h'],
+  // --receipt <id> [--release <v>] is the call-back each upgrade finding's
+  // receipt runs; --release-notes prints the entries to read (its --earlier
+  // form writes them with --out, so --earlier and --out stay off the list).
+  'upgrade-audit': ['--project', '--plugin-root', '--conventions', '--from', '--receipt', '--release', '--release-notes', '--help', '-h'],
 };
 // What a refused flag would have written, for the refusal's words.
 const NODE_SCRIPT_WRITES = {
   'session-init': [['--out'], 'writes a file'],
   'merge-findings': [['--checkpoint', '--shards', '--verify', '--out', '--ledger', '--recheck', '--drop', '--receipts'], 'writes a file or the findings ledger'],
   'pre-push-check': [[], ''],
-  'upgrade-audit': [['--stamp', '--rollback-to', '--adoption', '--earlier-adoption', '--earlier-declined', '--refuted'], 'writes the audit record'],
+  'upgrade-audit': [['--stamp', '--rollback-to', '--adoption', '--earlier-adoption', '--earlier-declined', '--refuted', '--out', '--earlier'], 'writes the audit record or a file'],
 };
 function nodeRule(args) {
   const m = NODE_PATH_RE.exec(args[0] || '');
