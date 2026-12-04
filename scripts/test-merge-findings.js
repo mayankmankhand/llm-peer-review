@@ -520,7 +520,9 @@ console.log('\n9. --verdicts checks each return against its IDs and the closed s
   check('three ballots tally in M2\'s order: 2 refutes kill, 2 stands keep, else the higher downgrade',
     v3.status === 0 && vj.verdicts && vj.verdicts.R1 === 'REFUTED 2/3' && vj.verdicts.R2 === 'STANDS' && vj.verdicts.R3 === 'DOWNGRADE Warn', JSON.stringify(vj.verdicts) + v3.stderr);
   check('a DOWNGRADE that names no Block condition counts as STANDS', vj.verdicts && vj.verdicts.R4 === 'STANDS' && JSON.stringify(vj.ballots.R4) === JSON.stringify(['STANDS', 'DOWNGRADE Suggest', 'STANDS']), JSON.stringify(vj.ballots && vj.ballots.R4));
-  const all3 = run(['--verdicts', '--tier', '3', '--ids', 'R1', ret('R1: REFUTED\n'), ret('R1: REFUTED\n'), ret('R1: REFUTED\n')]);
+  // Three voters, three replies: since issue 325 a ballot with the same bytes
+  // as another is one reply counted twice, so each carries its own reasoning.
+  const all3 = run(['--verdicts', '--tier', '3', '--ids', 'R1', ret('R1: REFUTED\nno call in the output\n'), ret('R1: REFUTED\nthe receipt shows nothing\n'), ret('R1: REFUTED\nnot reachable as claimed\n')]);
   check('three refutes read REFUTED 3/3', ((parse(all3) || {}).verdicts || {}).R1 === 'REFUTED 3/3', all3.stdout);
   const two = run(['--verdicts', '--tier', '3', '--ids', 'R1,R2,R3', ret('R1: REFUTED\nR2: REFUTED\nR3: DOWNGRADE Warn - a workaround exists\n'), ret('R1: REFUTED\nR2: STANDS\nR3: DOWNGRADE Suggest - a workaround exists\n')]);
   const tj = parse(two) || {};
@@ -769,6 +771,15 @@ console.log('\n11. --verify writes the recheck rows, the verify shards and the l
       && s21.split('\n')[0] === 'M3 verify shard: call 2, shard 1 of 1, ids R6' && s21.includes('===== R6 (round 2) =====')
       && led().findings.R6.round === 2 && led().findings.R1.round === 2 && led().findings.R5.round === 1 && led().calls === 2,
     r2.stderr + s21.slice(0, 120));
+  // Issue 325, ledger D12: a shard from call 1 and a reply to it, recorded
+  // after call 2 began, landed under round 2 as if this round's verifier had
+  // said it. The shard's call must be the ledger's current call.
+  const staleReply = ret('R4: FIXED\nr\nR5: FIXED\nr\nR6: FIXED\nthe old round said so\nR7: FIXED\nr\nR8: FIXED\nr\nR9: FIXED\nr\nR10: FIXED\nr\n');
+  const r6Before = led().findings.R6.verdicts.length;
+  const stale = run(['--verdicts', path.join(out, 'verify-1-1.txt'), staleReply, '--ledger', ledger]);
+  check11('812: a verifier reply for an earlier round is refused',
+    stale.status === 1 && /stale_call/.test(stale.stderr) && led().findings.R6.verdicts.length === r6Before && led().calls === 2,
+    stale.stdout.slice(0, 200) + stale.stderr.slice(0, 200));
   const r3 = run(V.concat(['--judgment', 'R6']));
   check11('a third round refuses with rounds_exhausted and the last green sha, and writes nothing',
     r3.status === 1 && /"error":"rounds_exhausted"/.test(r3.stderr) && /"R6"/.test(r3.stderr) && r3.stderr.includes(head1) && !has('verify-3-1.txt') && led().calls === 2, r3.stderr);
@@ -818,7 +829,10 @@ console.log('\n11. --verify writes the recheck rows, the verify shards and the l
   // finding before a verdict can be recorded, so a verdict for an ID the ledger
   // has never seen is a mistake to refuse, not an entry to create by position.
   const strayRet = ret('R40: FIXED\nnot a finding this run has\n');
-  const stray = run(['--verdicts', '--tier', 'verify', '--ids', 'R40', strayRet, '--ledger', ledger]);
+  // Since issue 325 --ledger needs the shard, so its call can be checked: a
+  // shard for this call naming R40 reaches the unknown-ID refusal.
+  const strayShard = ret('M3 verify shard: call ' + led().calls + ', shard 1 of 1, ids R40\n');
+  const stray = run(['--verdicts', strayShard, strayRet, '--ledger', ledger]);
   check11('a verdict for an ID the ledger has never seen is refused and creates no entry',
     stray.status === 1 && /"error":"unknown_id"/.test(stray.stderr) && /R40/.test(stray.stderr) && !led().findings.R40, stray.stderr + stray.stdout.slice(0, 200));
 
@@ -1837,6 +1851,51 @@ console.log('\n11. --verify writes the recheck rows, the verify shards and the l
   check('319: a shard labels a finding whose missing proof found text, with the lines it found',
     r.status === 0 && /found by a check that looks for nothing/.test(labelled) && labelled.includes('Found: ' + foundLine) && unlabelled !== '' && !/found by a check that looks for nothing/.test(unlabelled),
     r.stderr + ' / labelled: ' + labelled.slice(0, 300) + ' / unlabelled: ' + unlabelled.slice(0, 200));
+}
+
+// --- 812. one vote per judge, and only real verdicts (issue 325) -------------------
+{
+  const dir812 = path.join(sandbox, 'v812');
+  fs.mkdirSync(dir812, { recursive: true });
+  let n812 = 0;
+  const say = (text) => { const p = path.join(dir812, 'r' + (++n812) + '.txt'); fs.writeFileSync(p, text); return p; };
+  const parsed = (r) => { try { return JSON.parse(r.stdout); } catch (e) { return null; } };
+
+  // Ledger D11: one judge's reply handed to tier 3 as three ballots counted as
+  // three votes, so one judge decided a Block alone. The same file twice, or
+  // two files with the same bytes, is refused, and the run redispatches.
+  const killer = say('R1: REFUTED\nthe receipt shows nothing\n');
+  const killerCopy = say('R1: REFUTED\nthe receipt shows nothing\n');
+  const keeper = say('R1: STANDS\nthe receipt shows the call\n');
+  const sameFile = run(['--verdicts', '--tier', '3', '--ids', 'R1', killer, killer, keeper]);
+  const sameBytes = run(['--verdicts', '--tier', '3', '--ids', 'R1', killer, killerCopy, keeper]);
+  const fair = run(['--verdicts', '--tier', '3', '--ids', 'R1', killer, keeper, say('R1: STANDS\nreal\n')]);
+  const sj = parsed(sameFile) || {};
+  const bj = parsed(sameBytes) || {};
+  const fj = parsed(fair) || {};
+  check('812: the same ballot given twice is refused',
+    sameFile.status === 1 && sj.ok === false && !sj.verdicts && sameBallotRefused(sj)
+      && sameBytes.status === 1 && bj.ok === false && !bj.verdicts && sameBallotRefused(bj)
+      && fair.status === 0 && fj.verdicts && fj.verdicts.R1 === 'STANDS',
+    sameFile.stdout.slice(0, 200) + ' / ' + sameBytes.stdout.slice(0, 200) + ' / ' + fair.stdout.slice(0, 120));
+
+  // Ledger D13: a verdict word was matched in any case, so a reasoning line
+  // that starts "fixed the import" read as the verdict FIXED. A verdict is
+  // the capitals word M2 and M3 write; anything else is prose, and a reply
+  // with only prose for an ID is missing its verdict.
+  const lower = run(['--verdicts', '--tier', 'verify', '--ids', 'R1', say('R1: fixed the import on line 3\n')]);
+  const title = run(['--verdicts', '--tier', '2', '--ids', 'R1', say('R1: Refuted, the receipt shows nothing\n')]);
+  const caps = run(['--verdicts', '--tier', 'verify', '--ids', 'R1', say('R1: FIXED\nthe import is gone\n')]);
+  const lj = parsed(lower) || {};
+  const tj = parsed(title) || {};
+  const cj = parsed(caps) || {};
+  check('812: a lower-case fixed is prose and not the verdict',
+    lower.status === 1 && lj.ok === false && !lj.verdicts && title.status === 1 && tj.ok === false
+      && caps.status === 0 && cj.verdicts && cj.verdicts.R1 === 'FIXED',
+    lower.stdout.slice(0, 200) + ' / ' + title.stdout.slice(0, 120) + ' / ' + caps.stdout.slice(0, 120));
+}
+function sameBallotRefused(j) {
+  return Array.isArray(j.returns) && j.returns.some((r) => (r.problems || []).some((p) => p.kind === 'duplicate'));
 }
 
 fs.rmSync(sandbox, { recursive: true, force: true });

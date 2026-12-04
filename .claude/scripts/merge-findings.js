@@ -734,7 +734,10 @@ function readReturn(text, ids, tier) {
     waiting = null;
     const id = m[1];
     const rest = m[2].replace(/^(?:\*\*|__|`|\*|_)+/, '');
-    const word = words.find((w) => rest.toLowerCase().startsWith(w.toLowerCase()) && !/[A-Za-z0-9]/.test(rest.charAt(w.length)));
+    // A verdict is the word as M2 and M3 write it, in capitals (issue 325,
+    // ledger D13): matched in any case, a reasoning line that starts "fixed the
+    // import" read as FIXED. Any other case is prose about the ID.
+    const word = words.find((w) => rest.startsWith(w) && !/[A-Za-z0-9]/.test(rest.charAt(w.length)));
     if (!word) {
       const token = (rest.match(/^[^\s.,;:*`_-]*/) || [''])[0];
       // An all-capitals word where a verdict goes (KEEP, KILL, DOWNGRADE in tier
@@ -793,6 +796,20 @@ function tallyBlock(ballots) {
 // return is redispatched (M2), never read around.
 function checkVerdicts(tier, ids, returns) {
   const read = returns.map((r) => Object.assign({ file: r.file }, readReturn(r.text, ids, tier)));
+  // One judge, one vote (issue 325, ledger D11): tier 3's three ballots must be
+  // three replies. The same file named twice, or two files with the same bytes,
+  // is one reply counted twice, which let one judge decide a Block alone.
+  if (String(tier) === '3') {
+    for (let k = 1; k < returns.length; k++) {
+      for (let j = 0; j < k; j++) {
+        const sameFile = returns[k].file && returns[j].file && path.resolve(returns[k].file) === path.resolve(returns[j].file);
+        if (sameFile || returns[k].text === returns[j].text) {
+          read[k].problems.push({ kind: 'duplicate', of: j + 1, note: 'ballot ' + (k + 1) + ' is ballot ' + (j + 1) + (sameFile ? ' named again' : ' with the same bytes') + ': each voter returns its own reply' });
+          break;
+        }
+      }
+    }
+  }
   const out = { tier: String(tier), ids, ok: read.every((r) => r.problems.length === 0), returns: read.map((r) => ({ file: r.file, problems: r.problems })) };
   if (!out.ok) return out;
   const splits = {};
@@ -1755,11 +1772,16 @@ function recheckFileFor(ledgerFile, ledger, ids) {
 // A verifier's return, recorded under each finding's current round. --verify
 // names every finding before a verifier runs, so an ID the ledger has not seen
 // is a mistake to refuse, never an entry to create by position.
-function recordVerdicts(file, verdicts, source, from, fail) {
+function recordVerdicts(file, verdicts, source, from, fail, call) {
   let ledger;
   try { ledger = readLedger(file, true); } catch (e) { fail(e.error || 'bad_ledger', null, e.message); }
   const unknown = Object.keys(verdicts).sort(byNumber).filter((id) => !ledger.findings[id]);
   if (unknown.length) fail('unknown_id', null, unknown.join(', ') + ' not in the ledger at ' + file + '; --verify names a finding before its verdict can be recorded, so check the IDs or run the mode first');
+  // `call`, when given, is the verify call the shard was written for; only the
+  // ledger's current call is recorded (issue 325, ledger D12).
+  if (call !== undefined && call !== null && call !== ledger.calls) {
+    fail('stale_call', null, 'the shard is from verify call ' + call + ' and the ledger is at call ' + ledger.calls + ', so its reply answers an earlier round; nothing was recorded. Run the verifier on call ' + ledger.calls + "'s shard");
+  }
   const at = new Date().toISOString();
   for (const id of Object.keys(verdicts).sort(byNumber)) {
     const f = ledger.findings[id];
@@ -2002,6 +2024,7 @@ function verdictsMain(argv, fail) {
   }
   let tier;
   let ids;
+  let verifyCall = null;
   if (opts.tier !== undefined || opts.ids !== undefined) {
     if (!opts.tier || !opts.ids || !Object.prototype.hasOwnProperty.call(VERDICT_SETS, opts.tier)) fail('usage', null, usage);
     tier = opts.tier;
@@ -2015,12 +2038,18 @@ function verdictsMain(argv, fail) {
     if (!h && !v) fail('usage', null, 'the shard file does not open with an "M2 audit shard:" or "M3 verify shard:" line; pass --tier and --ids instead. ' + usage);
     tier = h ? h[1] : 'verify';
     ids = (h ? h[2] : v[2]).split(' ');
+    if (v) verifyCall = Number(v[1]);
   }
   const max = tier === '3' ? 3 : 1;
   if (positional.length < 1 || positional.length > max) fail('usage', null, usage);
   if (opts.ledger !== undefined && tier !== 'verify') fail('usage', null, '--ledger records the verify tier only. ' + usage);
+  // A verdict is recorded under the finding's current round, so it must answer
+  // the current call (issue 325, ledger D12): a shard and reply from an earlier
+  // call, recorded later, landed as if this round's verifier had said it. The
+  // call is read from the shard's header, so --ledger needs the shard.
+  if (opts.ledger !== undefined && verifyCall === null) fail('usage', null, '--ledger needs the verify shard file, whose header names the call the reply answers; --tier and --ids record nothing. ' + usage);
   const out = checkVerdicts(tier, ids, positional.map((f) => ({ file: f, text: read(f) })));
-  if (out.ok && opts.ledger !== undefined) out.ledger = recordVerdicts(opts.ledger, out.verdicts, 'verifier', positional.join(','), fail);
+  if (out.ok && opts.ledger !== undefined) out.ledger = recordVerdicts(opts.ledger, out.verdicts, 'verifier', positional.join(','), fail, verifyCall);
   process.stdout.write(JSON.stringify(out) + '\n');
   if (!out.ok) process.exitCode = 1;
 }
