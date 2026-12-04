@@ -821,10 +821,34 @@ function expandNodePath(word, env) {
 // is pinned to its test form; anything else (install, add, run <script>, exec
 // <program>) would fetch or run code of the finder's choosing.
 const NPM_RUN_RE = /^(test(:[A-Za-z0-9_-]+)?|lint|typecheck|check(:[A-Za-z0-9_-]+)?)$/;
+// npm audit in its reading form is the receipt that confirms a package
+// advisory (issue 325, ledger P1): a dependency finding whose audit output
+// names its advisory is never dropped (M2). It reads the lockfile and asks the
+// package registry, as the dependency reviewer's own scan already does on
+// every review. Never `fix` (it rewrites the lockfile) or `signatures`, no
+// flag that points npm at another registry or config, and --prefix only
+// inside the project (a path outside is refused here; the read fence judges
+// the word too).
+const NPM_AUDIT_FLAGS = new Set(['--json', '--omit', '--audit-level', '--prefix', '--include', '--production', '--only']);
+function npmAuditRule(args) {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a[0] !== '-') return "refused: npm audit '" + a + "' (only npm audit in its reading form; fix rewrites the lockfile)";
+    const name = a.split('=')[0];
+    if (!NPM_AUDIT_FLAGS.has(name)) return "refused: npm audit argument '" + a + "' (only --json, --omit, --include, --audit-level and --prefix)";
+    let value = a.indexOf('=') !== -1 ? a.slice(a.indexOf('=') + 1) : null;
+    if (value === null && name !== '--json' && name !== '--production') value = args[++i];
+    if (name === '--prefix' && (value === undefined || path.isAbsolute(value) || value.split(/[\\/]/).indexOf('..') !== -1)) {
+      return "refused: npm audit --prefix '" + value + "' is not a folder inside the project";
+    }
+  }
+  return null;
+}
 function npmRule(args) {
   if (args[0] === 'test') return null;
   if (args[0] === 'run' && NPM_RUN_RE.test(args[1] || '')) return null;
-  return "refused: npm only as 'npm test' or 'npm run test|test:<word>|lint|typecheck|check|check:<word>'";
+  if (args[0] === 'audit') return npmAuditRule(args.slice(1));
+  return "refused: npm only as 'npm test', 'npm run test|test:<word>|lint|typecheck|check|check:<word>' or 'npm audit' in its reading form";
 }
 // The test runners' writing flags (issue 325, ledger D7). A test runner
 // keeps a refuse list, not an allow list: its reading flags (a name filter, a
@@ -1517,7 +1541,7 @@ function missingPathspec(words, cwd, env) {
   for (const p of words.slice(dash + 1)) {
     if (p === '' || p === '.' || PATHSPEC_SPECIAL.test(p)) continue;
     if (fs.existsSync(path.resolve(cwd, p))) continue;
-    const r = spawnSync('git', ['log', '-1', '--all', '--format=%H', '--', p], { cwd, env: env || checkEnv(), encoding: 'utf8', timeout: 30000 });
+    const r = spawnSync('git', ['log', '-1', '--all', '--format=%H', '--', p], { cwd, env: env || checkEnv(), encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'] });
     if (r.status === 0 && (r.stdout || '').trim() !== '') continue;
     return p;
   }

@@ -1894,6 +1894,47 @@ console.log('\n11. --verify writes the recheck rows, the verify shards and the l
       && caps.status === 0 && cj.verdicts && cj.verdicts.R1 === 'FIXED',
     lower.stdout.slice(0, 200) + ' / ' + title.stdout.slice(0, 120) + ' / ' + caps.stdout.slice(0, 120));
 }
+// --- 812b. a known package flaw is lowered, never dropped (issue 325, ledger P1) ----
+{
+  const dir = path.join(sandbox, 'v812b');
+  fs.mkdirSync(dir, { recursive: true });
+  let n = 0;
+  const put = (text) => { const p = path.join(dir, 'f' + (++n) + '.txt'); fs.writeFileSync(p, text); return p; };
+  const parsed = (r) => { try { return JSON.parse(r.stdout); } catch (e) { return null; } };
+  const GHSA = 'GHSA-37g9-w4hg-h9qr';
+  const auditOut = '{"vulnerabilities":{"ws":{"name":"ws","severity":"high","via":[{"source":1100001,"name":"ws","url":"https://github.com/advisories/' + GHSA + '"}]}}}';
+  // One shard section per finding, in the shape --shards writes: the finding
+  // as its finder wrote it, then the receipt output tier 1 saved.
+  const section = (id, finding, output) => [
+    '===== ' + id + ' =====',
+    'Finding (' + finding.specialist + '-1, as its finder wrote it):', JSON.stringify(finding),
+    'Receipt output (' + finding.specialist + '-1.txt, as tier 1 saved it):', output,
+    '===== end ' + id + ' =====',
+  ].join('\n');
+  const shard = (tier, ids, sections) => put('M2 audit shard: tier ' + tier + ', shard 1 of 1, ids ' + ids.join(' ') + '\n\n' + sections.join('\n\n') + '\n');
+  const audited = { severity: 'warn', specialist: 'deps', what: 'The lockfile pins ws 8.21.2, which ' + GHSA + ' names.', receipt: { check: 'npm audit --json --prefix .claude/scripts', expect: { match: GHSA } } };
+  const noId = { severity: 'warn', specialist: 'deps', what: 'The lockfile pins an old ws.', receipt: { check: 'grep -n ws .claude/scripts/package-lock.json', expect: { match: 'ws' } } };
+  const citedOnly = { severity: 'warn', specialist: 'deps', what: 'The lockfile pins ws 8.21.2, which ' + GHSA + ' names.', receipt: { check: 'grep -n ws .claude/scripts/package-lock.json', expect: { match: 'ws' } } };
+  const codeCite = { severity: 'warn', specialist: 'code', what: 'The handler is open to ' + GHSA + '.', receipt: { check: 'npm audit --json --prefix .claude/scripts', expect: { match: GHSA } } };
+
+  // Tier 2: the confirmed one is lowered; tier 3: a 3/3 refute of it too.
+  const t2 = run(['--verdicts', shard(2, ['R1', 'R2', 'R3', 'R4'], [section('R1', audited, auditOut), section('R2', noId, '3: "node_modules/ws": {'),
+    section('R3', citedOnly, '3: "node_modules/ws": {'), section('R4', codeCite, auditOut)]),
+  put('R1: REFUTED\nno toolkit script opens a web socket\nR2: REFUTED\nnot shown\nR3: REFUTED\nnot shown\nR4: REFUTED\nnot a code defect\n')]);
+  const t3 = run(['--verdicts', shard(3, ['R1'], [section('R1', Object.assign({}, audited, { severity: 'block' }), auditOut)]),
+    put('R1: REFUTED\nnot reachable\n'), put('R1: REFUTED\nno socket is opened\n'), put('R1: REFUTED\nunreachable flaw\n')]);
+  const j2 = parsed(t2) || {};
+  const j3 = parsed(t3) || {};
+  check('812: a refuted dependency finding whose audit receipt names the advisory is lowered to Suggest',
+    t2.status === 0 && j2.verdicts && j2.verdicts.R1 === 'DOWNGRADE Suggest' && j2.floored && j2.floored.R1 === GHSA
+      && t3.status === 0 && j3.verdicts && j3.verdicts.R1 === 'DOWNGRADE Suggest' && j3.floored && j3.floored.R1 === GHSA,
+    t2.stdout.slice(0, 300) + ' / ' + t3.stdout.slice(0, 200));
+  check('812: a refuted dependency finding with no advisory id is still dropped',
+    j2.verdicts && j2.verdicts.R2 === 'REFUTED', JSON.stringify(j2.verdicts));
+  check('812: a refuted finding that only cites an advisory id is still dropped',
+    j2.verdicts && j2.verdicts.R3 === 'REFUTED' && j2.verdicts.R4 === 'REFUTED' && !(j2.floored || {}).R3 && !(j2.floored || {}).R4,
+    JSON.stringify(j2.verdicts) + JSON.stringify(j2.floored));
+}
 function sameBallotRefused(j) {
   return Array.isArray(j.returns) && j.returns.some((r) => (r.problems || []).some((p) => p.kind === 'duplicate'));
 }

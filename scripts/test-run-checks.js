@@ -2847,6 +2847,29 @@ section('812b. "nothing found" means nothing found, and two refused shapes are r
     guardCheck('node .agents/tk/scripts/session-init.js --models', proj));
 });
 
+section('812c. npm audit in its reading form, the receipt that confirms a package advisory', function () {
+  const { guardCheck } = require(SCRIPT);
+  const bad = [];
+  for (const [c, re] of [
+    ['npm audit --json --prefix .claude/scripts', null],
+    ['npm audit --json', null],
+    ['npm audit --json --omit=dev', null],
+    ['npm audit --audit-level=high --json', null],
+    ['npm audit --json --omit dev --prefix .', null],
+    ['npm audit fix', /npm audit/],
+    ['npm audit fix --force', /npm audit/],
+    ['npm audit signatures', /npm audit/],
+    ['npm audit --json --registry=http://localhost:1', /npm audit/],
+    ['npm audit --json --prefix ../other', /npm audit|outside the project root/],
+    ['npm audit --json --prefix /etc', /npm audit|outside the project root/],
+    ['npm install', /npm only/],
+  ]) {
+    const got = guardCheck(c, proj);
+    if (re === null ? got !== null : !(typeof got === 'string' && re.test(got))) bad.push(c + ' -> ' + got);
+  }
+  check('812: npm audit runs only in its reading form', bad.length === 0, bad.join(' | '));
+});
+
 console.log('');
 if (failures.length === 0) { console.log(passed + ' checks passed.\n'); process.exit(0); }
 console.log(failures.length + ' FAILED, ' + passed + ' passed:');

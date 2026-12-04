@@ -91,7 +91,7 @@ Every surviving finding carries one extra sub-bullet, last, after `Fix`:
 
 - **Receipt:** [The check that was run and what its output showed]
 
-A finding the tier-3 vote downgraded (M2) renders at its new severity emoji, keeps its R-ID, and its Receipt row ends with the clause `downgraded from Block: <ballots>`, e.g. `downgraded from Block: 1 STANDS, 2 DOWNGRADE Warn`. That clause is why a Warn can carry an early ID.
+A finding the tier-3 vote downgraded (M2) renders at its new severity emoji, keeps its R-ID, and its Receipt row ends with the clause `downgraded from Block: <ballots>`, e.g. `downgraded from Block: 1 STANDS, 2 DOWNGRADE Warn`. That clause is why a Warn can carry an early ID. A dependency finding the advisory floor kept (M2) renders at Suggest, keeps its R-ID, and its Receipt row ends with the clause `kept by the advisory floor: <advisory id>; skeptic: <one-clause reason>`, so the user reads why it was judged unreachable.
 
 When an audit subagent failed twice and its tier could not run (M2), mark that finding `unaudited` next to this row rather than dropping the row. An `unaudited` finding is report-only (M2): it is never auto-fixed, and the digest lists it as needing the user.
 

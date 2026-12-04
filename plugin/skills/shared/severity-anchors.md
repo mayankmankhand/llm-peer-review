@@ -43,6 +43,8 @@ These categories have minimum severity floors - never downgrade them:
 - Accessibility failures blocking keyboard/screen-reader on primary tasks = always at least **Warn**
 - Committed requirements plainly unmet = always at least **Warn**
 
+One floor holds against a refute as well: a dependency finding whose `npm audit` receipt confirmed a published advisory (its output names the GHSA or CVE id the finding names) is never dropped. A refute lowers it to **Suggest**, so the fix loop raises the package when a fixed version exists, and the user sees it either way.
+
 ## Calibrate to the Project
 
 The same defect does not carry the same weight everywhere. Before assigning a level, decide which of these you are looking at, and adjust once:

@@ -792,9 +792,49 @@ function tallyBlock(ballots) {
   return null;
 }
 
+// The advisory floor (issue 325, ledger P1): a dependency finding whose
+// receipt is an `npm audit` check, and whose receipt output (as tier 1 saved
+// it, which the shard carries) names the same GHSA or CVE id the finding
+// names, is never dropped by a refute; M2 lowers it to Suggest, so the fix
+// loop raises the package or the user sees it. An id the finding only cites,
+// with no audit output naming it, gets no floor. Reads the shard text --shards
+// wrote: per ID, a `Finding (` header line, the finding's JSON on the next
+// line, then a `Receipt output (` header and the saved bytes. Returns
+// { <id>: <advisory id> } for each floored finding.
+const ADVISORY_RE = /\b(GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}|CVE-\d{4}-\d{4,})\b/gi;
+function advisoryFloor(shardText) {
+  const floored = {};
+  if (typeof shardText !== 'string') return floored;
+  const sectionRe = /^===== (R\d+) =====\r?\n([\s\S]*?)^===== end \1 =====/gm;
+  let s;
+  while ((s = sectionRe.exec(shardText))) {
+    const lines = s[2].split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      if (!/^Finding \(/.test(lines[i])) continue;
+      let finding;
+      try { finding = JSON.parse(lines[i + 1] || ''); } catch (e) { continue; }
+      if (!finding || finding.specialist !== 'deps' || !finding.receipt || !/^npm audit\b/.test(String(finding.receipt.check || ''))) continue;
+      // This source's saved output: from its Receipt output header to the next
+      // header of the shard's layout.
+      let j = i + 2;
+      while (j < lines.length && !/^Receipt output \(/.test(lines[j]) && !/^Finding \(/.test(lines[j])) j++;
+      if (j >= lines.length || !/as tier 1 saved it\):$/.test(lines[j])) continue;
+      const out = [];
+      for (let k = j + 1; k < lines.length && !/^(Finding \(|Label: |Found: |Citation check: )/.test(lines[k]); k++) out.push(lines[k]);
+      // Ids compare without case; the floor reports the id as the audit wrote it.
+      const said = new Map((out.join('\n').match(ADVISORY_RE) || []).map((x) => [x.toUpperCase(), x]));
+      const named = (JSON.stringify(finding).match(ADVISORY_RE) || []).map((x) => x.toUpperCase());
+      const hit = named.find((x) => said.has(x));
+      if (hit) { floored[s[1]] = said.get(hit); break; }
+    }
+  }
+  return floored;
+}
+
 // Check every return, and decide only when all of them are clean: a malformed
-// return is redispatched (M2), never read around.
-function checkVerdicts(tier, ids, returns) {
+// return is redispatched (M2), never read around. `shardText`, when given, is
+// the shard the returns answer, read for the advisory floor above.
+function checkVerdicts(tier, ids, returns, shardText) {
   const read = returns.map((r) => Object.assign({ file: r.file }, readReturn(r.text, ids, tier)));
   // One judge, one vote (issue 325, ledger D11): tier 3's three ballots must be
   // three replies. The same file named twice, or two files with the same bytes,
@@ -821,8 +861,17 @@ function checkVerdicts(tier, ids, returns) {
   out.verdicts = {};
   out.splits = splits;
   out.masked = masked;
+  // A refute of a floored finding becomes M2's DOWNGRADE Suggest, in tier 2 as
+  // in tier 3; the verify tier has no refute to lower.
+  const floor = String(tier) === 'verify' ? {} : advisoryFloor(shardText);
+  const lower = (id) => {
+    if (floor[id] && /^REFUTED\b/.test(out.verdicts[id] || '')) {
+      out.verdicts[id] = 'DOWNGRADE Suggest';
+      (out.floored = out.floored || {})[id] = floor[id];
+    }
+  };
   if (String(tier) !== '3') {
-    for (const id of ids) out.verdicts[id] = read[0].decided[id].verdict;
+    for (const id of ids) { out.verdicts[id] = read[0].decided[id].verdict; lower(id); }
     return out;
   }
   out.ballots = {};
@@ -838,7 +887,7 @@ function checkVerdicts(tier, ids, returns) {
       return d.verdict;
     });
     const v = tallyBlock(out.ballots[id]);
-    if (v === null) out.unaudited.push(id); else out.verdicts[id] = v;
+    if (v === null) out.unaudited.push(id); else { out.verdicts[id] = v; lower(id); }
   }
   return out;
 }
@@ -2025,6 +2074,7 @@ function verdictsMain(argv, fail) {
   let tier;
   let ids;
   let verifyCall = null;
+  let shardText;
   if (opts.tier !== undefined || opts.ids !== undefined) {
     if (!opts.tier || !opts.ids || !Object.prototype.hasOwnProperty.call(VERDICT_SETS, opts.tier)) fail('usage', null, usage);
     tier = opts.tier;
@@ -2032,7 +2082,8 @@ function verdictsMain(argv, fail) {
     if (!ids.length || !ids.every((id) => /^R\d+$/.test(id))) fail('usage', null, usage);
   } else {
     if (!positional.length) fail('usage', null, usage);
-    const first = read(positional.shift()).split('\n')[0].replace(/^\uFEFF/, '');
+    shardText = read(positional.shift());
+    const first = shardText.split('\n')[0].replace(/^\uFEFF/, '');
     const h = first.match(SHARD_HEADER);
     const v = h ? null : first.match(VERIFY_HEADER);
     if (!h && !v) fail('usage', null, 'the shard file does not open with an "M2 audit shard:" or "M3 verify shard:" line; pass --tier and --ids instead. ' + usage);
@@ -2048,11 +2099,11 @@ function verdictsMain(argv, fail) {
   // call, recorded later, landed as if this round's verifier had said it. The
   // call is read from the shard's header, so --ledger needs the shard.
   if (opts.ledger !== undefined && verifyCall === null) fail('usage', null, '--ledger needs the verify shard file, whose header names the call the reply answers; --tier and --ids record nothing. ' + usage);
-  const out = checkVerdicts(tier, ids, positional.map((f) => ({ file: f, text: read(f) })));
+  const out = checkVerdicts(tier, ids, positional.map((f) => ({ file: f, text: read(f) })), shardText);
   if (out.ok && opts.ledger !== undefined) out.ledger = recordVerdicts(opts.ledger, out.verdicts, 'verifier', positional.join(','), fail, verifyCall);
   process.stdout.write(JSON.stringify(out) + '\n');
   if (!out.ok) process.exitCode = 1;
 }
 
-module.exports = { NEVER_PUSH_PATHS, NEVER_PUSH_BASENAMES, stableFindingKey, parseLines, mergeFindings, contractWarning, citationCheck, citationWarnings, locusLabel, parsePatch, receiptStems, buildShards, readReturn, tallyBlock, checkVerdicts, TIER2_INSTRUCTION, TIER3_INSTRUCTION, M3_INSTRUCTION, VERIFY_HEADER, invertExpect, readsLinesByNumber, readScope, readLedger, buildVerify, main };
+module.exports = { NEVER_PUSH_PATHS, NEVER_PUSH_BASENAMES, stableFindingKey, parseLines, mergeFindings, contractWarning, citationCheck, citationWarnings, locusLabel, parsePatch, receiptStems, buildShards, readReturn, tallyBlock, checkVerdicts, advisoryFloor, TIER2_INSTRUCTION, TIER3_INSTRUCTION, M3_INSTRUCTION, VERIFY_HEADER, invertExpect, readsLinesByNumber, readScope, readLedger, buildVerify, main };
 if (require.main === module) main(process.argv.slice(2));
