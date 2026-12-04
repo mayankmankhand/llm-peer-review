@@ -540,6 +540,51 @@ check('prescribed: .claude/commands/merge.md still names the folder on every git
   try { return fs.readFileSync(path.join(ROOT, '.claude', 'commands', 'merge.md'), 'utf8').includes('`git -C <worktree> <command>` for git'); } catch (e) { return false; }
 })());
 
+console.log('\n812. push shapes the guard could not see (issue 325)');
+(function () {
+  const cls = function (c) { const r = classifyOrError(c); return r.error ? { decision: 'error:' + r.error, reason: '' } : (r.result || {}); };
+  const denied = function (c, re) { const v = cls(c); return v.decision === 'deny' && (re === undefined || re.test(v.reason || '')); };
+  const passes = function (c) { return cls(c).decision === 'none'; };
+  const report = function (list) { return list.map(function (c) { const v = cls(c); return c + ' -> ' + v.decision; }).join(' | '); };
+
+  // Ledger F2: two commands on the seed's no-ask list push without a git push word.
+  const gh = ['gh repo create my/app --source . --push --private', 'env gh repo create my/app --push'];
+  check('812: gh repo create with --push is refused with the plain way to push',
+    gh.every(function (c) { return denied(c, /git push/); }) && passes('gh repo create my/app --private --source .'), report(gh.concat('gh repo create my/app --private --source .')));
+  const glab = ['glab mr create --fill', 'glab mr create -f --yes', 'glab mr create --title x --push'];
+  check('812: glab mr create with --fill or --push is refused',
+    glab.every(function (c) { return denied(c, /git push/); }) && passes('glab mr create --title x --description y'), report(glab.concat('glab mr create --title x --description y')));
+
+  // Ledger F2: git commands that run other commands, and subtree push.
+  const runs = ["git submodule foreach 'git push origin main'", "git submodule foreach --recursive 'git push'", "git rebase --exec 'git push origin main' main",
+    "git rebase -x 'git push' main", 'git bisect run git push origin main', 'git subtree push --prefix=lib origin main'];
+  const runsOk = ["git submodule foreach 'git status'", "git rebase --exec 'npm test' main", 'git bisect run npm test', 'git subtree split --prefix=lib'];
+  check('812: a git command that runs other commands with a push in them is refused',
+    runs.every(function (c) { return denied(c); }) && runsOk.every(passes), report(runs.concat(runsOk)));
+
+  // Ledger F2: an unknown program in front of git push ran it unseen.
+  const wrapped = ['mytool git push origin main', './run git push origin main'];
+  const data = ['echo git push origin main', 'man git push', 'grep -r git push'];
+  check('812: an unknown program in front of git push is read as a push',
+    wrapped.every(function (c) { return denied(c); }) && data.every(passes), report(wrapped.concat(data)));
+
+  // Must never: text that only mentions a push is not a push.
+  const text = ['git commit -m "remember to git push later"', 'grep -rn "git push" docs/', 'gh issue comment 5 --body "run git push after the review"',
+    'echo "git push origin main"', "rg 'git push' .claude"];
+  check('812: text that mentions git push is not read as a push', text.every(passes), report(text));
+
+  // Ledger F3: a push through the Monitor or PowerShell tool reached no guard.
+  const toolCall = function (tool, command) {
+    return function () { return Object.assign(bashCall(command, SCRATCH), { tool_name: tool, tool_input: { command: command, description: 'x', timeout_ms: 1000 } }); };
+  };
+  const mon = runHook(toolCall('Monitor', 'git push --force origin main'));
+  const ps = runHook(toolCall('PowerShell', 'git push origin main'));
+  const monQuiet = runHook(toolCall('Monitor', 'tail -f log.txt'));
+  check('812: a push through the PowerShell or Monitor tool is checked',
+    mon.decision === 'deny' && ps.decision === 'deny' && /shell tool/.test(ps.reason) && monQuiet.decision === 'none',
+    show(mon) + ' / ' + show(ps) + ' / ' + show(monQuiet));
+})();
+
 console.log('');
 if (failures.length === 0) { console.log(passed + ' checks passed.'); process.exit(0); }
 console.log(failures.length + ' FAILED, ' + passed + ' passed:');

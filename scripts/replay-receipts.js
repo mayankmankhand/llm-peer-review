@@ -6,6 +6,7 @@
 // input). Issue 325, v8.1.2.
 //
 //   node scripts/replay-receipts.js --checks --base <commit> --out <file> [--sorted <file>]
+//   node scripts/replay-receipts.js --push-guard --base <commit> --out <file> [--sorted <file>] [--sessions <dir>]
 //
 // --checks reads every receipt check (`receipt.check`) in every
 // findings.jsonl under reports/, judges each with the checks runner as it was
@@ -24,6 +25,12 @@
 // UNSORTED, and the file ends with `unsorted: N`; the step that changed the
 // guard ends only at 0.
 //
+// --push-guard reads every shell command (a Bash or Monitor tool call) in this
+// project's saved Claude Code sessions (~/.claude/projects/<the project's
+// folder, its slashes as dashes>/*.jsonl, or --sessions), and judges each with
+// the push guard at <commit> and now, through its exported classify. A line
+// is one the new guard refuses (deny) and the old one did not.
+//
 // Dependency-free; writes only the --out file and a temp folder it removes.
 
 const fs = require('fs');
@@ -32,16 +39,17 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..');
-const USAGE = 'usage: node scripts/replay-receipts.js --checks --base <commit> --out <file> [--sorted <file>]';
+const USAGE = 'usage: node scripts/replay-receipts.js --checks|--push-guard --base <commit> --out <file> [--sorted <file>] [--sessions <dir>]';
 
 function die(msg) { process.stderr.write('replay-receipts: ' + msg + '\n'); process.exit(1); }
 
 function parseArgs(argv) {
-  const o = { mode: null, base: null, out: null, sorted: null };
+  const o = { mode: null, base: null, out: null, sorted: null, sessions: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--checks') o.mode = 'checks';
-    else if (a === '--base' || a === '--out' || a === '--sorted') {
+    else if (a === '--push-guard') o.mode = 'push-guard';
+    else if (a === '--base' || a === '--out' || a === '--sorted' || a === '--sessions') {
       if (i + 1 >= argv.length) die(a + ' needs a value. ' + USAGE);
       o[a.slice(2)] = argv[++i];
     } else die('unknown argument ' + a + '. ' + USAGE);
@@ -89,15 +97,84 @@ function readSorted(file) {
   return map;
 }
 
-// The runner as it was at <commit>, loaded from a temp folder.
-function oldRunner(base, tmp) {
+// A toolkit script as it was at <commit>, written into a temp folder under its
+// own name (the push guard loads run-checks.js from its own folder).
+function oldScript(base, tmp, name) {
   let text;
   try {
-    text = execFileSync('git', ['show', base + ':.claude/scripts/run-checks.js'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
-  } catch (e) { die('could not read run-checks.js at ' + base + ': ' + String(e.stderr || e.message).trim()); }
-  const file = path.join(tmp, 'run-checks-old.js');
+    text = execFileSync('git', ['show', base + ':.claude/scripts/' + name], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
+  } catch (e) { die('could not read ' + name + ' at ' + base + ': ' + String(e.stderr || e.message).trim()); }
+  const file = path.join(tmp, name);
   fs.writeFileSync(file, text);
-  return require(file);
+  return file;
+}
+// The runner as it was at <commit>.
+function oldRunner(base, tmp) {
+  return require(oldScript(base, tmp, 'run-checks.js'));
+}
+
+// The result file: a head, the counts, one line per newly refused item with
+// its pile, and the unsorted count. Returns the unsorted count.
+function writeResult(o, head, counts, newly, key) {
+  const sorted = readSorted(o.sorted);
+  const lines = [head].concat(counts, ['newly refused: ' + newly.length, '']);
+  let unsorted = 0;
+  for (const n of newly) {
+    const s = sorted.get(key(n));
+    if (!s) unsorted++;
+    lines.push('- ' + (s ? s.pile + ' (' + s.reason + ')' : 'UNSORTED') + ' | ' + key(n) + ' | ' + n.why);
+  }
+  if (newly.length) lines.push('');
+  lines.push('unsorted: ' + unsorted);
+  fs.mkdirSync(path.dirname(path.resolve(ROOT, o.out)), { recursive: true });
+  fs.writeFileSync(path.resolve(ROOT, o.out), lines.join('\n') + '\n');
+  process.stdout.write(counts.join('\n') + '\nnewly refused: ' + newly.length + '\nunsorted: ' + unsorted + '\nwrote ' + o.out + '\n');
+  return unsorted;
+}
+
+// Every shell command in the saved sessions, distinct, in first-seen order.
+function sessionCommands(dir) {
+  let files;
+  try { files = fs.readdirSync(dir).filter((n) => n.endsWith('.jsonl')).sort(); } catch (e) { die('could not read the sessions folder ' + dir + ': ' + e.message); }
+  const seen = new Set();
+  let total = 0;
+  for (const name of files) {
+    for (const line of fs.readFileSync(path.join(dir, name), 'utf8').split('\n')) {
+      if (line.indexOf('"tool_use"') === -1) continue;
+      let rec;
+      try { rec = JSON.parse(line); } catch (e) { continue; }
+      const content = rec && rec.message && Array.isArray(rec.message.content) ? rec.message.content : [];
+      for (const c of content) {
+        if (c && c.type === 'tool_use' && (c.name === 'Bash' || c.name === 'Monitor') && c.input && typeof c.input.command === 'string') {
+          total++;
+          seen.add(c.input.command);
+        }
+      }
+    }
+  }
+  return { files: files.length, total, commands: [...seen] };
+}
+
+function replayPushGuard(o) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'replay-push-guard-'));
+  try {
+    oldScript(o.base, tmp, 'run-checks.js');
+    const before = require(oldScript(o.base, tmp, 'push-guard.js'));
+    const after = require(path.join(ROOT, '.claude', 'scripts', 'push-guard.js'));
+    const dir = o.sessions || path.join(os.homedir(), '.claude', 'projects', ROOT.replace(/[\\/]/g, '-'));
+    const s = sessionCommands(dir);
+    const judge = (g, c) => { try { return g.classify(c); } catch (e) { return { decision: 'error', reason: e.message }; } };
+    const newly = [];
+    for (const c of s.commands) {
+      const was = judge(before, c);
+      const now = judge(after, c);
+      if (now.decision === 'deny' && was.decision !== 'deny') newly.push({ c, why: (now.code || '') + ': ' + String(now.reason || '').split('\n')[0].slice(0, 200) });
+    }
+    writeResult(o, 'replay of shell commands: the push guard at ' + o.base + ' against the push guard now',
+      ['sessions read: ' + s.files, 'commands read: ' + s.total, 'distinct commands: ' + s.commands.length], newly, (n) => JSON.stringify(n.c));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 }
 
 function replayChecks(o) {
@@ -153,3 +230,4 @@ function replayChecks(o) {
 
 const opts = parseArgs(process.argv.slice(2));
 if (opts.mode === 'checks') replayChecks(opts);
+else if (opts.mode === 'push-guard') replayPushGuard(opts);

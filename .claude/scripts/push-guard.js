@@ -136,6 +136,13 @@ const WRAPPERS = new Set(['env', 'command', 'exec', 'builtin', 'nohup', 'nice', 
 // Shell words that start a command and still run the git after them
 // (if git push ...; then, ! git push, a loop's do, coproc).
 const KEYWORDS = new Set(['if', 'then', 'elif', 'else', 'do', 'while', 'until', '!', 'coproc']);
+// The programs that treat a following "git push" as text (issue 325, ledger
+// F2): echo git push prints it, grep -r git push searches for it. Any other
+// program in front of git push is read as running it, as a wrapper is: an
+// unknown one used to be read as text, so it ran the push unseen.
+const DATA_PROGRAMS = new Set(['echo', 'printf', 'print', ':', 'true', 'false', 'test', '[', 'cat', 'less', 'more',
+  'grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack', 'sed', 'awk', 'man', 'info', 'help', 'which', 'type', 'whatis',
+  'apropos', 'tldr', 'printenv', 'head', 'tail', 'wc', 'ls', 'stat', 'file', 'diff', 'jq']);
 // What may read a push's output through a pipe.
 const OUTPUT_FILTERS = new Set(['tail', 'head', 'grep', 'egrep', 'fgrep', 'cat', 'wc']);
 // git's own options that take the next word as their value.
@@ -410,8 +417,65 @@ function isOutputFilter(words) {
 function runnerOf(words, g) {
   if (g === 0) return words[0] === 'git' ? 'git' : 'path';
   if (words.slice(0, g).every(function (w) { return KEYWORDS.has(w); })) return 'keyword';
-  if (ASSIGNMENT.test(words[0]) || WRAPPERS.has(base(words[0]))) return 'wrapper';
-  return 'data';
+  // The program is the first word after any shell words (if echo git push).
+  let j = 0;
+  while (j < g && KEYWORDS.has(words[j])) j++;
+  if (ASSIGNMENT.test(words[j]) || WRAPPERS.has(base(words[j]))) return 'wrapper';
+  return DATA_PROGRAMS.has(base(words[j])) ? 'data' : 'wrapper';
+}
+
+// Host commands that push the branch themselves (issue 325, ledger F2): gh
+// repo create --push, and glab mr create with --fill (which turns --push on)
+// or --push. Both are on the seed's no-ask list, and neither holds a git push
+// for the guard to read. Text that only names them (echo, a quoted body) is
+// not a run of them.
+const HOST_PUSH_HINT = 'Create it without --push or --fill, then send the branch with git push, which the guard scans.';
+function hostPush(words) {
+  for (let k = 0; k + 2 < words.length; k++) {
+    const name = base(words[k]);
+    if (name !== 'gh' && name !== 'glab') continue;
+    if (k > 0 && runnerOf(words, k) === 'data') continue;
+    const rest = words.slice(k + 3);
+    const pushes = (w) => w === '--push' || (/^--push=/.test(w) && w !== '--push=false');
+    if (name === 'gh' && words[k + 1] === 'repo' && words[k + 2] === 'create' && rest.some(pushes)) {
+      return deny('host-push', 'gh repo create --push sends the branch itself, past the scan', HOST_PUSH_HINT);
+    }
+    if (name === 'glab' && words[k + 1] === 'mr' && words[k + 2] === 'create' && rest.some((w) => pushes(w) || w === '--fill' || w === '-f')) {
+      return deny('host-push', 'glab mr create --fill or --push sends the branch itself, past the scan', HOST_PUSH_HINT);
+    }
+  }
+  return null;
+}
+
+// A git command that runs other commands, or pushes on its own (issue 325,
+// ledger F2): git submodule foreach, git rebase --exec (-x) and git bisect
+// run start the command they are given, and git subtree push sends a split
+// branch to a remote. A push inside any of them is refused, read the way a
+// shell's -c script is.
+const RUNS_PUSH_HINT = 'Run the push as its own command, git push, which the guard scans.';
+function innerPush(sub, rest, level) {
+  const runsPush = (script) => level >= MAX_DEPTH ? namesGitPush(shellText(script)) : classify(script, level + 1).decision !== 'none';
+  if (sub === 'subtree' && rest[0] === 'push') {
+    return deny('runs-push', 'git subtree push sends a split branch to a remote, past the scan', 'Split it with git subtree split, then push that branch with git push, which the guard scans.');
+  }
+  if (sub === 'submodule' && rest.indexOf('foreach') !== -1) {
+    const script = rest.slice(rest.indexOf('foreach') + 1).filter((w) => w !== '--recursive' && w !== '-q' && w !== '--quiet').join(' ');
+    if (runsPush(script)) return deny('runs-push', 'git submodule foreach runs a push in each submodule, where the guard cannot check it', RUNS_PUSH_HINT);
+  }
+  if (sub === 'rebase') {
+    for (let i = 0; i < rest.length; i++) {
+      const w = rest[i];
+      let script = null;
+      if (w === '--exec' || w === '-x') script = rest[i + 1] || '';
+      else if (w.startsWith('--exec=')) script = w.slice(7);
+      else if (/^-x./.test(w)) script = w.slice(2);
+      if (script !== null && runsPush(script)) return deny('runs-push', 'git rebase --exec runs a push after each commit, where the guard cannot check it', RUNS_PUSH_HINT);
+    }
+  }
+  if (sub === 'bisect' && rest[0] === 'run' && runsPush(rest.slice(1).join(' '))) {
+    return deny('runs-push', 'git bisect run runs a push at each step, where the guard cannot check it', RUNS_PUSH_HINT);
+  }
+  return null;
 }
 
 // True when the folder after -C is read exactly as git will get it: a plain
@@ -442,6 +506,8 @@ function segmentPush(words, level, meta) {
     const pushes = level >= MAX_DEPTH ? namesGitPush(shellText(script)) : classify(script, level + 1).decision !== 'none';
     if (pushes) return { deny: deny('shell', 'the push runs inside ' + name + ', where the guard cannot check it') };
   }
+  const host = hostPush(words);
+  if (host) return { deny: host };
   let g = -1;
   for (let k = 0; k < words.length; k++) {
     const name = base(words[k]);
@@ -461,7 +527,9 @@ function segmentPush(words, level, meta) {
     const definesAlias = options.some(function (o, i) {
       return (o === '-c' || o === '--config-env') && /^alias\./i.test(options[i + 1] || '');
     });
-    return definesAlias ? { deny: deny('options', 'it defines a git alias with -c, which could stand for push') } : null;
+    if (definesAlias) return { deny: deny('options', 'it defines a git alias with -c, which could stand for push') };
+    const inner = innerPush(words[k], words.slice(k + 1), level);
+    return inner ? { deny: inner } : null;
   }
   if (runner === 'wrapper') return { deny: deny('wrapper', 'git runs under ' + words[0] + ', which the guard cannot see through') };
   if (runner === 'keyword') {
@@ -790,6 +858,10 @@ function respond(call, command) {
   return scanAnswer(call, verdict.push);
 }
 
+// A push in a PowerShell command: git, any options, then push; or a host
+// command that pushes on its own.
+const POWERSHELL_PUSH = /\bgit(?:\.exe)?(?:\s+-\S+(?:\s+\S+)?)*\s+push\b|\bgh(?:\.exe)?\s+repo\s+create\b[^\n]*--push|\bglab(?:\.exe)?\s+mr\s+create\b[^\n]*(?:--fill|--push|\s-f\b)/i;
+
 // The hook's entry: read the call, print the answer. A failure is judged by
 // the command once it is known, by the raw input before that.
 function main() {
@@ -801,11 +873,24 @@ function main() {
     let call;
     try { call = JSON.parse(raw); } catch (e) { throw new Error('its input is not the JSON Claude Code sends'); }
     if (call === null || typeof call !== 'object' || typeof call.tool_name !== 'string') throw new Error('its input is not a tool call');
+    // Since issue 325 (ledger F3) the hook also sees the Monitor tool, whose
+    // command runs in the same shell as Bash's and is read the same way (a
+    // Monitor call that opens a web socket runs no command), and the
+    // PowerShell tool, whose syntax the guard does not read: a push there is
+    // refused with the advice to push from the shell tool.
+    const command = call.tool_input && call.tool_input.command;
     if (call.tool_name === 'Bash') {
-      const command = call.tool_input && call.tool_input.command;
       if (typeof command !== 'string') throw new Error('the Bash call carries no command');
       judged = command;
       result = respond(call, command);
+    } else if (call.tool_name === 'Monitor' && typeof command === 'string') {
+      judged = command;
+      result = respond(call, command);
+    } else if (call.tool_name === 'PowerShell' && typeof command === 'string') {
+      judged = command;
+      if (POWERSHELL_PUSH.test(command)) {
+        result = answer('deny', denyReason('it runs in the PowerShell tool, whose commands the guard does not read', 'Push from the shell tool instead, where the guard reads the push and scans it.'));
+      }
     }
   } catch (e) {
     result = /push/i.test(judged) ? answer('deny', failReason(e)) : null;

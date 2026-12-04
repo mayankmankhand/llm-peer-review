@@ -665,7 +665,7 @@
     "tk/scripts/merge-check.js": {
       "path": ".agents/tk/scripts/merge-check.js",
       "tool": "all",
-      "sha256": "c47069441da5644ad4e5208fdbcb5dba991c602a83f7d90f5196d89f3eb938fa"
+      "sha256": "24128fe419696b638128822a0c960012e9d6f0c23f6f55af26cd477b1c3e0bc2"
     },
     "tk/scripts/merge-findings.js": {
       "path": ".agents/tk/scripts/merge-findings.js",

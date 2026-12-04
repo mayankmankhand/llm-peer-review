@@ -813,7 +813,9 @@ function build(src, version, opts) {
       // The push guard (#260) sees every Bash command and answers only for a
       // push. It always exits 0, so onFailure fires only on a crash or a
       // hang, and then blocks the command instead of letting a push through.
-      PreToolUse: [{ matcher: 'Bash', hooks: [{
+      // Since issue 325 (ledger F3) it also sees the PowerShell and Monitor
+      // tools, which run commands too.
+      PreToolUse: [{ matcher: 'Bash|PowerShell|Monitor', hooks: [{
         type: 'command',
         command: 'node "${CLAUDE_PLUGIN_ROOT}/scripts/' + PUSH_GUARD_SCRIPT + '"',
         timeout: 120,

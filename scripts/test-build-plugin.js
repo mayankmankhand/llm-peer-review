@@ -376,7 +376,10 @@ const guardEntries = hooks.hooks.PreToolUse || [];
 const entryRunning = (script) => guardEntries.find(e => (e.hooks || []).some(h => String(h.command).includes('/scripts/' + script))) || {};
 const pushEntry = entryRunning('push-guard.js');
 const guardHooks = pushEntry.hooks || [];
-check('the PreToolUse hook runs push-guard.js and blocks when it fails', pushEntry.matcher === 'Bash' && guardHooks.length === 1 &&
+// Since issue 325 (ledger F3) the guard watches three tools; the next check
+// holds the matcher.
+check('812: the push guard hook covers Bash, PowerShell and Monitor', pushEntry.matcher === 'Bash|PowerShell|Monitor', JSON.stringify(pushEntry.matcher));
+check('the PreToolUse hook runs push-guard.js and blocks when it fails', guardHooks.length === 1 &&
   guardHooks[0].type === 'command' && guardHooks[0].command === 'node "${CLAUDE_PLUGIN_ROOT}/scripts/push-guard.js"' && guardHooks[0].timeout === 120 && guardHooks[0].onFailure === 'block',
   JSON.stringify(hooks.hooks.PreToolUse));
 // The folder guard (#282) fails open: no onFailure, so a crash or a timeout lets

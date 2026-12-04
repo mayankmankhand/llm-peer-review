@@ -485,6 +485,12 @@ function cutFlag(cut, before, mainRef) {
 function checkLanding(c, mainRef, excl, kept, notes) {
   const flags = [];
   if (!isAncestor(c.cut, c.before)) flags.push(cutFlag(c.cut, c.before, mainRef));
+  // The cut must be on the branch too (issue 325, ledger F6): a recorded cut
+  // that main holds and the branch does not names the wrong start, and the
+  // rules below would read the wrong range.
+  else if (c.tip && !isAncestor(c.cut, c.tip)) {
+    flags.push({ rule: 'cut', cut: c.cut, message: 'the cut ' + c.cut.slice(0, 7) + ' is not on the branch: the branch does not hold it, so the recorded cut is wrong and the landing checks would read the wrong range' });
+  }
   const one = ruleOne(c, excl, kept);
   const two = c.tip ? ruleTwo(c, excl, kept, notes) : { flags: [], suppressed: 0 };
   return { flags: flags.concat(one.flags, two.flags), suppressed: one.suppressed + two.suppressed };

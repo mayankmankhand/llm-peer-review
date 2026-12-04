@@ -209,7 +209,11 @@ for (const style of ['merge', 'squash', 'rebase']) {
     if (style !== 'merge') {
       const mb = g(dir, ['merge-base', byPr.C.l.before, rev(dir, 'C')]).trim();
       const weak = landing(dir, Object.assign({}, byPr.C.l, { cut: mb }));
-      check(style + ': with the merge-base as the cut, C\'s losses are invisible (why the cut is recorded)', weak.status === 0 && weak.json.flagged === 0, weak.stderr);
+      // The merge-base after the landing is not on the branch's recorded tip, so
+      // since issue 325 (ledger F6) the cut check names it; the rules still see
+      // none of C's losses from there, which is why the cut is recorded.
+      check(style + ': with the merge-base as the cut, C\'s losses are invisible and the cut check names the wrong cut',
+        weak.status === 1 && weak.json.flags.length === 1 && weak.json.flags[0].rule === 'cut', weak.stderr);
     }
   });
 }
@@ -323,6 +327,23 @@ section('kept on purpose: suppresses exactly its flag, in a --kept file or a lat
   const one = landing(dir2, lx, ['--kept', kf]);
   check('X\'s whole-file fix removes both "same" lines: 2 flags', all.json && all.json.flagged === 2, all.stderr);
   check('keeping c1\'s line leaves c2\'s same-text line flagged', one.json && one.json.flagged === 1 && one.json.keptOnPurpose === 1 && !one.json.flags[0].addedBy.startsWith(c1.slice(0, 7)), one.stderr);
+});
+
+// --- 812. a cut point the branch does not hold (issue 325, ledger F6) -------------------
+section('812. a cut point that is on main but not on the branch', () => {
+  const dir = newRepo('cut812');
+  write(dir, 'a.txt', 'a\n');
+  commitAll(dir, 'M0');
+  g(dir, ['branch', 'W', 'main']);
+  g(dir, ['checkout', '-q', 'W']); write(dir, 'w.txt', 'w\n'); commitAll(dir, 'W work'); g(dir, ['checkout', '-q', 'main']);
+  write(dir, 'a.txt', 'a\nb\n');
+  const m1 = commitAll(dir, 'M1 moves main');
+  // The recorded cut names a commit on main that W was never cut from.
+  g(dir, ['config', 'branch.W.tkCut', m1]);
+  const lw = land(dir, 'merge', 'W', 'good', () => {});
+  const r = landing(dir, lw);
+  check('812: a cut point that is not on the branch is flagged',
+    r.status === 1 && r.json && r.json.flags.some((f) => f.rule === 'cut' && /not on the branch|branch does not hold/.test(f.message)), r.stdout + r.stderr);
 });
 
 // --- the cut point ----------------------------------------------------------------------
