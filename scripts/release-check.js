@@ -11,6 +11,9 @@
 //                                 [--remote <name|url>]
 //   TK_RELEASE_CATCH_OVERRIDE='<reason>'  passes a failing catch-rate check (7)
 //                                         with the reason printed first
+//   TK_RELEASE_NPM_AUDIT_JSON=<file>      the package scan (10) reads npm
+//                                         audit's report from <file> instead
+//                                         of running npm (the gate's tests)
 //
 // Why it exists: the toolkit ships as the `tk` plugin, and Claude Code caches a
 // plugin by its version. Commits that changed plugin/ without bumping
@@ -147,6 +150,23 @@
 //                    a rebuild. No line for a commit without the list; under
 //                    --tests-only an `info lesson list` line on the working
 //                    tree instead, never counted.
+//  10. Package scan - `npm audit --json --prefix .claude/scripts` on the
+//                    toolkit's own packages (issue #325, v8.1.2). plugin/
+//                    carries two copies built from them, which check 2
+//                    already holds to their source, so only the source is
+//                    scanned. A moderate or low advisory prints an
+//                    `info package scan` line and is never counted; a high or
+//                    critical one fails, naming the package, the severity and
+//                    the advisory (npm's id and its page). A scan that cannot
+//                    run (npm missing, no network, a report that is not npm
+//                    audit's JSON) fails too. One line per run, read from the
+//                    working tree like checks 1 and 2; skipped with a note
+//                    when the repo has no .claude/scripts/package.json (the
+//                    tests' scratch repos). TK_RELEASE_NPM_AUDIT_JSON=<file>
+//                    hands it npm audit's report from a file, for the gate's
+//                    own tests, which never reach the network; it says so on
+//                    stderr and in the check's line, and a file that cannot be
+//                    read is a scan that cannot run.
 //
 // After check 2 it also prints one `info prompt load` line: how many words each
 // prompt file loads against scripts/prompt-load-baseline.json (issue #206). It is
@@ -164,22 +184,24 @@
 //   --remote <name|url>        the remote a push to main goes to; check 5 asks
 //                              it (git ls-remote) for the release tag.
 // Each distinct commit named gets its own checks 3, 4 and 5, read from committed
-// state (`git show <sha>:<path>`). The suites and the build check always run on
-// the working tree. --repo points every check at another clone (tests).
+// state (`git show <sha>:<path>`). The suites, the build check and the package
+// scan always run on the working tree. --repo points every check at another
+// clone (tests).
 //
 // --tests-only is the everyday test run (`npm test`, and CI): checks 1, 2 and
 // R only. Checks T, 3, 4, 5 and 6 judge a release (a bumped version, a marketplace
 // pin, a tag), which a commit in the middle of a cycle does not have yet and a
 // CI checkout, fetched without tags, cannot show. They are skipped with one
 // line saying so; checks 7 and 8 judge a release too, and under this flag the
-// catch rate and the lesson list print info lines instead. The suites still go
-// through the same exit-code-only runner.
+// catch rate and the lesson list print info lines instead. Check 10 needs the
+// network, which the everyday run never uses, so it is skipped too and named in
+// that same line. The suites still go through the same exit-code-only runner.
 // It cannot be combined with --commit, --pushing-tag or --remote: those only
 // feed the skipped checks, so together they are a usage error, never a quiet
 // way to push without the release checks. `npm run test:release` is the full
 // gate.
 //
-// Dependency-free; git and node run through spawnSync with argument arrays
+// Dependency-free; git, node and npm run through spawnSync with argument arrays
 // (no shell interpolation).
 //
 // Exit codes: 0 every check passed
@@ -238,6 +260,17 @@ const SUITE_TIMEOUT_MS = (() => {
 const CATCH_OVERRIDE = (() => {
   const v = (process.env.TK_RELEASE_CATCH_OVERRIDE || '').trim();
   if (v) console.error('release-check: TK_RELEASE_CATCH_OVERRIDE is set; a failing catch-rate check passes with this reason: ' + v);
+  return v;
+})();
+// The package scan's report from a file instead of from npm (check 10, issue
+// #325): the gate's own tests feed npm audit's JSON this way and never reach
+// the network. Empty or unset runs the real npm audit. Set, it says so on
+// stderr here and in the check's own line, so a release can never pass on a
+// made-up report unseen. Under the TK_RELEASE_ prefix so the gate's test suite,
+// which drops every TK_RELEASE_ setting before its own runs, never inherits it.
+const AUDIT_JSON = (() => {
+  const v = process.env.TK_RELEASE_NPM_AUDIT_JSON || '';
+  if (v) console.error('release-check: TK_RELEASE_NPM_AUDIT_JSON is set; the package scan reads npm audit\'s report from ' + v + ' instead of running npm audit');
   return v;
 })();
 // The most of a suite's output kept, per stream: a failing suite shows its
@@ -1133,6 +1166,103 @@ function checkSandboxProof(target) {
   report(name, true, at + 'the sandbox test result was made on this build\'s scripts and rules and holds ' + held + ' of ' + ran.length + ' attempts' + (stated ? ', as the newest changelog entry states' : ' (the newest changelog entry states no count)'));
 }
 
+// --- 10. package scan (issue #325, v8.1.2) ---------------------------------------------
+// npm audit on the toolkit's own packages: .claude/scripts/ holds the
+// package.json and lockfile the plugin's scripts install from, and plugin/
+// carries two copies built from them, which check 2 already holds to their
+// source, so only the source is scanned. npm audit asks the registry about
+// every package the lockfile pins and prints one JSON report (npm 7 or later:
+// a `vulnerabilities` object, one entry per vulnerable package, its advisories
+// as objects in `via`, and the names of the packages it is vulnerable through
+// as plain strings there). It exits 1 whenever it finds anything, so 0 and 1
+// both mean the scan ran; a report carrying `error` (no lockfile, no network)
+// means it did not. A moderate or low advisory prints an info line and never
+// decides; a high or critical one fails, as does a severity this check does
+// not know. A scan that cannot run fails as well: a gate that cannot look does
+// not pass. Read from the working tree, once per run, like checks 1 and 2; a
+// repo without .claude/scripts/package.json (the tests' scratch repos) passes
+// with a note. Never under --tests-only, which never reaches the network.
+const PACKAGE_DIR = '.claude/scripts';
+const AUDIT_TIMEOUT_MS = 2 * 60 * 1000;
+const AUDIT_INFO = ['info', 'low', 'moderate'];
+// One line of npm's text, so a reason stays one line.
+const oneLine = (t) => String(t || '').split('\n').map(l => l.trim()).filter(Boolean)[0] || '';
+function checkPackageScan() {
+  const name = 'package scan';
+  const dir = path.join(REPO, ...PACKAGE_DIR.split('/'));
+  if (!fs.existsSync(path.join(dir, 'package.json'))) { report(name, true, 'skipped: no ' + PACKAGE_DIR + '/package.json in this repo'); return; }
+  const from = AUDIT_JSON
+    ? 'npm audit report read from TK_RELEASE_NPM_AUDIT_JSON=' + AUDIT_JSON + ', not a real scan: '
+    : 'npm audit on ' + PACKAGE_DIR + ': ';
+  const cannot = (why) => report(name, false, from + 'the scan could not run, ' + why + '; a release needs the scan, so fix that and run the gate again');
+  let text;
+  let npmSaid = '';
+  if (AUDIT_JSON) {
+    try { text = fs.readFileSync(AUDIT_JSON, 'utf8'); } catch (e) {
+      cannot('TK_RELEASE_NPM_AUDIT_JSON names ' + AUDIT_JSON + ', which cannot be read (' + (e.code || e.message) + ')');
+      return;
+    }
+  } else {
+    const r = spawnSync('npm', ['audit', '--json', '--prefix', dir], { cwd: REPO, env: CHILD_ENV, encoding: 'utf8', timeout: AUDIT_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
+    if (r.error) {
+      const code = r.error.code || r.error.message;
+      cannot(code === 'ENOENT' ? 'npm was not found on PATH'
+        : code === 'ETIMEDOUT' ? 'npm audit ran past ' + (AUDIT_TIMEOUT_MS / 1000) + ' seconds and was stopped'
+        : 'npm audit did not start (' + code + ')');
+      return;
+    }
+    npmSaid = oneLine(r.stderr);
+    if (r.status !== 0 && r.status !== 1) {
+      cannot('npm audit exited ' + (r.status === null ? 'on signal ' + r.signal : r.status) + (npmSaid ? ': ' + npmSaid : ''));
+      return;
+    }
+    text = r.stdout;
+  }
+  let j = null;
+  try { j = JSON.parse(text); } catch (e) { j = null; }
+  if (!j || typeof j !== 'object' || Array.isArray(j)) { cannot("npm audit's report is not JSON" + (npmSaid ? ' (npm said: ' + npmSaid + ')' : '')); return; }
+  if (j.error) {
+    const e = j.error && typeof j.error === 'object' ? j.error : {};
+    cannot('npm audit reported ' + (e.code || 'an error') + (oneLine(e.summary) ? ': ' + oneLine(e.summary) : ''));
+    return;
+  }
+  const vulns = j.vulnerabilities;
+  if (!vulns || typeof vulns !== 'object' || Array.isArray(vulns)) { cannot("npm audit's report has no vulnerabilities list (npm 7 or later writes one)"); return; }
+  // Every advisory once, by the package it is filed against and npm's id: a
+  // package vulnerable only through another names that one in `via`, and that
+  // one's own entry carries the advisory.
+  const sev = (s) => String(s || 'unknown').toLowerCase();
+  const found = new Map();
+  for (const [pkg, v] of Object.entries(vulns)) {
+    for (const a of (v && Array.isArray(v.via) ? v.via : [])) {
+      if (!a || typeof a !== 'object') continue;
+      const p = String(a.dependency || a.name || pkg);
+      const key = p + '|' + (a.source || a.url || a.title || '');
+      if (!found.has(key)) found.set(key, { pkg: p, severity: sev(a.severity || (v && v.severity)), id: a.source, url: a.url, title: oneLine(a.title) });
+    }
+  }
+  const order = (a) => ['critical', 'high', 'moderate', 'low', 'info'].indexOf(a.severity);
+  const advisories = [...found.values()].sort((a, b) => order(a) - order(b) || a.pkg.localeCompare(b.pkg));
+  const named = (a) => a.pkg + ' ' + a.severity + ', advisory ' + [a.id, a.url].filter(Boolean).join(' ') + (a.title ? ' (' + a.title + ')' : '');
+  const mild = advisories.filter(a => AUDIT_INFO.includes(a.severity));
+  const blocking = advisories.filter(a => !AUDIT_INFO.includes(a.severity));
+  for (const a of mild) console.log('  info package scan - ' + named(a));
+  // An entry whose own severity is high or critical with no such advisory in
+  // the whole report is a report this check cannot read, and it fails too.
+  const unread = Object.entries(vulns).filter(([, v]) => !AUDIT_INFO.includes(sev(v && v.severity))).map(([pkg, v]) => pkg + ' ' + sev(v && v.severity));
+  if (blocking.length) {
+    report(name, false, from + blocking.length + ' high or critical ' + (blocking.length === 1 ? 'advisory' : 'advisories') + ': '
+      + blocking.slice(0, 5).map(named).join(' | ') + (blocking.length > 5 ? ' | and ' + (blocking.length - 5) + ' more' : '')
+      + '; update the package in ' + PACKAGE_DIR + ' (npm audit fix --prefix ' + PACKAGE_DIR + '), rebuild plugin/ (node scripts/build-plugin.js) and commit');
+    return;
+  }
+  if (unread.length) {
+    report(name, false, from + 'the report rates ' + unread.slice(0, 5).join(', ') + ' with no advisory of that severity in it; read npm audit --prefix ' + PACKAGE_DIR + ' by hand before the release');
+    return;
+  }
+  report(name, true, from + 'no high or critical advisory' + (mild.length ? '; ' + mild.length + ' moderate or low printed above as info' : ', no advisory at all'));
+}
+
 // --- info: lesson list (issue #301) ----------------------------------------------------
 // Not a check: never counted, never fails. Under --tests-only (npm test, CI) it
 // says whether the working tree's starter lesson list carries every lead of
@@ -1207,8 +1337,11 @@ function checkCommits() {
   infoCatchRate();
   if (opts.testsOnly) {
     infoLessonList();
-    report('release checks', true, 'skipped (--tests-only): tag version, version bump, marketplace ref, release tag and landings judge a release, not an everyday test run; run without the flag for the full gate');
-  } else checkCommits();
+    report('release checks', true, 'skipped (--tests-only): tag version, version bump, marketplace ref, release tag and landings judge a release, not an everyday test run, and the package scan needs the network; run without the flag for the full gate');
+  } else {
+    checkCommits();
+    checkPackageScan();
+  }
   const failedCount = results.filter(ok => !ok).length;
   console.log('release-check: ' + (results.length - failedCount) + ' passed, ' + failedCount + ' failed');
   process.exit(failedCount ? 1 : 0);

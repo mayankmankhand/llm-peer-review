@@ -1112,6 +1112,144 @@ function releaseRepo(version, tag, opt) {
     release.status === 0 && everyday.status === 0 && !/lesson list/.test(release.out) && !/lesson list/.test(everyday.out), lessonDetail(release.out + everyday.out));
 }
 
+// --- 10. package scan (issue 325, v8.1.2) ----------------------------------------------
+// A release run scans the toolkit's own packages (.claude/scripts/, which
+// plugin/'s two copies are built from) with npm audit: a moderate or low
+// advisory prints an info line, a high or critical one refuses the release,
+// and so does a scan that cannot run. This suite never reaches the network:
+// TK_RELEASE_NPM_AUDIT_JSON hands the check npm audit's report from a file,
+// and where the spawn itself is tested a stub npm on PATH prints the report.
+// Each scratch repo is a tagged release that passes every other check, with a
+// package.json under .claude/scripts/ in its working tree only (the scan reads
+// the working tree, as the suites and the build check do), so the package scan
+// alone decides.
+{
+  const scanRepo = () => {
+    const repo = releaseRepo('1.1.0', 'v1.1.0');
+    write(repo, '.claude/scripts/package.json', JSON.stringify({ name: 'fixture-scripts', version: '0.0.0', private: true, dependencies: { 'tar-lite': '^1.0.0' } }, null, 2) + '\n');
+    write(repo, '.claude/scripts/package-lock.json', JSON.stringify({ name: 'fixture-scripts', lockfileVersion: 3, packages: {} }, null, 2) + '\n');
+    return repo;
+  };
+  // npm audit's own report shape (auditReportVersion 2): one entry per
+  // vulnerable package, its advisories as objects in `via`. `through` adds a
+  // package that is vulnerable only because it depends on another (its `via`
+  // is that package's name, not an advisory), as npm writes a parent package.
+  function auditReport(advisories, through) {
+    const vulnerabilities = {};
+    const counts = { info: 0, low: 0, moderate: 0, high: 0, critical: 0, total: 0 };
+    for (const a of advisories) {
+      vulnerabilities[a.pkg] = { name: a.pkg, severity: a.severity, isDirect: false,
+        via: [{ source: a.id, name: a.pkg, dependency: a.pkg, title: a.title, url: 'https://github.com/advisories/' + a.ghsa, severity: a.severity, cwe: [], range: '<9.9.9' }],
+        effects: [], range: '<9.9.9', nodes: ['node_modules/' + a.pkg], fixAvailable: true };
+      counts[a.severity]++; counts.total++;
+    }
+    for (const [pkg, dep] of Object.entries(through || {})) {
+      vulnerabilities[pkg] = { name: pkg, severity: vulnerabilities[dep].severity, isDirect: true, via: [dep], effects: [], range: '*', nodes: ['node_modules/' + pkg], fixAvailable: false };
+      vulnerabilities[dep].effects.push(pkg);
+      counts[vulnerabilities[dep].severity]++; counts.total++;
+    }
+    return JSON.stringify({ auditReportVersion: 2, vulnerabilities, metadata: { vulnerabilities: counts, dependencies: { prod: 4, dev: 0, optional: 0, peer: 0, peerOptional: 0, total: 4 } } }, null, 2) + '\n';
+  }
+  const HIGH = { pkg: 'tar-lite', severity: 'high', id: 1100001, ghsa: 'GHSA-aaaa-bbbb-cccc', title: 'Path traversal in tar-lite' };
+  const CRITICAL = { pkg: 'zip-lite', severity: 'critical', id: 1100004, ghsa: 'GHSA-kkkk-mmmm-nnnn', title: 'Code execution in zip-lite' };
+  const MODERATE = { pkg: 'ms-lite', severity: 'moderate', id: 1100002, ghsa: 'GHSA-dddd-eeee-ffff', title: 'Slow pattern in ms-lite' };
+  const LOW = { pkg: 'qs-lite', severity: 'low', id: 1100003, ghsa: 'GHSA-gggg-hhhh-jjjj', title: 'Prototype pollution in qs-lite' };
+  const reports = tmp('release-audit-');
+  const reportFile = (name, text) => { const f = path.join(reports, name); fs.writeFileSync(f, text); return f; };
+  const seam = (file) => ({ TK_RELEASE_NPM_AUDIT_JSON: file });
+  const scan = (out) => line(out, 'package scan');
+  const infos = (out) => out.split('\n').filter((l) => /^ {2}info package scan - /.test(l));
+  const scanDetail = (out) => [scan(out) || summaryLine(out)].concat(infos(out)).join(' / ');
+  const fails = (out) => (out.match(/^ {2}FAIL /mg) || []).length;
+
+  // A high advisory (with a parent package vulnerable only through it) and a
+  // moderate one: the release is refused, naming the high one by package,
+  // severity and advisory, and the moderate one prints as information only.
+  const highFile = reportFile('high.json', auditReport([HIGH, MODERATE], { 'playwright-lite': 'tar-lite' }));
+  const high = run(scanRepo(), ['--skip-suites'], seam(highFile));
+  const critical = run(scanRepo(), ['--skip-suites'], seam(reportFile('critical.json', auditReport([CRITICAL]))));
+  check('812: a release is refused when the toolkit packages carry a high or critical advisory',
+    high.status === 1 && isFail(high.out, 'package scan') && fails(high.out) === 1
+    && /tar-lite high\b/.test(scan(high.out)) && /GHSA-aaaa-bbbb-cccc/.test(scan(high.out)) && /1100001/.test(scan(high.out)) && !/ms-lite/.test(scan(high.out))
+    && critical.status === 1 && isFail(critical.out, 'package scan') && fails(critical.out) === 1
+    && /zip-lite critical\b/.test(scan(critical.out)) && /GHSA-kkkk-mmmm-nnnn/.test(scan(critical.out)),
+    scanDetail(high.out) + ' // ' + scanDetail(critical.out));
+  check('package scan: the moderate advisory beside the high one prints as an info line, not in the refusal',
+    infos(high.out).length === 1 && /moderate/.test(infos(high.out)[0]) && /ms-lite/.test(infos(high.out)[0]) && /GHSA-dddd-eeee-ffff/.test(infos(high.out)[0]),
+    scanDetail(high.out));
+  // A test seam is never silent: a notice on every run that sets it, and the
+  // check's own line names the file it read instead of running npm.
+  check('package scan: the report file seam prints a notice and the check line names the file',
+    /TK_RELEASE_NPM_AUDIT_JSON is set/.test(high.out) && scan(high.out).includes(highFile), scanDetail(high.out));
+
+  // Moderate and low only: information, never a refusal.
+  const mild = run(scanRepo(), ['--skip-suites'], seam(reportFile('mild.json', auditReport([MODERATE, LOW]))));
+  check('package scan: moderate and low advisories print info lines and the release passes',
+    mild.status === 0 && isOk(mild.out, 'package scan') && fails(mild.out) === 0 && infos(mild.out).length === 2
+    && infos(mild.out).some((l) => /moderate/.test(l) && /ms-lite/.test(l) && /GHSA-dddd-eeee-ffff/.test(l))
+    && infos(mild.out).some((l) => /\blow\b/.test(l) && /qs-lite/.test(l) && /GHSA-gggg-hhhh-jjjj/.test(l)),
+    scanDetail(mild.out));
+  const clean = run(scanRepo(), ['--skip-suites'], seam(reportFile('clean.json', auditReport([]))));
+  check('package scan: a clean report passes with no info line', clean.status === 0 && isOk(clean.out, 'package scan') && infos(clean.out).length === 0, scanDetail(clean.out));
+
+  // --tests-only (npm test, CI) never reaches the network: no scan, no line,
+  // even with a high advisory in the report file; the skip line names it.
+  const everyday = run(scanRepo(), ['--skip-suites', '--tests-only'], seam(highFile));
+  check('package scan: --tests-only skips it with the other release checks',
+    everyday.status === 0 && scan(everyday.out) === '' && infos(everyday.out).length === 0 && /package scan/.test(line(everyday.out, 'release checks')),
+    scanDetail(everyday.out) + ' / ' + line(everyday.out, 'release checks'));
+
+  // A repo with no .claude/scripts/package.json (every other scratch repo in
+  // this file, and any project but the toolkit) passes with a note.
+  const bare = run(releaseRepo('1.1.0', 'v1.1.0'), ['--skip-suites']);
+  check('package scan: a repo without .claude/scripts/package.json passes with a note',
+    bare.status === 0 && isOk(bare.out, 'package scan') && /skipped: no \.claude\/scripts\/package\.json/.test(scan(bare.out)), scanDetail(bare.out));
+
+  // A scan that cannot run refuses the release: a report file that is missing,
+  // one that is not JSON, and one where npm itself reported an error (the
+  // network down) all fail and say the scan could not run.
+  const missingFile = path.join(reports, 'no-such-report.json');
+  const missing = run(scanRepo(), ['--skip-suites'], seam(missingFile));
+  const garbled = run(scanRepo(), ['--skip-suites'], seam(reportFile('garbled.json', 'npm ERR! this is not JSON\n')));
+  const offline = run(scanRepo(), ['--skip-suites'], seam(reportFile('offline.json', JSON.stringify({ error: { code: 'ENOTFOUND', summary: 'request to https://registry.npmjs.org/-/npm/v1/security/advisories/bulk failed', detail: '' } }) + '\n')));
+  check('812: a release is refused when the package scan cannot run',
+    missing.status === 1 && isFail(missing.out, 'package scan') && fails(missing.out) === 1 && /could not run/.test(scan(missing.out)) && scan(missing.out).includes(missingFile)
+    && garbled.status === 1 && isFail(garbled.out, 'package scan') && /could not run/.test(scan(garbled.out))
+    && offline.status === 1 && isFail(offline.out, 'package scan') && /could not run/.test(scan(offline.out)) && /ENOTFOUND/.test(scan(offline.out)),
+    scanDetail(missing.out) + ' // ' + scanDetail(garbled.out) + ' // ' + scanDetail(offline.out));
+
+  // The real spawn, with no seam: a stub npm first on PATH records its
+  // arguments and prints a report, so the gate's own npm call is tested
+  // without the network. npm audit exits 1 whenever it finds anything, so an
+  // exit of 1 with a report is a scan that ran.
+  const bin = tmp('release-npm-');
+  write(bin, 'npm', ['#!/bin/sh', 'printf \'%s\\n\' "$*" > "$NPM_STUB_ARGS"', 'cat "$NPM_STUB_OUT"', 'exit "${NPM_STUB_EXIT:-0}"', ''].join('\n'));
+  fs.chmodSync(path.join(bin, 'npm'), 0o755);
+  const argsFile = path.join(bin, 'args');
+  const stub = (out, exit) => ({ PATH: bin + path.delimiter + process.env.PATH, NPM_STUB_OUT: out, NPM_STUB_EXIT: String(exit), NPM_STUB_ARGS: argsFile });
+  let r = run(scanRepo(), ['--skip-suites'], stub(reportFile('stub-mild.json', auditReport([MODERATE])), 1));
+  const args = fs.existsSync(argsFile) ? fs.readFileSync(argsFile, 'utf8').trim() : '';
+  check('package scan: with no seam the gate runs npm audit --json on .claude/scripts and reads its report',
+    r.status === 0 && isOk(r.out, 'package scan') && /^audit --json --prefix \S*\.claude\/scripts$/.test(args) && infos(r.out).length === 1 && !/TK_RELEASE_NPM_AUDIT_JSON/.test(r.out),
+    scanDetail(r.out) + ' / args: ' + args);
+  r = run(scanRepo(), ['--skip-suites'], stub(highFile, 1));
+  check('package scan: with no seam a high advisory from npm refuses the release', r.status === 1 && isFail(r.out, 'package scan') && /tar-lite/.test(scan(r.out)), scanDetail(r.out));
+  r = run(scanRepo(), ['--skip-suites'], stub(path.join(reports, 'offline.json'), 1));
+  check('package scan: with no seam an npm error (the network down) is a scan that could not run',
+    r.status === 1 && isFail(r.out, 'package scan') && /could not run/.test(scan(r.out)) && /ENOTFOUND/.test(scan(r.out)), scanDetail(r.out));
+  r = run(scanRepo(), ['--skip-suites'], stub(path.join(reports, 'garbled.json'), 7));
+  check('package scan: with no seam npm exiting 7 is a scan that could not run',
+    r.status === 1 && isFail(r.out, 'package scan') && /could not run/.test(scan(r.out)) && /\b7\b/.test(scan(r.out)), scanDetail(r.out));
+  // No npm at all: PATH holds only node and git (linked into a folder of their
+  // own), so the gate runs and finds no npm.
+  const noNpm = tmp('release-no-npm-');
+  fs.symlinkSync(process.execPath, path.join(noNpm, 'node'));
+  fs.symlinkSync(execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim(), path.join(noNpm, 'git'));
+  r = run(scanRepo(), ['--skip-suites'], { PATH: noNpm });
+  check('package scan: with no npm on PATH the scan could not run and the release is refused',
+    r.status === 1 && isFail(r.out, 'package scan') && fails(r.out) === 1 && /could not run/.test(scan(r.out)) && /npm was not found/.test(scan(r.out)), scanDetail(r.out));
+}
+
 // --- hook routing ------------------------------------------------------------------
 const stubDir = tmp('release-hook-stubs-');
 // The tripwire stub records its arguments and the stdin it received, one JSON
