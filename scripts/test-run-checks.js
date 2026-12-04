@@ -2788,6 +2788,65 @@ section('812. allowed reading flags only: git grep, git config, curl, jq, make, 
   check('812: the toolkit scripts refuse the flags that write', ownBad.length === 0, ownBad.join(' | '));
 });
 
+section('812b. "nothing found" means nothing found, and two refused shapes are read', function () {
+  const { guardCheck } = require(SCRIPT);
+
+  // A noMatch was judged on output cut at the 60,000-byte cap, so a hit past
+  // the cut was never seen and the check passed (ledger D8). Past the cap it
+  // is an error that says to narrow the check.
+  write('big-812.txt', ('x'.repeat(99) + '\n').repeat(700) + 'NEEDLE-812\n');
+  const big = runChecks([{ id: 'big', check: 'cat big-812.txt', expect: { noMatch: 'NEEDLE-812' } }], '812-cap');
+  const bigRow = big.byId.big || {};
+  check('812: a nothing-found check whose output passed the cap is an error',
+    bigRow.verdict === 'error' && /cap/.test(bigRow.detail || ''),
+    JSON.stringify(bigRow).slice(0, 300));
+
+  // A path after -- that names nothing: git grep exits 1 and git log prints
+  // nothing, both silently, so a misspelled path passed (ledger D9). A path
+  // that is only in the history (a deleted file) still names something.
+  write('gone-812.txt', 'hello\n');
+  git(['add', 'gone-812.txt']);
+  git(['commit', '-qm', '812 gone']);
+  git(['rm', '-q', 'gone-812.txt']);
+  git(['commit', '-qm', '812 removed']);
+  const paths = runChecks([
+    { id: 'grep-missing', check: 'git grep -n hello -- nosuch-812.txt', expect: { exit: 1 } },
+    { id: 'log-missing', check: 'git log --oneline -- nosuch-812.txt', expect: { lines: { max: 0 } } },
+    { id: 'log-deleted', check: 'git log --oneline -- gone-812.txt', expect: { lines: { min: 1 } } },
+    { id: 'grep-present', check: 'git grep -n nomatch-812 -- f.txt', expect: { exit: 1 } },
+  ], '812-paths');
+  const pr = (id) => paths.byId[id] || {};
+  check('812: a nothing-found check that names a missing path is an error',
+    pr('grep-missing').verdict === 'error' && /matches nothing/.test(pr('grep-missing').detail || '')
+      && pr('log-missing').verdict === 'error' && /matches nothing/.test(pr('log-missing').detail || '')
+      && pr('log-deleted').verdict === 'pass' && pr('grep-present').verdict === 'pass',
+    ['grep-missing', 'log-missing', 'log-deleted', 'grep-present'].map((id) => id + ':' + pr(id).verdict + ' ' + (pr(id).detail || '').slice(0, 80)).join(' | '));
+
+  // A pattern that starts with (?i), the way grep and Python turn off case,
+  // was refused as an invalid group, so its finding went untested (issue 321,
+  // gap 4). At the very start it is the ignore-case flag; anywhere else it
+  // stays refused.
+  write('case-812.txt', 'Hello World\n');
+  const cases = runChecks([
+    { id: 'lead', check: 'cat case-812.txt', expect: { match: '(?i)hello world' } },
+    { id: 'lead-no', check: 'cat case-812.txt', expect: { noMatch: '(?i)HELLO' } },
+    { id: 'mid', check: 'cat case-812.txt', expect: { match: 'Hello(?i)world' } },
+  ], '812-case');
+  const cr = (id) => cases.byId[id] || {};
+  check('812: a pattern that starts with the ignore-case group is read as the case flag',
+    cr('lead').verdict === 'pass' && cr('lead-no').verdict === 'fail' && cr('mid').verdict === 'error',
+    ['lead', 'lead-no', 'mid'].map((id) => id + ':' + cr(id).verdict + ' ' + (cr(id).detail || '').slice(0, 80)).join(' | '));
+
+  // In a Codex project the toolkit's scripts live in .agents/tk/scripts/, and
+  // a check that ran one from there was refused (ledger K3-1).
+  check('812: node runs the toolkit scripts from the Codex copy folder',
+    guardCheck('node .agents/tk/scripts/session-init.js --models', proj) === null
+      && guardCheck('node .agents/tk/scripts/merge-findings.js --verdicts f.txt f.txt', proj) === null
+      && /merge-findings\.js argument/.test(guardCheck('node .agents/tk/scripts/merge-findings.js --checkpoint --ledger f.json', proj) || '')
+      && /node may run only/.test(guardCheck('node .agents/tk/other.js', proj) || ''),
+    guardCheck('node .agents/tk/scripts/session-init.js --models', proj));
+});
+
 console.log('');
 if (failures.length === 0) { console.log(passed + ' checks passed.\n'); process.exit(0); }
 console.log(failures.length + ' FAILED, ' + passed + ' passed:');

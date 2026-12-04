@@ -746,17 +746,18 @@ function gitRule(args) {
   return null;
 }
 
-// node: only the toolkit's own read-only scripts, at one of the four places
+// node: only the toolkit's own read-only scripts, at one of the five places
 // they live: the project's .claude/scripts/ (a copy-install or this repo),
-// ${CLAUDE_PLUGIN_ROOT}/scripts/ (what the plugin build writes into every
-// shipped prompt), and the plugin's stable path under the home folder spelled
-// with ~ or $HOME. No other path, no node flag before the path (-e, -p, -r,
+// the Codex copy's .agents/tk/scripts/ (issue 325, ledger K3-1: a Codex
+// project's checks name that folder), ${CLAUDE_PLUGIN_ROOT}/scripts/ (what the
+// plugin build writes into every shipped prompt), and the plugin's stable path
+// under the home folder spelled with ~ or $HOME. No other path, no node flag before the path (-e, -p, -r,
 // --import and --loader all run code of the caller's choosing), and each
 // script with its reading flags only. The runner expands the path itself
 // before the run (expandNodePath below), because the rebuilt line quotes every
 // word and bash expands nothing in it.
 const NODE_SCRIPTS = 'session-init|merge-findings|pre-push-check|upgrade-audit';
-const NODE_PATH_RE = new RegExp('^(?:\\.claude\\/scripts|\\$\\{CLAUDE_PLUGIN_ROOT\\}\\/scripts'
+const NODE_PATH_RE = new RegExp('^(?:\\.claude\\/scripts|\\.agents\\/tk\\/scripts|\\$\\{CLAUDE_PLUGIN_ROOT\\}\\/scripts'
   + '|(?:~|\\$HOME)\\/\\.claude\\/plugins\\/data\\/tk-llm-peer-review\\/current\\/scripts)\\/(' + NODE_SCRIPTS + ')\\.js$');
 // Each script's reading flags (issue 325, ledger D5). Any other flag is
 // refused, so a check cannot make a script write: merge-findings.js writes
@@ -784,7 +785,7 @@ function nodeRule(args) {
   const m = NODE_PATH_RE.exec(args[0] || '');
   if (!m) {
     return 'refused: node may run only session-init.js, merge-findings.js, pre-push-check.js or upgrade-audit.js from .claude/scripts/, '
-      + '${CLAUDE_PLUGIN_ROOT}/scripts/ or ~/.claude/plugins/data/tk-llm-peer-review/current/scripts/'
+      + '.agents/tk/scripts/, ${CLAUDE_PLUGIN_ROOT}/scripts/ or ~/.claude/plugins/data/tk-llm-peer-review/current/scripts/'
       + (args[0] ? " (got '" + args[0] + "')" : '');
   }
   const okFlags = NODE_SCRIPT_FLAGS[m[1]];
@@ -1476,7 +1477,7 @@ function decide(expect, exitCode, body, parts) {
   } else if (k === 'match' || k === 'noMatch') {
     if (typeof v !== 'string') return err('expect.' + k + ' must be a regex string');
     let re;
-    try { re = new RegExp(v, 'm'); } catch (e) { return err('expect.' + k + ' is not a valid regex: ' + e.message); }
+    try { re = expectRegex(v); } catch (e) { return err('expect.' + k + ' is not a valid regex: ' + e.message); }
     const hit = re.test(body);
     passed = k === 'match' ? hit : (!hit && ran);
   } else {
@@ -1489,6 +1490,38 @@ function decide(expect, exitCode, body, parts) {
     passed = ran && (!hasMin || count >= v.min) && (!hasMax || count <= v.max);
   }
   return { verdict: passed ? 'pass' : 'fail', detail: '' };
+}
+
+// An expect's pattern, compiled as JavaScript with the m flag. A leading
+// `(?i)`, the way grep and Python turn off case, is read as the i flag (issue
+// 321, gap 4): JavaScript has no such group, so the check was refused as an
+// invalid regex and its finding went untested. Only at the very start; one
+// anywhere else is still an invalid group and still refused. Throws as
+// new RegExp does.
+function expectRegex(src) {
+  return src.startsWith('(?i)') ? new RegExp(src.slice(4), 'mi') : new RegExp(src, 'm');
+}
+
+// A path a nothing-found git grep or git log check names after `--` must name
+// something in the project or its history (issue 325, ledger D9): git grep
+// exits 1 and git log prints nothing for a misspelled path, both silently, so
+// the check passed. A path with a glob or pathspec magic is left to git. Null
+// when every path names something, else the first that does not.
+const PATHSPEC_SPECIAL = /[*?[\]]|^:/;
+function missingPathspec(words, cwd, env) {
+  if (words[0] !== 'git') return null;
+  const at = words[1] === '--no-pager' ? 2 : 1;
+  if (words[at] !== 'grep' && words[at] !== 'log') return null;
+  const dash = words.indexOf('--', at + 1);
+  if (dash === -1) return null;
+  for (const p of words.slice(dash + 1)) {
+    if (p === '' || p === '.' || PATHSPEC_SPECIAL.test(p)) continue;
+    if (fs.existsSync(path.resolve(cwd, p))) continue;
+    const r = spawnSync('git', ['log', '-1', '--all', '--format=%H', '--', p], { cwd, env: env || checkEnv(), encoding: 'utf8', timeout: 30000 });
+    if (r.status === 0 && (r.stdout || '').trim() !== '') continue;
+    return p;
+  }
+  return null;
 }
 
 // A "missing" proof (issue #319): an expectation that passes only when its
@@ -1522,7 +1555,7 @@ function foundLines(expect, body) {
   const lines = body.replace(/\n$/, '').split('\n');
   let hits;
   if (Object.keys(expect)[0] === 'noMatch') {
-    const re = new RegExp(expect.noMatch, 'm');
+    const re = expectRegex(expect.noMatch);
     hits = lines.filter((l) => re.test(l));
   } else {
     hits = lines.filter((l) => l.trim() !== '');
@@ -1653,12 +1686,17 @@ function runCheck(line, cwd, timeout, env) {
   if (body && !body.endsWith('\n')) body += '\n';
   body += stderr;
   if (body && !body.endsWith('\n')) body += '\n';
+  // `capped`: the body a pattern is matched against was cut at the cap, so a
+  // hit past the cut cannot be seen (issue 325, ledger D8); attempt() makes a
+  // noMatch on such a body an error instead of a pass.
+  let capped = overflow;
   if (Buffer.byteLength(body, 'utf8') > OUTPUT_CAP_BYTES) {
     body = Buffer.from(body, 'utf8').subarray(0, OUTPUT_CAP_BYTES).toString('utf8');
     if (!body.endsWith('\n')) body += '\n';
     body += '[truncated]\n';
+    capped = true;
   }
-  return { exit, body, stdout, stderr, timedOut, overflow, overflowNote };
+  return { exit, body, stdout, stderr, timedOut, overflow, overflowNote, capped };
 }
 
 // ---------------------------------------------------------------------------
@@ -1834,6 +1872,11 @@ function attempt(line, expect, opts, cwd, env, file, notYet, missing) {
   if (run.timedOut || run.overflow) {
     out.verdict = 'fail';
     out.detail = run.overflow ? run.overflowNote : tailDetail(run.body);
+  } else if (run.capped && expect && typeof expect === 'object' && Object.keys(expect)[0] === 'noMatch') {
+    // A "nothing found" judged on the first OUTPUT_CAP_BYTES only would pass on
+    // a hit past the cut. A line count reads the whole stdout, so it stands.
+    out.detail = 'the output passed the ' + OUTPUT_CAP_BYTES + '-byte cap, so "nothing found" cannot be judged on all of it: narrow the check (name the file, add -m or head)';
+    out.retry = false;
   } else {
     const parts = { stdout: run.stdout, stderr: run.stderr };
     const d = decide(expect, run.exit, run.body, parts);
@@ -1877,6 +1920,15 @@ function runOne(c, opts, cwd, outDir, root, env, moved) {
     if (built.error) refusal = built.error; else line = built.line;
   }
   if (refusal) { row.detail = refusal; return row; }
+  // A nothing-found proof that names a path matching nothing proves nothing,
+  // whatever it prints, so it is an error before it runs.
+  if (missingProof(c.expect, parsed.segments[0])) {
+    const gone = missingPathspec(parsed.segments[0], cwd, env);
+    if (gone !== null) {
+      row.detail = "the path '" + gone + "' matches nothing in the project or its history, so a check that finds nothing there proves nothing: fix the path";
+      return row;
+    }
+  }
 
   const file = path.join(outDir, c.id + '.txt');
   const aside = moveAside(file);
