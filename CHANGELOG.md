@@ -33,7 +33,7 @@
 ### Limits
 
 - **A push typed in the PowerShell tool is refused, not checked.** The guard does not read PowerShell, so it stops the push and asks for it from the shell tool.
-- **Review quality may move until it is measured.** The checks runner, the findings log and the loop rules are on the path every review takes, so two practice reviews on the held-out practice project measure what reviews still catch before this release ships.
+- **Review quality may move until two practice runs measure it.** The checks runner, the findings log and the loop rules are on the path every review takes, so the release's two practice runs on the held-out practice project measure what reviews still catch before it ships.
 - **The editor lines stay as they are.** `.cursor/`, `.idea/` and `.vscode/` still match at any depth, which is the usual intent for editor folders.
 
 ### Why
