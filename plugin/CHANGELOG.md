@@ -1,5 +1,46 @@
 # Release notes
-The released blocks of the toolkit's CHANGELOG.md from v6.0.0 up to this plugin's version, 8.1.1, newest first, copied when the plugin was built; `/tk:upgrade` reads them against the version a project last recorded.
+The released blocks of the toolkit's CHANGELOG.md from v6.0.0 up to this plugin's version, 8.1.2, newest first, copied when the plugin was built; `/tk:upgrade` reads them against the version a project last recorded.
+
+## v8.1.2 - The Older Checks, Closed (2026-12-04)
+
+**This patch closes the holes the v8.1.0 audit found in parts of the toolkit that are older than Codex (#325).** A check a reviewer writes could be shaped to run a program, read another file or print a secret. A push to a remote whose address had changed skipped the secret scan. The checks between stages let some unfinished work through, the page maker could put any image on the machine into a page, and a known package flaw could be dropped without you seeing it. Each fix came with a test that failed before it.
+
+### Fixed
+
+- **A reviewer's check can no longer run a program, read another file or print a secret.** The checks runner now allows only the reading flags of `git grep`, `git config`, `curl`, `jq`, `make` and the toolkit's own scripts, and refuses the test runners' flags that write files (such as `eslint --fix` or `pytest --basetemp`). Tried on the 1,057 checks in 114 past reviews: none is newly refused.
+- **"Nothing found" means nothing found.** A check that expects to find nothing is an error, not a pass, when its output runs past the 60,000-byte cap, or when a `git grep` or `git log` path it names matches nothing in the project or its history.
+- **A check pattern that starts with `(?i)` is read as "ignore case"** instead of being refused, so its finding is tested (#321). A check may also run the toolkit's scripts from the Codex copy's `.agents/tk/scripts/`.
+- **Each judge gets one vote.** The same reply handed in twice as two ballots is refused, a verdict counts only in capitals (a reasoning line starting "fixed the import" is no longer read as FIXED), and a verifier's reply from an earlier round is refused.
+- **A known package flaw is lowered, never dropped.** When a dependency finding's `npm audit` check names a published advisory and the double-check refutes it as unreachable, it now stays as a small finding, so the fix raises the package or you see why it was judged unreachable. The checks runner allows `npm audit` in its reading form for that check.
+- **The checks between stages read every shape.** A review summary line written as a star, number, bold or table row is read; an empty summary, a note that says a finding still waits, and any verdict outside the settled words now stop the hand-off. The exploration check reads "Expand." as Expand, counts a question however it is written, and treats TBD or n/a as no answer. The build check notices a plan started on another branch and a changed file with a space in its name.
+- **The check before a push asks the destination what it has.** A remote whose address changed is scanned in full instead of against what the old one held, and one whose branches moved ahead since your last fetch asks for `git fetch` first. The scan also covers `.env.production` and other `.env` variants (not `.env.example`, `.env.dist`, `.env.defaults` or `.env.vault`, which projects commit on purpose), secrets written without quotes in `.env`, `.ini`, `.properties`, YAML, `.npmrc` and shell files, `SECRET_KEY` and `aws_secret_access_key`, and commit messages. A quoted value joined to more text with `+`, which blocked the v8.1.1 push, is no longer read as a secret.
+- **Pushes the guard could not see are stopped.** `gh repo create --push`, `glab mr create --fill` or `--push`, and a push run inside `git submodule foreach`, `git rebase --exec`, `git bisect run`, `git difftool -x` or `git filter-branch`, or `git subtree push`, are refused with the plain `git push` to use instead. A program the guard does not know, in front of `git push`, is read as running it. The guard now also watches the Monitor and PowerShell tools. Tried on the 10,703 distinct shell commands in this project's saved sessions: none is newly refused.
+- **The landing check flags a recorded cut point the branch does not hold**, instead of reading the wrong range from it.
+- **Pages are safer.** A page is never written through a link. An image goes into a page only from inside the project, or as the browser driver's own screenshot. Every page keeps the formatting it is written with (code, bold, italics, links, line breaks) and shows every other tag as text, so a script in a finding or in a project's markdown never runs.
+
+### Changed
+
+- **Only the top `reports/` folder is ignored.** The toolkit's ignore line was `reports/`, which also hid any folder named `reports` deeper in your project. New installs get `/reports/`. `/tk:setup` swaps the line it wrote, and `/tk:upgrade` names it as a fix, in projects set up before. A `reports/` line of your own is never changed.
+- **Maintainer only: the release check scans the toolkit's packages** with `npm audit` and stops on a high or critical advisory, or when the scan cannot run.
+- **Maintainer only: the practice runs turn off the timer tools.** A practice session that set itself a wake-up timer stayed open until it fired: the first v8.1.2 run finished its review in 9 minutes and then waited 17 more.
+
+### Upgrading
+
+1. Update the plugin: `claude plugin marketplace update llm-peer-review`, then `claude plugin update tk@llm-peer-review`, then restart Claude Code.
+2. In each project, run `/tk:upgrade`. It replaces the toolkit's `reports/` line in `.gitignore` with `/reports/`. Then look at `git status`: a folder named `reports` deeper in the project may show up for the first time, and it was hidden before. Commit it if it belongs to your project, or give it a line of its own in `.gitignore` (such as `src/reports/`) to keep it out of git.
+3. In a project with Codex turned on, the same `/tk:upgrade` refreshes the copies of the scripts in `.agents/tk/scripts/`.
+
+### Limits
+
+- **A push typed in the PowerShell tool is refused, not checked.** The guard does not read PowerShell, so it stops the push and asks for it from the shell tool.
+- **Review quality may move until two practice runs measure it.** The checks runner, the findings log and the loop rules are on the path every review takes, so the release's two practice runs on the held-out practice project measure what reviews still catch before it ships.
+- **The editor lines stay as they are.** `.cursor/`, `.idea/` and `.vscode/` still match at any depth, which is the usual intent for editor folders.
+
+### Why
+
+The audit of v8.1.0 read every script the Codex work leaned on, including the older ones. v8.1.1 fixed what came in with Codex; this patch fixes the rest it listed for this release, and two gaps found since: a known package flaw dropped without the owner seeing it, and the false alarm that blocked the v8.1.1 push.
+
+Maintainer only: this release ships under the catch-rate override. Reason: Claude Code updated itself from 2.1.333 to 2.1.335 between v8.1.1's measurement and these runs, so the release check called the comparison confounded. Scored with that allowed, the verdict is PASS. The package flaw was caught in both runs, but the scorer missed the second catch because it named the advisory by its GHSA id, which this release asks for. The browser bug and the README order bug were each caught in 1 of 2 runs, as before. The owner chose the override on 2026-12-04.
 
 ## v8.1.1 - Codex Support, Measured (2026-12-03)
 

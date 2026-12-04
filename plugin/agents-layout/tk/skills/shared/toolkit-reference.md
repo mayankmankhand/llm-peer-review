@@ -1,6 +1,6 @@
 # Toolkit Reference
 
-<!-- Toolkit version: 8.1.1 | Managed by LLM Peer Review. Do not edit - changes will be overwritten on update. -->
+<!-- Toolkit version: 8.1.2 | Managed by LLM Peer Review. Do not edit - changes will be overwritten on update. -->
 
 The long manual: workflow, command table, plans, map, lessons, ledger, design, HTML outputs, command-specific rules, subagent strategy, git and worktree conventions, self-service, versions and updates, permissions. This is the copy for Codex, Antigravity and Gemini CLI, at `.agents/tk/skills/shared/toolkit-reference.md`, read on demand; the short always-on rules are in `AGENTS.md`, which points here. It was written for Claude Code: `AGENTS.md` says how to read its terms, and its sections on versions and permissions apply to Claude Code only.
 

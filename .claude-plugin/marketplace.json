@@ -10,7 +10,7 @@
         "source": "git-subdir",
         "url": "mayankmankhand/llm-peer-review",
         "path": "plugin",
-        "ref": "v8.1.1"
+        "ref": "v8.1.2"
       },
       "description": "LLM Peer Review, an open-source agent harness for AI coding agents: /tk:explore, /tk:create-plan, /tk:execute, /tk:review, /tk:document and the review skills, as a Claude Code plugin generated from this repository's .claude/ source."
     }
