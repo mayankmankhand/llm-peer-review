@@ -1919,6 +1919,9 @@ async function asyncSection(name, fn) {
       at !== -1 && Array.isArray(QC.DISALLOWED_TOOLS) && args[at + 1] === QC.DISALLOWED_TOOLS.join(',')
         && QC.DISALLOWED_TOOLS.includes('WebFetch') && QC.DISALLOWED_TOOLS.includes('WebSearch') && QC.DISALLOWED_TOOLS.includes('Artifact'),
       args === null ? 'sessionArgs is not exported' : JSON.stringify({ at, next: args[at + 1], tools: QC.DISALLOWED_TOOLS }));
+    check('v8.1.2: sessionArgs turns off the timer tools, so a session cannot stay open waiting on a wake-up',
+      at !== -1 && ['ScheduleWakeup', 'CronCreate'].every((t) => args[at + 1].split(',').includes(t)),
+      args === null ? 'sessionArgs is not exported' : JSON.stringify({ next: args[at + 1] }));
 
     // A made-up /tmp: two plain entries, and a scratchpad root holding one
     // session folder and one loose file. The root itself is never recorded.

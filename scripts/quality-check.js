@@ -2646,7 +2646,10 @@ function makeShims(tmp) {
 // rollout download its task's rubric unprompted, so the session's web tools are
 // off beside the page-publishing ones. The network itself stays on: the
 // dependency lens runs `npm audit` and `gh api`, and one planted bug needs them.
-const DISALLOWED_TOOLS = ['Artifact', 'ArtifactComments', 'ArtifactData', 'WebFetch', 'WebSearch'];
+// The timer tools are off too: a headless session that schedules a wake-up stays
+// open until it fires. The first v8.1.2 run (Claude Code 2.1.335) finished its
+// review in 9 minutes, then waited on three 20-minute "fallback heartbeat" timers.
+const DISALLOWED_TOOLS = ['Artifact', 'ArtifactComments', 'ArtifactData', 'WebFetch', 'WebSearch', 'ScheduleWakeup', 'CronCreate'];
 
 // Key-like variable names the session never sees; names, never values, are
 // recorded. The match is by suffix family (any name ending _KEY, not only
