@@ -1822,6 +1822,24 @@ function claudePathTokens(line) {
   while ((m = CLAUDE_PATH_TOKEN.exec(line)) !== null) if (!out.includes(m[1])) out.push(m[1]);
   return out;
 }
+// The reports/ line a toolkit setup wrote (issue 325, ledger B7). With no
+// leading slash it ignores every folder named reports at any depth, a project's
+// own src/reports/ included, so the seed now carries /reports/. A reports/ line
+// counts as the toolkit's when it sits in the block setup appends (a run of
+// rules right under its "# Added by the LLM Peer Review toolkit" header) or
+// right under the seed's own comment an older copy-install wrote; any other
+// reports/ line is the project's own and stays. Returns that line's index, or
+// -1. The same function is in setup-project.js and upgrade-audit.js.
+function toolkitReportsLine(lines) {
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].trim() !== 'reports/') continue;
+    if (i > 0 && lines[i - 1].trim() === '# Research and review reports (local working docs, stored in reports/)') return i;
+    let j = i - 1;
+    while (j >= 0 && lines[j].trim() !== '' && !lines[j].trim().startsWith('#')) j--;
+    if (j >= 0 && /^# Added by the LLM Peer Review toolkit\b/.test(lines[j].trim())) return i;
+  }
+  return -1;
+}
 // The .gitignore lines that keep the state file out of git, by index, each with
 // the level it matches ('dir' when it ignores the .claude folder itself, 'file'
 // when it ignores the state file). None when the file as a whole leaves the
@@ -3093,6 +3111,21 @@ function main() {
             receipt: { check: lineCheck(sf.rel, line, n) + (reasons.length ? ' && { ' + reasons.join(' || ') + ' ; }' : ''),
               shows: 'line ' + (i + 1) + ' matches: ' + line.trim().slice(0, 120) + (reasons.length ? '; the check exits 0 only while ' + [w.named.length ? 'a toolkit path it names is still missing' : null, w.scripts ? '.claude/scripts/ still holds no files' : null].filter(Boolean).join(' or ') : '') } });
         });
+      }
+      // The toolkit's reports/ line (issue 325, ledger B7), named with the seed's
+      // /reports/ in its place. A reports/ line of the project's own is never named.
+      {
+        const gi = readLines(P('.gitignore'));
+        const at = gi === null ? -1 : toolkitReportsLine(gi);
+        if (at !== -1) {
+          const { key, n } = claim(c.id + ':.gitignore:reports-anchor:' + digest(gi[at]));
+          emit({ id: c.id, key, severity: 'warn', convention: c.title, file: { relPath: '.gitignore', line: at + 1 },
+            what: 'Should fix. .gitignore line ' + (at + 1) + ', reports/, is the line an older toolkit setup wrote. With no leading slash it ignores every folder named reports at any depth, a project folder such as src/reports/ included, so their files never reach git.',
+            fix: 'replace the line with /reports/ (Seed line below), which ignores only the toolkit\'s own folder at the top; folders named reports deeper down then show in git again, so look at git status after the fix',
+            since: c.since,
+            fields: [{ label: 'Seed line', value: '/reports/' }],
+            receipt: { check: lineCheck('.gitignore', gi[at], n), shows: 'line ' + (at + 1) + ' matches: reports/' } });
+        }
       }
       // Lines of the project's own a 7.0.x migration dropped from a file it
       // replaced (a Git LFS rule in .gitattributes, say), still in the backup.

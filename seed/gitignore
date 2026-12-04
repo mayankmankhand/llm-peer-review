@@ -28,7 +28,7 @@ plans/PLAN-*.md
 plans/PLAN-*.html
 
 # Research and review reports (local working docs, stored in reports/)
-reports/
+/reports/
 
 # IDE (local Cursor settings)
 .cursor/

@@ -1487,6 +1487,25 @@ function shownFolder(p) {
 }
 // <<< wrong folder stop <<<
 
+// The reports/ line a toolkit setup wrote (issue 325, ledger B7). With no
+// leading slash it ignores every folder named reports at any depth, a project's
+// own src/reports/ included, so the seed now carries /reports/. A reports/ line
+// counts as the toolkit's when it sits in the block setup appends (a run of
+// rules right under its "# Added by the LLM Peer Review toolkit" header) or
+// right under the seed's own comment an older copy-install wrote; any other
+// reports/ line is the project's own and stays. Returns that line's index, or
+// -1. The same function is in setup-project.js and upgrade-audit.js.
+function toolkitReportsLine(lines) {
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].trim() !== 'reports/') continue;
+    if (i > 0 && lines[i - 1].trim() === '# Research and review reports (local working docs, stored in reports/)') return i;
+    let j = i - 1;
+    while (j >= 0 && lines[j].trim() !== '' && !lines[j].trim().startsWith('#')) j--;
+    if (j >= 0 && /^# Added by the LLM Peer Review toolkit\b/.test(lines[j].trim())) return i;
+  }
+  return -1;
+}
+
 function main() {
   const opts = parseArgs(process.argv.slice(2));
   const cwd = opts.project ? path.resolve(opts.project) : process.cwd();
@@ -1696,10 +1715,17 @@ function main() {
   // .gitignore line merge
   const seedIgnore = fs.readFileSync(path.join(seedDir, 'gitignore'), 'utf8').split(/\r?\n/);
   const curIgnore = fs.existsSync(P('.gitignore')) ? fs.readFileSync(P('.gitignore'), 'utf8').split(/\r?\n/) : [];
+  // The toolkit's reports/ line becomes /reports/ in place (issue 325, B7),
+  // when the seed carries /reports/; a reports/ line of the project's own is
+  // kept and named, and /reports/ is added beside it as a new line.
+  const seedAnchorsReports = seedIgnore.some(l => l.trim() === '/reports/');
+  const reportsSwap = seedAnchorsReports ? toolkitReportsLine(curIgnore) : -1;
+  const reportsOwn = seedAnchorsReports && reportsSwap === -1 ? curIgnore.findIndex(l => l.trim() === 'reports/') : -1;
   // Lines compare trimmed, against the file AND the lines already queued, so a
   // line the seed carries (seed/gitignore lists .claude/settings.local.json, and
   // the line below guarantees it for older seeds) is never written twice.
   const ignoreSeen = new Set(curIgnore.map(l => l.trim()));
+  if (reportsSwap !== -1) ignoreSeen.add('/reports/'); // the swap writes it in place
   const ignoreAdd = [];
   for (const l of seedIgnore.concat(['.claude/settings.local.json'])) {
     const t = l.trim();
@@ -1820,6 +1846,13 @@ function main() {
     ignoreAdd.length = 0;
   }
   say('  .gitignore lines to add: ' + ignoreAdd.length);
+  let doReportsSwap = reportsSwap !== -1;
+  if (doReportsSwap && ignoreLinked) {
+    say('  .gitignore: the toolkit\'s reports/ line stays, since ' + ignoreLinked + ' (make it a file of its own, then run this again to make it /reports/)');
+    doReportsSwap = false;
+  }
+  if (doReportsSwap) say('  .gitignore: the toolkit\'s reports/ line becomes /reports/ (line ' + (reportsSwap + 1) + '): with no leading slash it hid every folder named reports at any depth, so check git status for folders that show up now');
+  if (reportsOwn !== -1) say('  .gitignore: your own reports/ line (line ' + (reportsOwn + 1) + ') is kept as it is; /reports/ covers the toolkit\'s folder beside it');
   say('  .gitattributes: ' + (!attrsExists ? 'create from the seed' : migrating ? attrsAdd.length + ' lines to add (your lines are kept)' : 'already present (yours, untouched)'));
   const stateCmp = mode === 'plugin' ? compareVersions(version, state.version) : null;
   const stateRaise = mode === 'plugin' && (stateCmp === 1 || (stateCmp === null && parseableVersion(version) && !parseableVersion(state.version)));
@@ -1982,6 +2015,12 @@ function main() {
   }
   fs.mkdirSync(P('plans'), { recursive: true });
   fs.mkdirSync(P('artifacts'), { recursive: true });
+  if (doReportsSwap) {
+    // The one line is rewritten in place, each line keeping its own ending.
+    const parts = fs.readFileSync(P('.gitignore'), 'utf8').split(/(?<=\n)/);
+    parts[reportsSwap] = parts[reportsSwap].replace(/^(\s*)reports\/(\s*?)(\r?\n)?$/, '$1/reports/$2$3');
+    fs.writeFileSync(P('.gitignore'), parts.join(''));
+  }
   if (ignoreAdd.length) {
     const prefix = curIgnore.length && curIgnore[curIgnore.length - 1] !== '' ? '\n' : '';
     fs.appendFileSync(P('.gitignore'), prefix + '\n# Added by the LLM Peer Review toolkit (/tk:setup)\n' + ignoreAdd.join('\n') + '\n');

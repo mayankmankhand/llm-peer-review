@@ -897,6 +897,36 @@ r = run(repo, realSeedRoot);
 check('a second re-run neither duplicates the line nor prints an undo line', r.status === 0 && countLine(read(repo, '.gitignore'), MIG_LINE) === 1 && !/Undo:/.test(r.out), r.out);
 fs.rmSync(repo, { recursive: true, force: true });
 
+// Issue 325 (ledger B7): the seed's reports/ line had no leading slash, so it
+// ignored every folder named reports at any depth. The seed now carries
+// /reports/; a reports/ line setup wrote is swapped in place, and a reports/
+// line of the project's own is kept, with /reports/ added beside it.
+{
+  const runFresh = (ignore) => {
+    const p = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-812-'));
+    initRepo(p);
+    write(p, 'README.md', '# app\n');
+    write(p, '.gitignore', ignore);
+    commitAll(p, 'init');
+    return { p, r: run(p, realSeedRoot) };
+  };
+  const lines = (p) => read(p, '.gitignore').split(/\r?\n/);
+  const block = runFresh('build/\n\n# Added by the LLM Peer Review toolkit (/tk:setup)\nnode_modules/\nreports/\n.claude/settings.local.json\n');
+  const old = runFresh('build/\n\n# Research and review reports (local working docs, stored in reports/)\nreports/\n');
+  const own = runFresh('build/\n# our exports\nreports/\n');
+  const bl = lines(block.p);
+  const ol = lines(old.p);
+  const wl = lines(own.p);
+  check('812: setup swaps the reports line it wrote and keeps a line of the user',
+    block.r.status === 0 && countLine(bl.join('\n'), 'reports/') === 0 && countLine(bl.join('\n'), '/reports/') === 1 && bl[4] === '/reports/'
+      && /reports\/ line becomes \/reports\//.test(block.r.out)
+      && old.r.status === 0 && countLine(ol.join('\n'), 'reports/') === 0 && ol[3] === '/reports/'
+      && own.r.status === 0 && wl[2] === 'reports/' && countLine(wl.join('\n'), 'reports/') === 1 && countLine(wl.join('\n'), '/reports/') === 1
+      && /your own reports\/ line/.test(own.r.out),
+    JSON.stringify([bl, ol, wl]) + ' / ' + block.r.out.slice(0, 300) + ' / ' + own.r.out.slice(0, 300));
+  for (const x of [block, old, own]) fs.rmSync(x.p, { recursive: true, force: true });
+}
+
 // A migration merges the line too, once, and the record it writes is ignored.
 repo = makeCopyInstall(true);
 r = run(repo, realSeedRoot, ['--force']);

@@ -165,7 +165,7 @@ function finish() {
 // a part that needs another's fixture builds it the same way (recordedCaseDir).
 const PARTS = {
   1: ['0', '1', '2', '3', '3b', '4', '4b', '4c', '4d', '4e', '4f', '4g', '4h', '4i', '4j'],
-  2: ['4k', '7d', '9b', '12'],
+  2: ['4k', '7d', '9b', '12', '812'],
   3: ['4l', '4m', '4n', '4o', '5', '6', '7', '7b', '7c', '8', '9', '10', '11', '11b', '11c', '11d', '11e', '11f'],
   4: ['9c', '9d', '9e', '9f', '9g', '9h', '9i', '9j', '13'],
 };
@@ -4312,6 +4312,29 @@ console.log('\n13. a run-once check is owed once (issue #289)');
     scriptText.includes("'" + STOP_WORDS + " '") && s1.includes('`' + STOP_WORDS + '`') && /main copy/.test(s1) && /top folder/.test(s1) && /relay that line[^.]*and stop/.test(s1),
     [s1.includes('`' + STOP_WORDS + '`'), /main copy/.test(s1), /top folder/.test(s1), /relay that line[^.]*and stop/.test(s1)].join(','));
 }
+}
+
+// Issue 325 (ledger B7): the reports/ line an older setup wrote ignores every
+// folder named reports at any depth. C-10 names it with /reports/ as its seed
+// line; a reports/ line of the project's own is never named.
+if (OWN('812')) {
+  console.log('\n812. the toolkit\'s reports/ line');
+  const mk = (name, ignore) => {
+    const dir = path.join(TMP, name);
+    commonFiles(dir);
+    write(dir, '.claude/.toolkit-state.json', JSON.stringify({ version: '7.1.0', path: 'plugin', auditedVersion: '7.1.0' }, null, 2));
+    write(dir, '.claude/rules/toolkit.md', staleRules('7.1.0'));
+    write(dir, '.gitignore', ignore);
+    return audit(dir);
+  };
+  const reportsFinding = (r) => r.findings.filter((f) => f.id === 'C-10' && (f.fields || []).some((x) => x.value === '/reports/'));
+  const block = mk('r812-block', 'build/\n\n# Added by the LLM Peer Review toolkit (/tk:setup)\nnode_modules/\nreports/\n');
+  const own = mk('r812-own', 'build/\n# our exports\nreports/\n');
+  const bf = reportsFinding(block);
+  check('812: the upgrade swaps the reports line setup wrote and names it',
+    block.status === 0 && bf.length === 1 && bf[0].file.line === 5 && /reports/.test(bf[0].what) && /\/reports\//.test(bf[0].fix)
+      && own.status === 0 && reportsFinding(own).length === 0,
+    JSON.stringify(block.findings.filter((f) => f.id === 'C-10')).slice(0, 400) + ' / own: ' + reportsFinding(own).length);
 }
 
 finish();
