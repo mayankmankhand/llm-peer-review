@@ -1539,6 +1539,13 @@ console.log('\n11. --verify writes the recheck rows, the verify shards and the l
     const r12 = ((readJson(path.join(outB, 'ledger.json')) || {}).findings || {}).R12;
     if (bEntry.save) fs.writeFileSync(bEntry.save, 'R12: FIXED\nThe re-run of the browse check now shows the button.\n');
     const stale = runRecord(bEntry.record);
+    // The call a browser return answers is in its file name, so an older
+    // return recorded with today's call number is refused too.
+    const latest = (readJson(ledger) || {}).calls;
+    const relabel = bEntry.save ? run(['--verdicts', '--tier', 'verify', '--ids', 'R12', bEntry.save, '--ledger', ledger, '--call', String(latest)]) : { status: -1, stderr: '' };
+    check11('325 review: a browser return recorded with another call number than its file name is refused',
+      relabel.status === 1 && /browser-1-R12-return\.txt/.test(relabel.stderr) && /call 1/.test(relabel.stderr),
+      'exit ' + relabel.status + ' :: ' + String(relabel.stderr).slice(0, 240));
     check11('325 review: the record printed for a browser finding lands its verdict, and an earlier call\'s record is refused',
       rB.status === 0 && rec.status === 0 && !!r12 && JSON.stringify(r12).indexOf('FIXED') !== -1
         && stale.status === 1 && /stale_call/.test(stale.stderr + stale.stdout),

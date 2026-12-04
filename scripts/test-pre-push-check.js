@@ -1579,6 +1579,16 @@ function review325Tests() {
       show(r));
   } finally { cleanup(sb); }
 
+  // A name that only ends in the letters of id or the like (PAID, ANDROID) is
+  // a secret's name, not a pointer to one.
+  sb = fresh('r325-suffix');
+  try {
+    commitFile(sb, 'deploy/bot.env', 'BOT_TO' + 'KEN_PAID=' + 'abc123' + 'def456\nX_SEC' + 'RET_ANDROID=' + 'zz99yy' + '88xx77\n', 'suffix names');
+    const r = runWith(sb.repo, ['origin', 'main']);
+    check('325 review: a secret name that only ends in the letters of id is still read',
+      r.status === 1 && hitOn(r.stdout, 'unquoted-secret', 'deploy/bot.env', 1) && hitOn(r.stdout, 'unquoted-secret', 'deploy/bot.env', 2), show(r));
+  } finally { cleanup(sb); }
+
   sb = fresh('r325-shared-env');
   try {
     commitFile(sb, '.env.vault', 'DOTENV_VAULT_DEVELOPMENT="encrypted"\n', 'vault');
@@ -1610,6 +1620,31 @@ function review325Tests() {
       before.status === 2 && /Fetch first \(git fetch origin\)/.test(before.stderr)
         && after.status === 0 && after.stderr.indexOf('full history') === -1,
       show(before) + ' / ' + show(after));
+  } finally { cleanup(sb); }
+
+  // A branch this clone does not track cannot be fetched, so it never asks
+  // for a fetch: a clone whose fetch line names main only, re-pointed at a
+  // repository with only another branch, scans the full history.
+  sb = remoteRepo('r325-untracked');
+  try {
+    commitFile(sb, 'README.md', 'seed\n', 'init');
+    commitFile(sb, 'ci/token.env', TOKEN_LINE, 'a token, pushed unchecked to the old remote');
+    sb.g(['push', '-q', '--no-verify', '-u', 'origin', 'main']);
+    const other = path.join(sb.root, 'side-src');
+    const side = path.join(sb.root, 'side.git');
+    execFileSync('git', ['init', '-q', '--bare', side], { stdio: ['ignore', 'pipe', 'ignore'] });
+    execFileSync('git', ['init', '-q', other], { stdio: ['ignore', 'pipe', 'ignore'] });
+    fs.writeFileSync(path.join(other, 's.txt'), 'side\n');
+    const og = (args) => execFileSync('git', ['-C', other, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid'].concat(args), { stdio: ['ignore', 'pipe', 'ignore'] });
+    og(['add', 's.txt']);
+    og(['commit', '-qm', 'side']);
+    og(['push', '-q', '--no-verify', side, 'HEAD:refs/heads/side']);
+    sb.g(['remote', 'set-url', 'origin', side]);
+    sb.g(['config', 'remote.origin.fetch', '+refs/heads/main:refs/remotes/origin/main']);
+    try { sb.g(['fetch', '-q', 'origin']); } catch (e) { /* main is not there: nothing to fetch */ }
+    const r = runWith(sb.repo, ['origin', 'main']);
+    check('325 review: a branch the clone does not track never asks for a fetch',
+      r.status === 1 && r.stdout.indexOf('[gitlab-pat] ci/token.env') !== -1 && r.stderr.indexOf('full history') !== -1, show(r));
   } finally { cleanup(sb); }
 }
 

@@ -2919,6 +2919,16 @@ section('325 review. the test runners refuse the other spellings of their writin
     ['npx tsc --noEmit -p f.txt', null],
   ]);
   check('325 review: tsc refuses a switched-off noEmit and writing flags in any case', tscBad.length === 0, tscBad.join(' | '));
+  // tsc reads a long option written with one dash too (-outDir), which the
+  // verifier of the fix above noticed.
+  const tscOne = judge([
+    ['npx tsc --noEmit -noEmit false', /writes a file/],
+    ['npx tsc --noEmit -outDir f.txt', W],
+    ['npx tsc -noEmit -declarationDir f.txt', W],
+    ['npx tsc -noEmit', null],
+    ['npx tsc --noEmit -p f.txt', null],
+  ]);
+  check('325 review: tsc reads single-dash option names too', tscOne.length === 0, tscOne.join(' | '));
 });
 
 console.log('');

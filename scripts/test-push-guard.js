@@ -595,6 +595,13 @@ console.log('\n812. push shapes the guard could not see (issue 325)');
   // glab reads -fy as --fill --yes, and --fill=true as --fill.
   const clustered = ['glab mr create -fy', 'glab mr create -yf', 'glab mr create --fill=true', 'glab mr create -y -f'];
   const clusterOk = ['glab mr create -t fix -y', 'glab mr create -tfoo -y', 'glab mr create --fill=false --title x'];
+  // A quoted option value that holds a space stays one word, as PowerShell
+  // reads it, so the push after it is still seen.
+  const psSpaced = ["git -C 'C:\\my folder' push origin main", 'git -c "user.name=A B" push origin main'].map(function (c) { return runHook(toolCall('PowerShell', c)); });
+  const psSpacedQuiet = ['git log --grep "fix the push guard" -n 3', "git commit -m 'push it later'"].map(function (c) { return runHook(toolCall('PowerShell', c)); });
+  check('325 review: a PowerShell push after a quoted value with a space is refused',
+    psSpaced.every(function (r) { return r.decision === 'deny'; }) && psSpacedQuiet.every(function (r) { return r.decision === 'none'; }),
+    psSpaced.map(function (r) { return r.decision; }).join(',') + ' / quiet: ' + psSpacedQuiet.map(function (r) { return r.decision; }).join(','));
   check('325 review: glab mr create with fill in a short switch cluster is refused',
     clustered.every(function (c) { return denied(c, /git push/); }) && clusterOk.every(passes), report(clustered.concat(clusterOk)));
   // git difftool runs its -x command once per file; git filter-branch runs its

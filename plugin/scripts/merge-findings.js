@@ -2085,8 +2085,14 @@ function verdictsMain(argv, fail) {
     ids = opts.ids.split(',').map((s) => s.trim()).filter(Boolean);
     if (!ids.length || !ids.every((id) => /^R\d+$/.test(id))) fail('usage', null, usage);
     // The call a browser re-run answers, which --verify printed in its record.
+    // Its return file is named for that call and ID (browser-<call>-<id>-
+    // return.txt), so an older return recorded with today's number is refused
+    // as the shard header refuses an older shard's reply.
     if (opts.call !== undefined) {
       if (tier !== 'verify' || opts.ledger === undefined || !/^[1-9]\d*$/.test(opts.call)) fail('usage', null, '--call names the --verify call a browser re-run answers, with --tier verify and --ledger only. ' + usage);
+      const named = positional.length === 1 ? path.basename(positional[0]).match(/^browser-([1-9]\d*)-(R\d+)-return\.txt$/) : null;
+      if (!named) fail('usage', null, '--call takes the one browser return file --verify named, browser-<call>-<id>-return.txt. ' + usage);
+      if (named[1] !== opts.call || ids.length !== 1 || ids[0] !== named[2]) fail('stale_call', null, 'the browser return file ' + path.basename(positional[0]) + ' answers verify call ' + named[1] + ' for ' + named[2] + ', not call ' + opts.call + ' for ' + ids.join(',') + '; nothing was recorded');
       verifyCall = Number(opts.call);
     }
   } else {

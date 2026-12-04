@@ -886,11 +886,14 @@ function respond(call, command) {
 }
 
 // A push in a PowerShell command: git, any options, then push; or a host
-// command that pushes on its own. It is read with every quote and backtick
-// taken out, since PowerShell runs & 'git' "push" and g`it push all the same
-// (review of issue 325), and a glab short switch cluster holding f is --fill.
+// command that pushes on its own. Backticks are taken out and a quoted word
+// is read without its quotes, since PowerShell runs & 'git' "push" and
+// g`it push all the same, while a quoted value that holds a space stays one
+// word ('C:\my folder', a commit message), as PowerShell reads it (review of
+// issue 325). A glab short switch cluster holding f is --fill.
 const POWERSHELL_PUSH = /\bgit(?:\.exe)?(?:\s+-\S+(?:\s+\S+)?)*\s+push\b|\bgh(?:\.exe)?\s+repo\s+create\b[^\n]*--push\b(?!=false)|\bglab(?:\.exe)?\s+mr\s+create\b[^\n]*(?:--fill\b(?!=false)|--push\b(?!=false)|\s-[A-Za-z]*f)/i;
-const powershellPush = (command) => POWERSHELL_PUSH.test(command.replace(/[`'"]/g, ''));
+const powershellPush = (command) => POWERSHELL_PUSH.test(command.replace(/`/g, '')
+  .replace(/(['"])([^'"]*)\1/g, (m, q, body) => (/\s/.test(body) ? 'QUOTED' : body)).replace(/['"]/g, ''));
 
 // The hook's entry: read the call, print the answer. A failure is judged by
 // the command once it is known, by the raw input before that.
