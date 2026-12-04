@@ -11,7 +11,7 @@ This is the expertise of `/review-deps`, loaded into the finder that reviews thr
 
 <procedure>
 
-1. **Run `npm audit --json`** in the folder that holds the lockfile (`--prefix .agents/tk/scripts` for the toolkit's quarantined runtime deps, which every install has; the project root for the project's own dependencies; both when both exist) and categorize findings by severity (critical, high, moderate, low). If the project has no lockfile, note that as a finding - audits require one. Each vulnerability finding names its advisory id (GHSA or CVE) and the version the lockfile pins, and its receipt is `npm audit --json` with `--prefix` naming the lockfile's folder, expecting the advisory id.
+1. **Run `npm audit --json`** in the folder that holds the lockfile (`--prefix .agents/tk/scripts` for the toolkit's quarantined runtime deps, which every install has; the project root for the project's own dependencies; both when both exist) and categorize findings by severity (critical, high, moderate, low). If the project has no lockfile, note that as a finding - audits require one. Each vulnerability finding carries `"specialist": "deps"` and names its GHSA advisory id (the id at the end of the advisory's github.com/advisories link; `npm audit` prints no CVE id) and the version the lockfile pins. Its receipt is `npm audit --json` with `--prefix` naming the lockfile's folder, piped to `grep -o` on that id and expecting it: the pipe keeps the output under the checks runner's 60,000-byte cap, past which the id would be cut off.
 
 2. **Run `npm outdated --json`** and flag packages where the installed version is more than one major version behind, or where the latest version includes security fixes.
 

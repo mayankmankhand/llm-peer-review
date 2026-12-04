@@ -429,12 +429,13 @@ const PATTERNS = [
   // issue 325 YAML files (key: value, or - KEY=value in a compose list) and
   // .npmrc. The name must hold a secret word, and the value needs a digit (the
   // netrc rule's test for a real value), is not a variable ($X) and is not a
-  // "your-..." placeholder. A name that ends in Name, Ref, Path, File, Id, Dir
-  // or Url points at a secret rather than holding one (secretName:
-  // tls-secret-2024, DB_PASSWORD_FILE=/run/secrets/db2), so it is skipped.
+  // "your-..." placeholder. A name whose last part is Name, Ref, Path, File,
+  // Id, Dir or Url points at a secret rather than holding one (secretName:
+  // tls-secret-2024, DB_PASSWORD_FILE=/run/secrets/db2), so it is skipped; the
+  // part starts after _, - or . or at a capital, so BOT_TOKEN_PAID still counts.
   {
     name: "unquoted-secret",
-    skipMatch: (line, m) => /(?:name|ref|path|file|id|dir|url)\s*[=:]\s*$/i.test(m[1]),
+    skipMatch: (line, m) => /[_.-](?:name|ref|path|file|id|dir|url)\s*[=:]\s*$/i.test(m[1]) || /[a-z0-9](?:Name|Ref|Path|File|Id|Dir|Url)\s*[=:]\s*$/.test(m[1]),
     re: /^\s*(?:-\s+)?(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*?(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)[A-Za-z0-9_]*\s*[=:]\s*)(?!["'$])(?!(?:[a-z]+[-_])*your(?:[-_][a-z]+)*(?:\s|$))(?=[^\s#;]*\d)([^\s#;"']{8,})/i,
     onlyFile: (file) => ENV_STYLE_FILE.test(file),
     hide: (m) => [m.index + m[0].length - m[2].length, m.index + m[0].length],
@@ -897,8 +898,8 @@ function refLineDestinations(remote, head) {
 }
 
 // The commits the destination's branches and tags point at, from git
-// ls-remote, as { all, heads } (heads: the branch tips alone), or null when
-// it cannot be read. GIT_TERMINAL_PROMPT=0 keeps a remote that wants a
+// ls-remote, as { all, heads } (heads: each branch's { name, sha }), or null
+// when it cannot be read. GIT_TERMINAL_PROMPT=0 keeps a remote that wants a
 // password from waiting on a terminal.
 function destinationCommits(remote) {
   const r = spawnSync("git", ["-c", "core.quotePath=false", "ls-remote", "--heads", "--tags", remote], {
@@ -912,7 +913,7 @@ function destinationCommits(remote) {
   const rows = r.stdout.split("\n").map((l) => l.split("\t")).filter((x) => OBJECT_ID.test(x[0]));
   return {
     all: [...new Set(rows.map((x) => x[0]))],
-    heads: [...new Set(rows.filter((x) => /^refs\/heads\//.test(x[1] || "")).map((x) => x[0]))],
+    heads: rows.filter((x) => /^refs\/heads\//.test(x[1] || "")).map((x) => ({ name: x[1].slice("refs/heads/".length), sha: x[0] })),
   };
 }
 
@@ -969,9 +970,12 @@ function outgoingCommits(argv) {
         // Whether it holds the base cannot be worked out without it, and a
         // full-history scan would report what was pushed long ago, so this
         // asks for a fetch, as a pushed branch that moved ahead already does.
-        const unknown = held.heads.filter((c) => commitOf(c) === null);
+        // Only a branch this clone tracks counts: a fetch brings it, while one
+        // it does not track (a single-branch clone) would ask for ever.
+        const tracked = new Set((git(["for-each-ref", "--format=%(refname)", "refs/remotes/" + remoteName + "/"]) || "").split("\n").filter(Boolean));
+        const unknown = held.heads.filter((h) => tracked.has("refs/remotes/" + remoteName + "/" + h.name) && commitOf(h.sha) === null);
         if (unknown.length) {
-          fail(remoteName + " has " + (unknown.length === 1 ? "a branch at " + unknown[0].slice(0, 12) + ", a commit" : unknown.length + " branches at commits") + " this clone does not have, so whether it holds base " + d.base.slice(0, 7) + " cannot be worked out. Fetch first (git fetch " + remoteName + "), then push again.");
+          fail(remoteName + " has " + (unknown.length === 1 ? unknown[0].name + " at " + unknown[0].sha.slice(0, 12) + ", a commit" : unknown.length + " branches at commits") + " this clone does not have, so whether it holds base " + d.base.slice(0, 7) + " cannot be worked out. Fetch first (git fetch " + remoteName + "), then push again.");
         }
         d.note = "the destination does not hold base " + d.base.slice(0, 7) + " - full history";
         d.base = null;

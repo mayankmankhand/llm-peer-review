@@ -879,11 +879,13 @@ const AVA_WRITES = ['-u', '--update-snapshots'];
 const TAP_WRITES = ['-o', '--output-file', '--output-dir'];
 const PLAYWRIGHT_WRITES = ['--output', '-u', '--update-snapshots'];
 const TSC_WRITES = ['-b', '--build', '--outdir', '--outfile', '--declarationdir', '--generatetrace', '--init', '-w', '--watch', '--tsbuildinfofile'];
-// tsc reads every option name in any case, and a true or false word after a
-// yes-no option as its value, so --noemit counts and --noEmit false switches
-// writing back on (review of issue 325). The names compare in lower case.
+// tsc reads every option name in any case, with one dash or two (-outDir is
+// --outDir), and a true or false word after a yes-no option as its value, so
+// --noemit counts and --noEmit false switches writing back on (review of
+// issue 325). The names compare in lower case and with two dashes; a single
+// letter after one dash is a short flag (-p, -b, -w) and stays as it is.
 function tscRule(rest) {
-  const low = rest.map((a) => (a.startsWith('-') ? a.toLowerCase() : a));
+  const low = rest.map((a) => (/^-[A-Za-z]{2,}/.test(a) ? '-' + a : a)).map((a) => (a.startsWith('-') ? a.toLowerCase() : a));
   const at = [];
   low.forEach((a, i) => { if (a === '--noemit') at.push(i); });
   if (!at.length) return 'refused: tsc without --noEmit writes a file for each source file';
