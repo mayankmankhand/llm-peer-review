@@ -927,6 +927,22 @@ fs.rmSync(repo, { recursive: true, force: true });
   for (const x of [block, old, own]) fs.rmSync(x.p, { recursive: true, force: true });
 }
 
+// Review of issue 325: setup and the upgrade audit each keep a copy of the
+// rule that says which reports/ line is the toolkit's. A fix made to one copy
+// alone would make them disagree, so the two function bodies must match.
+{
+  const bodyOf = (file) => {
+    const text = fs.readFileSync(path.resolve(__dirname, '..', '.claude', 'scripts', file), 'utf8');
+    const at = text.indexOf('function toolkitReportsLine(lines) {');
+    return at === -1 ? null : text.slice(at, text.indexOf('\n}\n', at) + 2);
+  };
+  const setupCopy = bodyOf('setup-project.js');
+  const upgradeCopy = bodyOf('upgrade-audit.js');
+  check('325 review: setup and the upgrade audit keep the same reports-line rule',
+    setupCopy !== null && setupCopy === upgradeCopy,
+    setupCopy === null ? 'not found in setup-project.js' : upgradeCopy === null ? 'not found in upgrade-audit.js' : 'the two copies differ');
+}
+
 // A migration merges the line too, once, and the record it writes is ignored.
 repo = makeCopyInstall(true);
 r = run(repo, realSeedRoot, ['--force']);

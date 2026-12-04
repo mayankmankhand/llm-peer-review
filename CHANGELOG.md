@@ -15,7 +15,7 @@
 - **A known package flaw is lowered, never dropped.** When a dependency finding's `npm audit` check names a published advisory and the double-check refutes it as unreachable, it now stays as a small finding, so the fix raises the package or you see why it was judged unreachable. The checks runner allows `npm audit` in its reading form for that check.
 - **The checks between stages read every shape.** A review summary line written as a star, number, bold or table row is read; an empty summary, a note that says a finding still waits, and any verdict outside the settled words now stop the hand-off. The exploration check reads "Expand." as Expand, counts a question however it is written, and treats TBD or n/a as no answer. The build check notices a plan started on another branch and a changed file with a space in its name.
 - **The check before a push asks the destination what it has.** A remote whose address changed is scanned in full instead of against what the old one held. The scan also covers `.env.production` and other `.env` variants (not `.env.example`), secrets written without quotes in `.env`, `.ini`, `.properties` and shell files, `SECRET_KEY` and `aws_secret_access_key`, and commit messages. A quoted value joined to more text with `+`, which blocked the v8.1.1 push, is no longer read as a secret.
-- **Pushes the guard could not see are stopped.** `gh repo create --push`, `glab mr create --fill` or `--push`, and a push run inside `git submodule foreach`, `git rebase --exec`, `git bisect run` or `git subtree push` are refused with the plain `git push` to use instead. A program the guard does not know, in front of `git push`, is read as running it. The guard now also watches the Monitor and PowerShell tools. Tried on the 10,629 shell commands in this project's saved sessions: none is newly refused.
+- **Pushes the guard could not see are stopped.** `gh repo create --push`, `glab mr create --fill` or `--push`, and a push run inside `git submodule foreach`, `git rebase --exec`, `git bisect run` or `git subtree push` are refused with the plain `git push` to use instead. A program the guard does not know, in front of `git push`, is read as running it. The guard now also watches the Monitor and PowerShell tools. Tried on the 10,703 distinct shell commands in this project's saved sessions: none is newly refused.
 - **The landing check flags a recorded cut point the branch does not hold**, instead of reading the wrong range from it.
 - **Pages are safer.** A page is never written through a link. An image goes into a page only from inside the project, or as the browser driver's own screenshot. The review, exploration and debate pages keep the formatting they are written with (code, bold, italics, links, line breaks) and show every other tag as text, so a script in a finding never runs.
 
@@ -27,12 +27,13 @@
 ### Upgrading
 
 1. Update the plugin: `claude plugin marketplace update llm-peer-review`, then `claude plugin update tk@llm-peer-review`, then restart Claude Code.
-2. In each project, run `/tk:upgrade`. It replaces the toolkit's `reports/` line in `.gitignore` with `/reports/`. Then look at `git status`: a folder named `reports` deeper in the project may show up for the first time, and it was hidden before.
+2. In each project, run `/tk:upgrade`. It replaces the toolkit's `reports/` line in `.gitignore` with `/reports/`. Then look at `git status`: a folder named `reports` deeper in the project may show up for the first time, and it was hidden before. Commit it if it belongs to your project, or give it a line of its own in `.gitignore` (such as `src/reports/`) to keep it out of git.
 3. In a project with Codex turned on, the same `/tk:upgrade` refreshes the copies of the scripts in `.agents/tk/scripts/`.
 
 ### Limits
 
 - **A push typed in the PowerShell tool is refused, not checked.** The guard does not read PowerShell, so it stops the push and asks for it from the shell tool.
+- **Review quality may move until it is measured.** The checks runner, the findings log and the loop rules are on the path every review takes, so two practice reviews on the held-out practice project measure what reviews still catch before this release ships.
 - **The editor lines stay as they are.** `.cursor/`, `.idea/` and `.vscode/` still match at any depth, which is the usual intent for editor folders.
 
 ### Why
