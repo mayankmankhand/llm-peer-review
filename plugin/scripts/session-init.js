@@ -1869,6 +1869,8 @@ function reachItems(body) {
     // a none followed by nothing, or by punctuation alone (`none -`, the
     // template with its reason forgotten), is a bare none (R9, #275 review)
     if (answer === "" || /^none[\s.:;,-]*$/i.test(answer)) problems.push(label + " reads none with no reason");
+    // A placeholder is no answer (issue 325, ledger E5).
+    else if (/^(?:tbd|tba|n\/?a|\?+|todo|unknown|-+)\.?$/i.test(answer)) problems.push(label + " reads a placeholder (" + answer + ")");
   }
   return problems;
 }
@@ -1891,15 +1893,22 @@ function chainExplore(opts) {
   const models = (text.match(/^\*\*Models:\*\*[ \t]+(best|fit|cheap)\b/im) || [])[1] || null;
   const direction = sectionBody(text, "Direction");
   const directions = direction === null ? [] : bullets(direction);
-  const questions = bullets(open).filter((q) => !/^none\.?$/i.test(q));
+  // Every non-empty line of the section is a question unless it reads none,
+  // bare or as a list item (issue 325, ledger E4: only margin bullets counted).
+  const questions = open.split(/\r?\n/)
+    .map((l) => l.replace(/^\s+/, "").replace(/^(?:[-*+]|\d+[.)])\s+/, "").replace(/^(?:\*\*|__)|(?:\*\*|__)$/g, "").trim())
+    .filter((l) => l !== "" && !/^<!--.*-->$/.test(l) && !/^none\.?$/i.test(l));
   const failed = [];
   const notes = [];
   if (questions.length) failed.push({ condition: "open-questions", detail: questions.length + " open question" + (questions.length === 1 ? "" : "s") + ": " + questions[0] });
   const reach = reachItems(reachBody);
   if (reach.length) failed.push({ condition: "reaches", detail: reach.length + " Reaches item" + (reach.length === 1 ? "" : "s") + " to answer: " + reach[0] });
+  // The dial is read by its first word (issue 325, ledger E3): "Expand." and
+  // "Expand (the 10-star version)" read as never offered.
+  const dialWord = (dial.match(/^[A-Za-z]+/) || [""])[0];
   if (mode.toLowerCase() === "vision") {
-    if (/^(hold|reduce)$/i.test(dial)) notes.push("the scope dial reads " + dial);
-    else if (/^expand$/i.test(dial)) failed.push({ condition: "scope-dial", detail: "the scope dial reads Expand; the conversation has not narrowed" });
+    if (/^(hold|reduce)$/i.test(dialWord)) notes.push("the scope dial reads " + dial);
+    else if (/^expand$/i.test(dialWord)) failed.push({ condition: "scope-dial", detail: "the scope dial reads Expand; the conversation has not narrowed" });
     else if (directions.length === 1) notes.push("the dial was never offered and one direction is named, read as Hold");
     else if (directions.length > 1) failed.push({ condition: "scope-dial", detail: "offer the dial: " + directions.length + " directions are named and the dial was never offered" });
     else failed.push({ condition: "scope-dial", detail: "no direction is named and the dial was never offered" });
@@ -1946,17 +1955,26 @@ function chainExecute(opts) {
   if (!sc) failed.push({ condition: "start-commit", detail: planRel + " has no **Start commit:** line; /execute writes it before the first step" });
   else if (!start) failed.push({ condition: "start-commit", detail: "the start commit " + sc[1] + " names no commit here" });
   else {
+    // HEAD must hold the start commit (issue 325, ledger E6): a plan started on
+    // another branch counted that branch's commits as its own.
+    if (gitText(["merge-base", "--is-ancestor", start, "HEAD"], root) === null) {
+      failed.push({ condition: "start-commit", detail: "the start commit " + start.slice(0, 7) + " is not behind HEAD: HEAD does not hold it, so this branch is not the one the plan started on" });
+    }
     const count = gitText(["rev-list", "--count", start + "..HEAD"], root);
     if (count === null || count === "0") failed.push({ condition: "commits", detail: "no commit after the start commit " + start.slice(0, 7) + "; every green step is committed (M4)" });
-    const committed = new Set((gitText(["diff", "--name-only", start + "..HEAD"], root) || "").split("\n").filter(Boolean));
+    // Names are read with -z (issue 325, ledger E7): without it git status
+    // quotes a name holding a space and git diff does not, so the two never met.
+    const committed = new Set((gitText(["diff", "--name-only", "-z", start + "..HEAD"], root) || "").split("\0").filter(Boolean));
     const modified = [];
     let untracked = 0;
-    for (const line of (gitText(["status", "--porcelain"], root) || "").split("\n")) {
-      if (!line) continue;
-      if (line.startsWith("??")) { untracked++; continue; }
-      const p = line.slice(3);
-      const arrow = p.indexOf(" -> ");
-      modified.push(arrow === -1 ? p : p.slice(arrow + 4));
+    const entries = (gitText(["status", "--porcelain", "-z"], root) || "").split("\0");
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      if (!e) continue;
+      if (e.startsWith("??")) { untracked++; continue; }
+      modified.push(e.slice(3));
+      // A rename or copy puts its source path in the next entry.
+      if (/[RC]/.test(e.slice(0, 2))) i++;
     }
     const again = modified.filter((p) => committed.has(p));
     const other = modified.filter((p) => !committed.has(p));
@@ -2022,6 +2040,32 @@ function plainWordsClause(text) {
 // with nothing after it is neither, and is refused as before.
 const VERDICT_WORD = /^(?:not\s+fixed|fixed|paged|open)\b/i;
 const CAPS_WORD = /^[A-Z]{2,}(?![A-Za-z0-9])/;
+// A Digest line in any list shape, rewritten to the `R<n>: ...` shape
+// digestLine reads (issue 325, ledger E1): indentation, a dash, star or plus,
+// a number, bold or italic marks around the finding number, and a table row
+// (`| R2 | PAGED | words |`). Null when the line names no finding.
+function digestShape(raw) {
+  let s = raw.replace(/^\s+/, "");
+  if (s.startsWith("|")) {
+    const cells = s.replace(/^\|/, "").replace(/\|\s*$/, "").split("|").map((c) => c.trim());
+    const id = cells[0].replace(/^(?:\*\*|__|`|\*|_)+|(?:\*\*|__|`|\*|_)+$/g, "");
+    if (!/^R\d+(?:,\s*R\d+)*$/.test(id)) return null;
+    return id + ": " + cells.slice(1).filter((c) => c !== "").join(" - ");
+  }
+  s = s.replace(/^(?:[-*+]|\d+[.)])\s+/, "");
+  // A bold or italic opening before the number closes after the number, its
+  // colon or its verdict: **R2**:, **R2:** and **R2: FIXED** all read as R2: ...
+  s = s.replace(/^(\*\*|__|\*|_)(R\d[^]*?)\1/, "$2");
+  return /^R\d/.test(s) ? s : null;
+}
+// The verdicts a settled finding takes in a digest, besides FIXED: the audit's
+// own outcomes (M2) and the words real digests use for a finding the owner
+// settled. Anything else blocks.
+const DIGEST_SETTLED = ["REFUTED", "REFUTED 2/3", "REFUTED 3/3", "RECEIPT FAILED", "OPEN", "UNAUDITED", "LOGGED", "RECORDED",
+  "KEPT", "DELIBERATE", "ACCEPTED", "APPROVED", "DECIDED", "DEFERRED"];
+// Words in a note that say the finding still waits.
+const DIGEST_WAITS = /\b(?:paged|not\s+(?:yet\s+)?fixed|reverted|needs\s+the\s+(?:user|owner)|waiting\s+on\s+the\s+(?:user|owner))\b/i;
+
 function digestLine(line) {
   const head = line.match(/^(?:- )?(R\d+(?:,\s*R\d+)*)([\s\S]*)$/);
   const ids = head[1];
@@ -2068,13 +2112,25 @@ function chainReview(opts) {
   let fixedLines = 0;
   let otherLines = 0;
   const noteIds = [];
-  for (const line of digest.split("\n")) {
+  let findingLines = 0;
+  for (const raw of digest.split("\n")) {
     // The review prompt shows the line as `R<n>: <VERDICT>` and the rule as a
-    // dash bullet; both carry the verdict, so both are read (R7 of the #272 review).
-    if (!/^(?:- )?R\d/.test(line)) continue;
+    // dash bullet; both carry the verdict, so both are read (R7 of the #272
+    // review). Since issue 325 (ledger E1) every list shape is read too: a line
+    // in another shape was skipped, so a PAGED there passed.
+    const line = digestShape(raw);
+    if (line === null) continue;
+    findingLines++;
     const read = digestLine(line);
     if (read.error) return refuse("review", "bad_shape", read.error);
-    if (read.note) { noteIds.push(read.ids); continue; }
+    if (read.note) {
+      // A note that says a finding still waits blocks as its verdict would
+      // (issue 325, the first audit's A5: "R3 is still PAGED" passed).
+      const waits = line.match(DIGEST_WAITS);
+      if (waits) failed.push({ condition: "digest", detail: read.ids + ": a note says " + waits[0] + "; a finding that waits takes PAGED or NOT FIXED as its verdict" });
+      else noteIds.push(read.ids);
+      continue;
+    }
     const m = [line, read.ids, read.verdict];
     const verdict = m[2];
     // #271: the words after the verdict are for the owner; a line without
@@ -2082,10 +2138,19 @@ function chainReview(opts) {
     // judged, as the shape refusal above is.
     const words = plainWordsClause(verdict);
     if (words.error) return refuse("review", "bad_shape", m[1] + ": " + words.error);
-    if (/^PAGED\b/.test(verdict)) failed.push({ condition: "digest", detail: m[1] + ": PAGED, a page is waiting on the human" });
-    else if (/^NOT FIXED\b/.test(verdict)) failed.push({ condition: "digest", detail: m[1] + ": NOT FIXED in the digest" });
-    else if (/^FIXED\b/.test(verdict)) fixedLines++;
-    else otherLines++;
+    // The verdict's leading capitals words (REFUTED 2/3, RECEIPT FAILED). Only
+    // the words a settled finding takes pass (issue 325, ledger E2): NOT YET
+    // FIXED, STILL PAGED and REVERTED passed when only two words blocked.
+    const head = (verdict.match(/^[A-Z]+(?: (?:[A-Z]+|\d\/\d))*(?![A-Za-z0-9])/) || [""])[0];
+    if (head === "PAGED") failed.push({ condition: "digest", detail: m[1] + ": PAGED, a page is waiting on the human" });
+    else if (head === "NOT FIXED") failed.push({ condition: "digest", detail: m[1] + ": NOT FIXED in the digest" });
+    else if (head === "FIXED") fixedLines++;
+    else if (DIGEST_SETTLED.indexOf(head) !== -1) otherLines++;
+    else failed.push({ condition: "digest", detail: m[1] + ": " + (head || verdict.slice(0, 30)) + " is not a word for a settled finding (" + DIGEST_SETTLED.concat(["FIXED"]).join(", ") + "); a finding that still waits takes PAGED or NOT FIXED" });
+  }
+  // An empty Digest passed (issue 325, ledger E1): a run with no findings says so.
+  if (findingLines === 0 && !/\bno findings?\b/i.test(digest)) {
+    return refuse("review", "bad_shape", opts.report + "'s ## Digest names no finding: write one line per finding, or `No findings.` when the run had none");
   }
   notes.push("digest: " + fixedLines + " FIXED line" + (fixedLines === 1 ? "" : "s") + ", " + otherLines + " other");
   if (noteIds.length) notes.push("digest lines read as notes, not verdicts: " + noteIds.join("; "));

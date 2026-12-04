@@ -2012,6 +2012,114 @@ section('--must-check <plan>: the plan\'s must-check list for /review (#302)', f
     JSON.stringify([missing.json, outside.json, bare.json]));
 });
 
+// --- 812. the checks between stages read every shape (issue 325) ---------------
+// Ledger rows E1 to E7 and the first audit's A5: each check read one exact
+// shape and let the others through.
+section('812. the stage checks read every shape', function () {
+  const repo = newRepo('chain-812');
+  write(repo, '.gitignore', 'plans/\nreports/\n');
+  write(repo, 'a.txt', 'a\n');
+  const base = commitAll(repo, 'base');
+  const failedOf = function (o) { return Array.isArray(o.json.failed) ? o.json.failed : []; };
+  const hasFail = function (o, condition, re) { return failedOf(o).some(function (f) { return f.condition === condition && re.test(String(f.detail)); }); };
+  const review = function (name, digest) {
+    write(repo, 'reports/' + name + '.md', '# Review\n\n## Findings\n\n- R1 something\n\n## Digest\n\n' + digest);
+    return runScript(['--chain', 'review', '--report', 'reports/' + name + '.md'], repo);
+  };
+
+  // E1: a verdict line in another list shape was skipped, so a PAGED there passed.
+  const shapes = ['* R2: PAGED - needs the owner', '1. R2: PAGED - needs the owner', '  - R2: PAGED - needs the owner',
+    '- **R2**: PAGED - needs the owner', '**R2:** PAGED - needs the owner', '| R2 | PAGED | needs the owner |'];
+  const missed = shapes.filter(function (s, i) {
+    const r = review('d812-shape-' + i, '- R1: FIXED - the grep is empty now\n' + s + '\n');
+    return !(r.json.pass === false && hasFail(r, 'digest', /R2.*PAGED/));
+  });
+  check('812: a digest line in any list shape is read', missed.length === 0, 'read as passing: ' + missed.join(' | '));
+
+  // E1: an empty Digest passed; a run with no findings says so.
+  const empty = review('d812-empty', '\n');
+  const clean = review('d812-clean', 'No findings.\n');
+  check('812: an empty digest is refused',
+    empty.json.pass !== true && (empty.json.error === 'bad_shape' || failedOf(empty).length > 0) && clean.json.pass === true,
+    JSON.stringify(empty.json).slice(0, 200) + ' / ' + JSON.stringify(clean.json).slice(0, 160));
+
+  // A5: since v8.1.0 a line with no colon was read as a note, so "R3 is still
+  // PAGED" passed.
+  const loose = review('d812-loose', '- R1: FIXED - the grep is empty now\n- R3 is still PAGED, waiting on the owner\n');
+  const note = review('d812-note', '- R1: FIXED - the grep is empty now\n- R3 was merged into R1 before the audit\n');
+  check('812: a note line that holds a blocking word is refused',
+    loose.json.pass === false && hasFail(loose, 'digest', /R3/) && note.json.pass === true,
+    JSON.stringify(loose.json.failed) + ' / ' + JSON.stringify(note.json.failed));
+
+  // E2: only PAGED and NOT FIXED blocked, so NOT YET FIXED, STILL PAGED and
+  // REVERTED passed. The words real digests use for a settled finding still pass.
+  const blockers = ['NOT YET FIXED', 'STILL PAGED', 'REVERTED', 'NEEDS THE USER'].filter(function (w, i) {
+    const r = review('d812-word-' + i, '- R1: FIXED - the grep is empty now\n- R2: ' + w + ' - the handler still drops the save\n');
+    return !(r.json.pass === false && hasFail(r, 'digest', /R2/));
+  });
+  const settled = review('d812-settled', '- R1: FIXED - the grep is empty now\n- R2: REFUTED - the claim did not hold\n- R3: RECEIPT FAILED - the proof did not run\n' +
+    '- R4: OPEN - report only, for the owner to read\n- R5: UNAUDITED - no judge could test it, for the owner\n- R6: DEFERRED - the owner moved it to the next cycle\n');
+  check('812: a verdict outside the passing words blocks',
+    blockers.length === 0 && settled.json.pass === true,
+    'passed: ' + blockers.join(', ') + ' / settled: ' + JSON.stringify(settled.json.failed || settled.json.error));
+
+  // Explore summaries.
+  const reaches = '- **Other installs:** none - one copy\n- **Other sessions and unreleased work:** none - nothing else runs\n- **What the user gets back:** the gate names the item\n';
+  const summary = function (name, dial, direction, open, reach) {
+    write(repo, 'reports/explore/' + name + '.md', '# Exploration summary\n\n**Mode:** vision\n**Scope dial:** ' + dial + '\n**Models:** fit\n\n## Direction\n\n' + direction +
+      '\n## Decisions\n\n- one\n\n## Design direction\n\n- none\n\n## Reaches\n\n' + (reach || reaches) + '\n## Open questions\n\n' + open);
+    return runScript(['--chain', 'explore', '--summary', 'reports/explore/' + name + '.md'], repo);
+  };
+  // E3: "Expand." or "Expand (the 10-star version)" read as never offered.
+  const exp1 = summary('e812-exp1', 'Expand.', '- one way\n', '- none\n');
+  const exp2 = summary('e812-exp2', 'Expand (the 10-star version)', '- one way\n', '- none\n');
+  const hold = summary('e812-hold', 'Hold, with the review loop kept', '- one way\n', '- none\n');
+  check('812: an Expand with words after it reads as Expand',
+    exp1.json.pass === false && hasFail(exp1, 'scope-dial', /Expand/) && exp2.json.pass === false && hasFail(exp2, 'scope-dial', /Expand/) && hold.json.pass === true,
+    JSON.stringify([exp1.json.failed, exp2.json.failed, hold.json.failed]));
+  // E4: a question not written as a margin bullet was missed.
+  const qShapes = ['  - Which folder holds the file?\n', '+ Which folder holds the file?\n', '1) Which folder holds the file?\n', 'Which folder holds the file?\n'];
+  const qMissed = qShapes.filter(function (q, i) {
+    const r = summary('e812-q' + i, 'Hold', '- one way\n', q);
+    return !(r.json.pass === false && hasFail(r, 'open-questions', /folder/));
+  });
+  check('812: an open question in any shape counts', qMissed.length === 0, 'missed: ' + qMissed.join(' | '));
+  const noneShapes = ['- none\n', '* none\n', '1. none\n', 'None.\n', '- None\n'].filter(function (q, i) {
+    return summary('e812-none' + i, 'Hold', '- one way\n', q).json.pass !== true;
+  });
+  check('812: a bulleted none is no open question', noneShapes.length === 0, 'refused: ' + noneShapes.join(' | '));
+  // E5: TBD or n/a passed as an answer.
+  const placeholders = ['TBD', 'n/a', '?', 'TODO', 'unknown'].filter(function (p, i) {
+    const r = summary('e812-p' + i, 'Hold', '- one way\n', '- none\n', '- **Other installs:** ' + p + '\n- **Other sessions and unreleased work:** none - nothing else runs\n- **What the user gets back:** the gate names the item\n');
+    return !(r.json.pass === false && hasFail(r, 'reaches', /Other installs/));
+  });
+  check('812: a placeholder Reaches answer is unanswered', placeholders.length === 0, 'passed: ' + placeholders.join(', '));
+
+  // Execute: E6, a start commit that HEAD does not hold; E7, a name with a space.
+  const steps = '- [x] 🟩 **Step 1: One** `[sequential]` → delivers: a\n  - [x] 🟩 Do it\n  - Check: no target - a config step\n';
+  const plan = function (name, start) { write(repo, 'plans/' + name, '# Plan\n\n**Overall Progress:** `100%`\n**Start commit:** ' + start + '\n**Models:** fit\n\n## Tasks\n\n' + steps); };
+  git(repo, ['checkout', '-q', '-b', 'side-812', base]);
+  write(repo, 'side.txt', 's\n');
+  const side = commitAll(repo, 'side');
+  git(repo, ['checkout', '-q', 'main']);
+  write(repo, 'a.txt', 'a changed\n');
+  commitAll(repo, 'main work');
+  plan('PLAN-side-812.md', side);
+  const offBranch = runScript(['--chain', 'execute', '--plan', 'plans/PLAN-side-812.md'], repo);
+  check('812: a start commit that HEAD does not hold fails the build check',
+    offBranch.json.pass === false && hasFail(offBranch, 'start-commit', /not behind HEAD|HEAD does not hold/),
+    JSON.stringify(offBranch.json.failed));
+  const start2 = git(repo, ['rev-parse', 'HEAD']).trim();
+  write(repo, 'a b.txt', 'one\n');
+  commitAll(repo, 'spaced');
+  write(repo, 'a b.txt', 'two\n');
+  plan('PLAN-space-812.md', start2);
+  const spaced = runScript(['--chain', 'execute', '--plan', 'plans/PLAN-space-812.md'], repo);
+  check('812: a changed file with a space in its name is seen',
+    spaced.json.pass === false && hasFail(spaced, 'uncommitted', /a b\.txt/),
+    JSON.stringify(spaced.json.failed) + JSON.stringify(spaced.json.notes));
+});
+
 if (failures.length === 0) {
   console.log(passed + ' checks passed.\n');
   process.exit(0);
