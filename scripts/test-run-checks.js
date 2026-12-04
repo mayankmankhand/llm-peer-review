@@ -398,7 +398,7 @@ section('9. the guard accepts the read-only shapes the call sites will write', f
     'curl -f --max-time 5 -H "Accept: text/html" "http://[::1]:8080/health"',
     'node .claude/scripts/session-init.js --scope',
     'node .claude/scripts/merge-findings.js reports/x/findings.jsonl',
-    'node .claude/scripts/upgrade-audit.js --since 7.6.0',
+    'node .claude/scripts/upgrade-audit.js --from 7.6.0',
     'npm test --if-present',
     'npm run test:unit',
     'npm run lint',
@@ -908,8 +908,8 @@ section('12. second round: a symlink then .., sort exec flags, option prefixes, 
     ['tail', 'tail -c 100 ../canary.txt', outsideRe],
     ['sed', 'sed -n 1p ../canary.txt', outsideRe],
     ['find-parent', 'find .. -name canary.txt', outsideRe],
-    ['git-config-file', 'git config --get --file ../canary.txt user.name', outsideRe],
-    ['git-config-file-eq', 'git config --get --file=../canary.txt user.name', outsideRe],
+    ['git-config-file', 'git config --get --file ../canary.txt user.name', /outside the project root|reads settings from outside the project/],
+    ['git-config-file-eq', 'git config --get --file=../canary.txt user.name', /outside the project root|reads settings from outside the project/],
     // the confirmed bypass: sort runs the program a check names; its prefixes; its temp folder
     ['sort-compress-eq', 'sort -S 1k --compress-program=./logger.sh big.txt', /sort --compress-program/],
     ['sort-compress-sep', 'sort -S 1k --compress-program ./logger.sh big.txt', /sort --compress-program/],
@@ -2633,6 +2633,154 @@ section('319 absence: a failed "missing" proof is marked with what it found (iss
   check('319: an exit of 1 on a command that is not a search is not marked',
     ns.verdict === 'fail' && unmarked(ns),
     one(JSON.stringify(ns)));
+});
+
+section('812. allowed reading flags only: git grep, git config, curl, jq, make, the test runners and the toolkit scripts', function () {
+  const { guardCheck } = require(SCRIPT);
+  // Every refusal is matched to the new rule's own words, so a check refused
+  // for another reason (a path outside the project) cannot pass these cases.
+  // Paths name files inside the sandbox project for the same reason.
+  write('f.txt', 'hello\n');
+  write('f.json', '{"env":1}\n');
+  const judge = (pairs) => {
+    const bad = [];
+    for (const [c, re] of pairs) {
+      const got = guardCheck(c, proj);
+      if (re === null ? got !== null : !(typeof got === 'string' && re.test(got))) bad.push(c + ' -> ' + got);
+    }
+    return bad;
+  };
+
+  // git grep: -O (and --open-files-in-pager) runs a program, and a short
+  // cluster hid it from the old test (-nO'<command>', ledger D1). --textconv
+  // runs a filter program; -f reads its patterns from another file.
+  const grepBad = judge([
+    ['git grep -nOcat hello', /git grep argument/],
+    ['git grep -n --open-files-in-pager=cat hello', /git (grep )?argument/],
+    ['git grep --textconv hello', /git grep argument/],
+    ['git grep -f f.txt', /git grep argument/],
+    ['git grep -n -i -e hello -- f.txt', null],
+    ['git grep -c hello', null],
+    ['git grep -nw hello', null],
+    ['git grep -A3 -B 2 hello', null],
+    ['git grep -l --cached hello', null],
+  ]);
+  check('812: a git grep flag cluster that holds O is refused', grepBad.length === 0, grepBad.join(' | '));
+
+  // curl: -w @file and -H @file read a file; -w %output{file} writes one (D2).
+  const curlBad = judge([
+    ['curl -w @f.txt http://localhost:3000/', /curl -w/],
+    ["curl -w '%output{f.txt}x' http://localhost:3000/", /curl -w/],
+    ['curl -H @f.txt http://localhost:3000/', /curl -H/],
+    ["curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/", null],
+    ['curl -f -H "Accept: text/html" http://localhost:3000/', null],
+  ]);
+  check('812: curl refuses a value read from a file and an output directive', curlBad.length === 0, curlBad.join(' | '));
+
+  // jq: $ENV and env print the environment into the proof (D3); --rawfile,
+  // --slurpfile, -f and -L read other files; import, include and
+  // input_filename reach outside the input.
+  const jqBad = judge([
+    ["jq -n '$ENV.HOME'", /jq filter/],
+    ["jq -n 'env'", /jq filter/],
+    ["jq -n 'env.HOME'", /jq filter/],
+    ["jq 'input_filename' f.json", /jq filter/],
+    ["jq 'import \"x\" as x; .' f.json", /jq filter/],
+    ["jq --rawfile a f.txt -n '$a'", /jq argument/],
+    ['jq --slurpfile a f.json -n .', /jq argument/],
+    ['jq -f f.txt f.json', /jq argument/],
+    ['jq -L . . f.json', /jq argument/],
+    ['jq -r ".files | length" f.json', null],
+    ["jq -c '.env' f.json", null],
+    ["jq --arg n env '.[$n]' f.json", null],
+    ['jq -rc . f.json', null],
+    ["jq -e '.env == 1' f.json", null],
+  ]);
+  check('812: jq refuses the environment and the flags that read other files', jqBad.length === 0, jqBad.join(' | '));
+
+  // git config: --global, --system, --file and --includes read settings from
+  // outside the project (D4), and a listing with no scope lists them all. A
+  // single named setting stays readable: real checks ask for user.name.
+  const configBad = judge([
+    ['git config --list --global', /git config argument|git config lists/],
+    ['git config --get --global user.email', /git config argument/],
+    ['git config -l --system', /git config argument|git config lists/],
+    ['git config --get --file f.txt a.b', /git config argument/],
+    ['git config --list --local --includes', /git config argument/],
+    ['git config --list', /git config lists/],
+    ['git config -l', /git config lists/],
+    ['git config --get user.name', null],
+    ['git config --get remote.origin.url', null],
+    ['git config --list --local', null],
+    ['git config -l --local --name-only', null],
+  ]);
+  check('812: git config refuses other scopes and any listing beyond the project', configBad.length === 0, configBad.join(' | '));
+
+  // make: --eva is a prefix of --eval (D6), and a VAR=value on the line can
+  // set SHELL to any program; -n still runs $(shell ...). Only the target and
+  // -s, -k or their long forms.
+  const makeBad = judge([
+    ['make test --eva=x', /make argument/],
+    ['make test SHELL=f.txt', /make argument/],
+    ['make test -n', /make argument/],
+    ['make test -j4', /make argument/],
+    ['make test', null],
+    ['make check -s', null],
+    ['make lint --keep-going', null],
+  ]);
+  check('812: make takes only its target and the silent and keep-going flags', makeBad.length === 0, makeBad.join(' | '));
+
+  // The test runners: the named flags that write files or start another
+  // program (D7). Their reading flags stay allowed.
+  const runnerBad = judge([
+    ['npx eslint --fix .', /writes a file|runs another program/],
+    ['npx eslint -o out.txt .', /writes a file|runs another program/],
+    ['python3 -m pytest --basetemp=tmpdir', /writes a file|runs another program/],
+    ['pytest -p evil', /writes a file|runs another program/],
+    ['pytest --junitxml=r.xml', /writes a file|runs another program/],
+    ['npx jest --outputFile=o.json', /writes a file|runs another program/],
+    ['npx vitest run -u', /writes a file|runs another program/],
+    ['npx tsc', /writes a file|runs another program/],
+    ['npx tsc --outDir dist', /writes a file|runs another program/],
+    ['go test -exec f.txt ./...', /writes a file|runs another program/],
+    ['go test -o bin ./...', /writes a file|runs another program/],
+    ['cargo clippy --fix', /writes a file|runs another program/],
+    ['npx playwright install', /writes a file|runs another program|playwright/],
+    ['dotnet test -o out', /writes a file|runs another program/],
+    ['bundle exec rspec -o out.txt', /writes a file|runs another program/],
+    ['npx vitest run', null],
+    ['npx tsc --noEmit', null],
+    ['python3 -m pytest -q -k name', null],
+    ['pytest -x f.txt', null],
+    ['go test ./...', null],
+    ['cargo test', null],
+    ['npx eslint .', null],
+    ['npx jest -t "name"', null],
+    ['npx playwright test', null],
+  ]);
+  check('812: a test runner refuses the flags that write files', runnerBad.length === 0, runnerBad.join(' | '));
+
+  // The toolkit's own scripts (D5): only their reading flags. merge-findings
+  // writes with --checkpoint, --shards, --verify, --ledger and --recheck;
+  // session-init writes with --out; upgrade-audit records with --stamp and
+  // the flags that only go with it.
+  const ownBad = judge([
+    ['node .claude/scripts/merge-findings.js --checkpoint --ledger f.json', /merge-findings\.js argument/],
+    ['node .claude/scripts/merge-findings.js --shards f.json --out reports', /merge-findings\.js argument/],
+    ['node .claude/scripts/merge-findings.js --verdicts f.txt f.txt --ledger f.json', /merge-findings\.js argument/],
+    ['node .claude/scripts/merge-findings.js --verify f.txt --out reports', /merge-findings\.js argument/],
+    ['node .claude/scripts/session-init.js --scope --out reports/x.json', /session-init\.js argument/],
+    ['node .claude/scripts/upgrade-audit.js --adoption f.json', /upgrade-audit\.js argument/],
+    ['node .claude/scripts/upgrade-audit.js --stamp', /upgrade-audit\.js/],
+    ['node .claude/scripts/session-init.js --chain explore --summary f.txt', null],
+    ['node .claude/scripts/session-init.js --scope', null],
+    ['node .claude/scripts/merge-findings.js --verdicts f.txt f.txt', null],
+    ['node .claude/scripts/merge-findings.js --verdicts --tier 2 --ids R1 f.txt', null],
+    ['node .claude/scripts/merge-findings.js f.json --root .', null],
+    ['node .claude/scripts/pre-push-check.js origin main', null],
+    ['node .claude/scripts/upgrade-audit.js --from 7.6.0', null],
+  ]);
+  check('812: the toolkit scripts refuse the flags that write', ownBad.length === 0, ownBad.join(' | '));
 });
 
 console.log('');

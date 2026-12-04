@@ -646,9 +646,58 @@ const GIT_READ = new Set(['status', 'log', 'diff', 'show', 'rev-parse', 'rev-lis
 const GIT_BRANCH_OK = new Set(['--list', '--show-current', '-a', '-r', '--all', '--contains', '--merged', '--no-merged']);
 const GIT_BRANCH_LISTING = ['--list', '--contains', '--merged', '--no-merged'];
 const GIT_CONFIG_READERS = ['--get', '--get-all', '--list', '-l'];
-const GIT_CONFIG_OK = new Set(GIT_CONFIG_READERS.concat(['--local', '--global', '--system', '--worktree', '--file', '-f',
+// git config reads the project's own settings only (issue 325, ledger D4):
+// --global, --system, --file and --includes read settings files outside the
+// project, which can hold a token, so they are no longer on the list. A
+// listing (--list, -l) with no scope lists every scope, so it needs --local
+// or --worktree. One named setting (--get user.name) stays readable from any
+// scope: real checks ask for it, and it names what it prints.
+const GIT_CONFIG_OK = new Set(GIT_CONFIG_READERS.concat(['--local', '--worktree',
   '--show-origin', '--show-scope', '--name-only', '-z', '--null', '--type', '--bool', '--int', '--bool-or-int', '--path',
-  '--default', '--includes', '--no-includes']));
+  '--default', '--no-includes']));
+const GIT_CONFIG_OUTSIDE = ['--global', '--system', '--file', '-f', '--includes'];
+
+// git grep: an allow-list of its reading flags (issue 325, ledger D1). The
+// old rule refused -O by its spelling, and `git grep -nO'<program>'` hid the O
+// inside a cluster, so git ran the program on the files it found. Each short
+// cluster is now read letter by letter, the first letter that takes a value
+// owning the rest of the word, and every letter must be a reading flag. Left
+// out on purpose: -O and --open-files-in-pager (run a program), --textconv
+// (runs a filter program), -f (reads its patterns from another file), and
+// --no-index (searches outside the repository's files).
+const GIT_GREP_SHORT = 'nclLiwEFPGhHIovqzarpW';
+const GIT_GREP_VALUE_SHORT = 'eABCm';
+const GIT_GREP_LONG = new Set(['--cached', '--untracked', '--exclude-standard', '--no-exclude-standard',
+  '--recurse-submodules', '--text', '--no-textconv', '--ignore-case', '--word-regexp', '--invert-match',
+  '--full-name', '--extended-regexp', '--basic-regexp', '--fixed-strings', '--perl-regexp', '--line-number',
+  '--no-line-number', '--column', '--files-with-matches', '--name-only', '--files-without-match', '--null',
+  '--only-matching', '--count', '--color', '--no-color', '--break', '--heading', '--show-function',
+  '--function-context', '--and', '--or', '--not', '--all-match', '--quiet']);
+const GIT_GREP_VALUE_LONG = new Set(['--max-depth', '--max-count', '--threads', '--context', '--after-context',
+  '--before-context']);
+function gitGrepRule(rest) {
+  const refuse = (a) => "refused: git grep argument '" + a + "' (only git grep's reading flags; -O, --open-files-in-pager and --textconv run a program, -f reads another file)";
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a === '--') return null;
+    if (a[0] !== '-' || a === '-') continue;
+    if (a.startsWith('--')) {
+      const name = a.split('=')[0];
+      if (GIT_GREP_LONG.has(name)) continue;
+      if (GIT_GREP_VALUE_LONG.has(name)) { if (name === a) i++; continue; }
+      return refuse(a);
+    }
+    for (let k = 1; k < a.length; k++) {
+      const letter = a[k];
+      if (GIT_GREP_VALUE_SHORT.indexOf(letter) !== -1) {
+        if (k === a.length - 1) i++;  // the value is the next word
+        break;                         // else the rest of this word is the value
+      }
+      if (GIT_GREP_SHORT.indexOf(letter) === -1) return refuse(a);
+    }
+  }
+  return null;
+}
 function gitRule(args) {
   let i = 0;
   if (args[0] === '--no-pager') i = 1;
@@ -681,10 +730,18 @@ function gitRule(args) {
   } else if (sub === 'config') {
     if (GIT_CONFIG_READERS.indexOf(rest[0]) === -1) return 'refused: git config only with --get, --get-all, --list or -l first';
     for (const a of rest) {
-      if (a[0] === '-' && !GIT_CONFIG_OK.has(a) && !/^--(type|default|file)=/.test(a)) {
+      if (GIT_CONFIG_OUTSIDE.indexOf(a.split('=')[0]) !== -1) {
+        return "refused: git config argument '" + a + "' reads settings from outside the project (use --local)";
+      }
+      if (a[0] === '-' && !GIT_CONFIG_OK.has(a) && !/^--(type|default)=/.test(a)) {
         return "refused: git config argument '" + a + "' is not a read option";
       }
     }
+    if ((rest[0] === '--list' || rest[0] === '-l') && !rest.some((a) => a === '--local' || a === '--worktree')) {
+      return 'refused: git config lists every scope, the global and system settings too, without --local or --worktree';
+    }
+  } else if (sub === 'grep') {
+    return gitGrepRule(rest);
   }
   return null;
 }
@@ -694,13 +751,32 @@ function gitRule(args) {
 // ${CLAUDE_PLUGIN_ROOT}/scripts/ (what the plugin build writes into every
 // shipped prompt), and the plugin's stable path under the home folder spelled
 // with ~ or $HOME. No other path, no node flag before the path (-e, -p, -r,
-// --import and --loader all run code of the caller's choosing), and
-// upgrade-audit.js without the two flags that write its record. The runner
-// expands the path itself before the run (expandNodePath below), because the
-// rebuilt line quotes every word and bash expands nothing in it.
+// --import and --loader all run code of the caller's choosing), and each
+// script with its reading flags only. The runner expands the path itself
+// before the run (expandNodePath below), because the rebuilt line quotes every
+// word and bash expands nothing in it.
 const NODE_SCRIPTS = 'session-init|merge-findings|pre-push-check|upgrade-audit';
 const NODE_PATH_RE = new RegExp('^(?:\\.claude\\/scripts|\\$\\{CLAUDE_PLUGIN_ROOT\\}\\/scripts'
   + '|(?:~|\\$HOME)\\/\\.claude\\/plugins\\/data\\/tk-llm-peer-review\\/current\\/scripts)\\/(' + NODE_SCRIPTS + ')\\.js$');
+// Each script's reading flags (issue 325, ledger D5). Any other flag is
+// refused, so a check cannot make a script write: merge-findings.js writes
+// with --checkpoint, --shards, --verify, --out, --ledger and --recheck;
+// session-init.js writes with --out; upgrade-audit.js records with --stamp
+// and the flags that go with it, and lowers the record with --rollback-to.
+const NODE_SCRIPT_FLAGS = {
+  'session-init': ['--models', '--cycle-start', '--lessons', '--chain', '--must-check', '--scope', '--mode',
+    '--summary', '--plan', '--report', '--ledger'],
+  'merge-findings': ['--verdicts', '--tier', '--ids', '--root', '--rev', '--base'],
+  'pre-push-check': ['--remote'],
+  'upgrade-audit': ['--project', '--plugin-root', '--conventions', '--from', '--help', '-h'],
+};
+// What a refused flag would have written, for the refusal's words.
+const NODE_SCRIPT_WRITES = {
+  'session-init': [['--out'], 'writes a file'],
+  'merge-findings': [['--checkpoint', '--shards', '--verify', '--out', '--ledger', '--recheck', '--drop', '--receipts'], 'writes a file or the findings ledger'],
+  'pre-push-check': [[], ''],
+  'upgrade-audit': [['--stamp', '--rollback-to', '--adoption', '--earlier-adoption', '--earlier-declined', '--refuted'], 'writes the audit record'],
+};
 function nodeRule(args) {
   const m = NODE_PATH_RE.exec(args[0] || '');
   if (!m) {
@@ -708,9 +784,13 @@ function nodeRule(args) {
       + '${CLAUDE_PLUGIN_ROOT}/scripts/ or ~/.claude/plugins/data/tk-llm-peer-review/current/scripts/'
       + (args[0] ? " (got '" + args[0] + "')" : '');
   }
-  if (m[1] === 'upgrade-audit') {
-    for (const a of args.slice(1)) {
-      if (a === '--stamp' || flagIs(a, ['--rollback-to'])) return 'refused: upgrade-audit.js ' + a + ' writes the audit record';
+  const okFlags = NODE_SCRIPT_FLAGS[m[1]];
+  for (const a of args.slice(1)) {
+    const name = a.split('=')[0];
+    if (a[0] === '-' && okFlags.indexOf(name) === -1) {
+      const [writers, words] = NODE_SCRIPT_WRITES[m[1]];
+      const why = writers.indexOf(name) !== -1 ? words : 'is not one of its reading flags';
+      return 'refused: ' + m[1] + ".js argument '" + a + "' " + why + ' (only its reading flags: ' + okFlags.join(' ') + ')';
     }
   }
   return null;
@@ -742,22 +822,95 @@ function npmRule(args) {
   if (args[0] === 'run' && NPM_RUN_RE.test(args[1] || '')) return null;
   return "refused: npm only as 'npm test' or 'npm run test|test:<word>|lint|typecheck|check|check:<word>'";
 }
-// npx downloads and runs any package by name, so only the named runners.
+// The test runners' writing flags (issue 325, ledger D7). A test runner
+// keeps a refuse list, not an allow list: its reading flags (a name filter, a
+// marker, a reporter) differ in every project, and an allow list would refuse
+// ordinary checks the replay of this repository's checks cannot see. What is
+// refused writes a file outside the run's own cache, rewrites a project file
+// (eslint --fix, a snapshot update) or starts another program (go -exec,
+// -vettool). Each name is refused as itself and in its name=value form;
+// `attached` names the short flags that also take a value written on, the
+// way pytest's argument reader does (-pname, -oname=value).
+function runnerWritingFlag(runner, args, names, attached) {
+  for (const a of args) {
+    if (a === '--') break;
+    const opt = a.split('=')[0];
+    let hit = names.indexOf(opt) !== -1;
+    if (!hit && attached) hit = attached.some((s) => a.startsWith(s) && a.length > s.length && !a.startsWith('--'));
+    if (hit) return 'refused: ' + runner + " argument '" + a + "' writes a file or runs another program";
+  }
+  return null;
+}
+const ESLINT_WRITES = ['--fix', '--fix-type', '-o', '--output-file', '--cache', '--cache-location', '--cache-file', '--init', '--rulesdir'];
+const JEST_WRITES = ['--outputFile', '-u', '--updateSnapshot', '--coverageDirectory', '--cacheDirectory'];
+const VITEST_WRITES = ['--outputFile', '-u', '--update'];
+const MOCHA_WRITES = ['--reporter-option', '--reporter-options', '-O'];
+const AVA_WRITES = ['-u', '--update-snapshots'];
+const TAP_WRITES = ['-o', '--output-file', '--output-dir'];
+const PLAYWRIGHT_WRITES = ['--output', '-u', '--update-snapshots'];
+const TSC_WRITES = ['-b', '--build', '--outDir', '--outFile', '--declarationDir', '--generateTrace', '--init', '-w', '--watch', '--tsBuildInfoFile'];
+// pytest: -p loads a plugin of the caller's choosing (but -p no:<name> only
+// turns one off, which checks use), -c and -o swap its settings, and
+// --pastebin sends the results to a web service.
+const PYTEST_WRITES = ['--basetemp', '-p', '--junitxml', '--junit-xml', '--resultlog', '--result-log', '--pastebin', '-c', '--config-file', '-o', '--override-ini'];
+function pytestArgs(args) {
+  const rest = args.filter((a, i) => !(a === '-p' && /^no:/.test(args[i + 1] || '')) && !(args[i - 1] === '-p' && /^no:/.test(a)) && !/^-pno:/.test(a));
+  return runnerWritingFlag('pytest', rest, PYTEST_WRITES, ['-p', '-c', '-o']);
+}
+const GO_WRITES = ['-o', '-c', '-exec', '-toolexec', '-vettool', '-coverprofile', '-cpuprofile', '-memprofile', '-blockprofile',
+  '-mutexprofile', '-trace', '-outputdir', '--o', '--exec', '--coverprofile', '--outputdir'];
+const CARGO_WRITES = ['--fix', '--target-dir', '--config', '--allow-dirty', '--allow-staged'];
+const BUN_WRITES = ['-u', '--update-snapshots'];
+const DOTNET_WRITES = ['-o', '--output', '--results-directory', '--diag', '-d'];
+const RSPEC_WRITES = ['-o', '--out'];
+// npx downloads and runs any package by name, so only the named runners, each
+// without its writing flags, and playwright only as its test runner (install
+// downloads browsers, codegen and the rest start other programs).
 const NPX_OK = new Set(['jest', 'vitest', 'mocha', 'ava', 'tap', 'playwright', 'tsc', 'eslint']);
 function npxRule(args) {
-  if (NPX_OK.has(args[0])) return null;
-  return "refused: npx may run only jest, vitest, mocha, ava, tap, playwright, tsc or eslint" + (args[0] ? " (got '" + args[0] + "')" : '');
+  if (!NPX_OK.has(args[0])) {
+    return "refused: npx may run only jest, vitest, mocha, ava, tap, playwright, tsc or eslint" + (args[0] ? " (got '" + args[0] + "')" : '');
+  }
+  const rest = args.slice(1);
+  switch (args[0]) {
+    case 'eslint': return runnerWritingFlag('eslint', rest, ESLINT_WRITES);
+    case 'jest': return runnerWritingFlag('jest', rest, JEST_WRITES);
+    case 'vitest': return runnerWritingFlag('vitest', rest, VITEST_WRITES);
+    case 'mocha': return runnerWritingFlag('mocha', rest, MOCHA_WRITES);
+    case 'ava': return runnerWritingFlag('ava', rest, AVA_WRITES);
+    case 'tap': return runnerWritingFlag('tap', rest, TAP_WRITES);
+    case 'playwright':
+      if (rest[0] !== 'test') return "refused: playwright only as 'npx playwright test' (install downloads browsers, and its other commands start another program)";
+      return runnerWritingFlag('playwright', rest.slice(1), PLAYWRIGHT_WRITES);
+    case 'tsc':
+      if (rest.indexOf('--noEmit') === -1) return 'refused: tsc without --noEmit writes a file for each source file';
+      return runnerWritingFlag('tsc', rest, TSC_WRITES);
+    default: return null;
+  }
 }
 function pythonRule(args) {
-  if (args[0] === '-m' && args[1] === 'pytest') return null;
+  if (args[0] === '-m' && args[1] === 'pytest') return pytestArgs(args.slice(2));
   return 'refused: python only as python -m pytest';
 }
-const goRule = (args) => (args[0] === 'test' || args[0] === 'vet') ? null : 'refused: go only as go test or go vet';
-const cargoRule = (args) => (['test', 'check', 'clippy'].indexOf(args[0]) !== -1) ? null : 'refused: cargo only as cargo test, cargo check or cargo clippy';
+function goRule(args) {
+  if (args[0] !== 'test' && args[0] !== 'vet') return 'refused: go only as go test or go vet';
+  return runnerWritingFlag('go ' + args[0], args.slice(1), GO_WRITES);
+}
+function cargoRule(args) {
+  if (['test', 'check', 'clippy'].indexOf(args[0]) === -1) return 'refused: cargo only as cargo test, cargo check or cargo clippy';
+  return runnerWritingFlag('cargo ' + args[0], args.slice(1), CARGO_WRITES);
+}
+// make: only its target and -s, -k or their long forms (issue 325, ledger
+// D6). The old refuse list matched --eval by its spelling, and make takes any
+// unambiguous prefix (--eva), a VAR=value on the line can set SHELL to any
+// program, and -n still runs every $(shell ...) while it prints.
+const MAKE_OK = new Set(['-s', '-k', '--silent', '--quiet', '--keep-going']);
 function makeRule(args) {
   if (['test', 'check', 'lint'].indexOf(args[0]) === -1) return 'refused: make only as make test, make check or make lint';
-  for (const a of args) {
-    if (/^(-f|-C|-E|--file|--makefile|--directory|--eval)/.test(a)) return "refused: make argument '" + a + "' points make at another file or evaluates text";
+  for (const a of args.slice(1)) {
+    if (!MAKE_OK.has(a)) {
+      return "refused: make argument '" + a + "' (only the target and -s, -k, --silent, --quiet or --keep-going: a flag can point make at another file or evaluate text, and VAR=value can set the shell it runs)";
+    }
   }
   return null;
 }
@@ -765,24 +918,62 @@ function makeRule(args) {
 const yarnRule = (args) => (args[0] === 'test' || (args[0] === 'run' && args[1] === 'test')) ? null : "refused: yarn only as 'yarn test' or 'yarn run test'";
 const pnpmRule = (args) => (args[0] === 'test' || (args[0] === 'run' && args[1] === 'test')) ? null : "refused: pnpm only as 'pnpm test' or 'pnpm run test'";
 // bun runs any file or script; only its built-in test runner.
-const bunRule = (args) => args[0] === 'test' ? null : "refused: bun only as 'bun test'";
+const bunRule = (args) => args[0] === 'test' ? runnerWritingFlag('bun test', args.slice(1), BUN_WRITES) : "refused: bun only as 'bun test'";
 // uv run and poetry run start any program in the project's environment; only
 // pytest, as itself or through python -m.
 function pytestRunner(name) {
   return (args) => {
-    if (args[0] === 'run' && args[1] === 'pytest') return null;
-    if (args[0] === 'run' && args[1] === 'python' && args[2] === '-m' && args[3] === 'pytest') return null;
+    if (args[0] === 'run' && args[1] === 'pytest') return pytestArgs(args.slice(2));
+    if (args[0] === 'run' && args[1] === 'python' && args[2] === '-m' && args[3] === 'pytest') return pytestArgs(args.slice(4));
     return "refused: " + name + " only as '" + name + " run pytest' or '" + name + " run python -m pytest'";
   };
 }
 // bundle exec starts any gem's program; only rspec and rake's test task.
 function bundleRule(args) {
-  if (args[0] === 'exec' && args[1] === 'rspec') return null;
+  if (args[0] === 'exec' && args[1] === 'rspec') return runnerWritingFlag('rspec', args.slice(2), RSPEC_WRITES);
   if (args[0] === 'exec' && args[1] === 'rake' && args[2] === 'test') return null;
   return "refused: bundle only as 'bundle exec rspec' or 'bundle exec rake test'";
 }
 // dotnet run, tool and the rest build or run arbitrary projects; only test.
-const dotnetRule = (args) => args[0] === 'test' ? null : "refused: dotnet only as 'dotnet test'";
+const dotnetRule = (args) => args[0] === 'test' ? runnerWritingFlag('dotnet test', args.slice(1), DOTNET_WRITES) : "refused: dotnet only as 'dotnet test'";
+
+// jq: an allow-list of its reading flags, and a filter that stays inside its
+// input (issue 325, ledger D3). $ENV and env print the environment, a token
+// included, into the proof; input_filename, import and include reach outside
+// the input; --rawfile, --slurpfile, --argfile, -f and -L read other files.
+// `.env` (a key named env) and "env" (a string) are input, not the builtin.
+const JQ_SHORT = 'rjacCMSsneR0';
+const JQ_LONG = new Set(['--raw-output', '--join-output', '--ascii-output', '--compact-output', '--color-output',
+  '--monochrome-output', '--sort-keys', '--slurp', '--null-input', '--exit-status', '--raw-input', '--tab', '--seq',
+  '--stream', '--raw-output0', '--args', '--jsonargs']);
+const JQ_VALUES = { '--arg': 2, '--argjson': 2, '--indent': 1 };
+const JQ_FILTER_RE = /\$ENV\b|(?:^|[^.\w$"])(?:env|input_filename|import|include)\b/;
+function jqRule(args) {
+  let filterSeen = false;
+  let positionalOnly = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (!positionalOnly && a === '--') { positionalOnly = true; continue; }
+    if (!positionalOnly && a[0] === '-' && a !== '-') {
+      if (Object.prototype.hasOwnProperty.call(JQ_VALUES, a)) { i += JQ_VALUES[a]; continue; }
+      if (a.startsWith('--')) {
+        if (JQ_LONG.has(a)) continue;
+        return "refused: jq argument '" + a + "' (only jq's reading flags; --rawfile, --slurpfile, --argfile, -f and -L read other files)";
+      }
+      for (let k = 1; k < a.length; k++) {
+        if (JQ_SHORT.indexOf(a[k]) === -1) {
+          return "refused: jq argument '" + a + "' (only jq's reading flags; --rawfile, --slurpfile, --argfile, -f and -L read other files)";
+        }
+      }
+      continue;
+    }
+    if (!filterSeen) {
+      filterSeen = true;
+      if (JQ_FILTER_RE.test(a)) return 'refused: jq filter reads the environment or another file ($ENV, env, input_filename, import or include)';
+    }
+  }
+  return null;
+}
 
 // curl: a dev-server probe and nothing else. The URL must be the local
 // machine over plain http (and carry no @, which would turn the local part
@@ -800,6 +991,11 @@ function curlRule(args) {
     if (/^--max-time=\d+(\.\d+)?$/.test(a)) continue;
     if (a === '-w' || a === '-H') {
       if (i + 1 >= args.length) return 'refused: curl ' + a + ' without a value';
+      // A value starting with @ reads that file into the request or the
+      // output, and -w's %output{<file>} writes one (issue 325, ledger D2).
+      const v = args[i + 1];
+      if (v[0] === '@') return 'refused: curl ' + a + ' value starting with @ reads a file';
+      if (a === '-w' && /%output\{/i.test(v)) return 'refused: curl -w %output{} writes a file';
       i++; continue;
     }
     if (a === '-o') {
@@ -831,7 +1027,7 @@ const ALLOW = {
   '[': ok,                                    // the same as test
   diff: diffRule,                             // compares, prints the difference; -r opens through the links it finds
   cmp: ok,                                    // compares bytes
-  jq: ok,                                     // filters JSON; has no file write or exec
+  jq: jqRule,                                 // filters JSON; $ENV, env and the flags that read other files refused
   sort: sortRule,                             // -o writes; --compress-program runs a program; -T picks a temp folder; --files0-from opens the files a list names
   uniq: uniqRule,                             // a second file argument is an output file
   comm: ok,                                   // compares sorted files
@@ -856,7 +1052,7 @@ const ALLOW = {
   // Ecosystem test entry points.
   npm: npmRule,
   npx: npxRule,
-  pytest: ok,
+  pytest: pytestArgs,
   python: pythonRule,
   python3: pythonRule,
   go: goRule,
