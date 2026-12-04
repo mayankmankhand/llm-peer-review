@@ -65,7 +65,8 @@
   - Severity strings map: block -> 🚫 Block, warn -> ⚠️ Warn, suggest -> 💡 Suggest.
   - "what", "context", "fix", field "value", the "claude" and "model" position
     text and agreed/disagreed items may contain trusted Claude-generated inline
-    HTML (<code>, <strong>, <a>); rendered via innerHTML. This is review output,
+    HTML (<code>, <strong>, <a>); rendered via innerHTML after a cleaner that
+    keeps those tags and a few more and turns any other tag into text. This is review output,
     not untrusted user input.
   - Any missing or empty section is skipped (no empty headers rendered).
   - The retired four-field labels (Why it matters / Example / Suggested fix) are
@@ -149,9 +150,13 @@ ul.points li{margin-bottom:.35rem;font-size:.95rem;}
     return node;
   }
 
+  /*__SANITIZE__*/
+  // Every markup field goes through sanitizeHtml (placed above by
+  // render-html.js, issue 325): the tags a debate writes stay, any other tag
+  // becomes text.
   function htmlEl(tag, className, html) {
     var node = el(tag, className);
-    node.innerHTML = html;
+    node.innerHTML = sanitizeHtml(html);
     return node;
   }
 
@@ -188,7 +193,7 @@ ul.points li{margin-bottom:.35rem;font-size:.95rem;}
     row.appendChild(strong);
     row.appendChild(document.createTextNode(' '));
     var span = el('span', null);
-    span.innerHTML = (value != null) ? String(value) : ''; // trusted inline HTML
+    span.innerHTML = sanitizeHtml(value); // inline HTML, cleaned (issue 325)
     row.appendChild(span);
     return row;
   }

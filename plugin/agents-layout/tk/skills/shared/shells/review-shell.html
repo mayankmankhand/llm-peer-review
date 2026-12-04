@@ -39,9 +39,11 @@
   "sinceLast" and the per-finding flags "demoted", "isNew" and "carried".
   "demoted" comes from the page budget on every review render; the other three
   come from the page a --stable render is about to replace.
-  Inline trusted HTML (Claude-generated review text) is allowed in: looksGood
+  Inline HTML (Claude-generated review text) is allowed in: looksGood
   items, a finding's "what", and every field "value". Those render via
-  innerHTML. Emoji in the JSON are literal (rendered directly).
+  innerHTML after a cleaner that keeps code, strong, em, b, i, br, pre, a
+  (with a safe href) and img (with a data: or https src), and turns any other
+  tag into text. Emoji in the JSON are literal (rendered directly).
 
   {
     "title":    "Orchestrator Review",          // h1 (required-ish; defaults to "Review")
@@ -329,7 +331,11 @@ h2{font-size:var(--text-h2);}
     return n;
   }
   // Trusted inline HTML (Claude-generated review text, not untrusted input).
-  function html(node, markup) { node.innerHTML = (markup == null ? "" : String(markup)); return node; }
+  /*__SANITIZE__*/
+  // Every markup field goes through sanitizeHtml (placed above by
+  // render-html.js, issue 325): the tags review text is written with stay, any
+  // other tag becomes text.
+  function html(node, markup) { node.innerHTML = sanitizeHtml(markup); return node; }
   function text(node, str)    { node.textContent = (str == null ? "" : String(str));   return node; }
   function isArr(x)           { return Object.prototype.toString.call(x) === "[object Array]"; }
   function nonEmpty(x)        { return isArr(x) && x.length > 0; }

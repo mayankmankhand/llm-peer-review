@@ -133,6 +133,38 @@
 const fs = require('fs');
 const path = require('path');
 
+// A page is written only to a real file (issue 325, ledger I1). A link at the
+// path, or a linked folder between the project and the path, sent the write to
+// wherever the link pointed. The first link on the way, or null: every folder
+// from the project down to the path when the path is inside the project, else
+// the path alone.
+function linkOnTheWay(file) {
+  const abs = path.resolve(file);
+  const root = process.cwd();
+  const rel = path.relative(root, abs);
+  const steps = [];
+  if (rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+    let at = root;
+    for (const part of rel.split(path.sep)) { at = path.join(at, part); steps.push(at); }
+  } else {
+    steps.push(abs);
+  }
+  for (const p of steps) {
+    try { if (fs.lstatSync(p).isSymbolicLink()) return p; } catch (e) { return null; }
+  }
+  return null;
+}
+// Write text to a real file: refuse a link on the way, then write a new file
+// beside the path and rename it over the path, so a link made between the check
+// and the write is replaced, never written through.
+function writeReal(file, text) {
+  const link = linkOnTheWay(file);
+  if (link) die('refused to write ' + file + ': ' + link + ' is a link, so the write would land wherever it points. Make it a real file or folder, then render again.');
+  const tmp = path.join(path.dirname(file), '.' + path.basename(file) + '.' + process.pid + '-' + Date.now() + '.tmp');
+  fs.writeFileSync(tmp, text, { encoding: 'utf-8', flag: 'wx' });
+  try { fs.renameSync(tmp, file); } catch (e) { try { fs.unlinkSync(tmp); } catch (e2) { /* already gone */ } throw e; }
+}
+
 function die(msg) {
   console.error('render-html.js: ' + msg);
   process.exit(1);
@@ -497,6 +529,10 @@ function isStandardDir(outDir) {
 // (--index-add) or a count (--index-sync). A write failure is fatal: the file
 // was there and readable a moment ago, so something is genuinely wrong.
 function stampFile(abs, url) {
+  // A link is never stamped: the stamp would land in the link's target. The
+  // record still lands, as for a file that cannot be read (issue 325, I1).
+  const link = linkOnTheWay(abs);
+  if (link) { process.stderr.write('note: ' + link + ' is a link, so the hosted stamp was not written there\n'); return false; }
   let raw;
   try { raw = fs.readFileSync(abs, 'utf-8'); } catch (e) { return false; }
   // A UTF-8 BOM is dropped rather than carried along. Kept, it landed on line
@@ -514,7 +550,7 @@ function stampFile(abs, url) {
     ? hostedStamp(url) + (nl === -1 ? '\n' : content.slice(nl))
     : hostedStamp(url) + '\n' + content;
   if (stamped === raw) return true; // already current: no write, no mtime churn
-  try { fs.writeFileSync(abs, stamped, 'utf-8'); }
+  try { writeReal(abs, stamped); }
   catch (e) { die('could not write the hosted stamp to ' + abs + ': ' + e.message); }
   return true;
 }
@@ -595,6 +631,8 @@ if (opts.indexAdd) {
   // JSON.stringify handles quoting/escaping, so a name or path containing a
   // quote or backslash cannot corrupt the line.
   fs.mkdirSync(path.dirname(INDEX_PATH), { recursive: true });
+  const indexLink = linkOnTheWay(INDEX_PATH);
+  if (indexLink) die('refused to add to ' + INDEX_PATH + ': ' + indexLink + ' is a link, so the record would land wherever it points');
   fs.appendFileSync(INDEX_PATH, JSON.stringify(record) + '\n', 'utf-8');
   // The row is the record and the stamp is derived from it, so the row goes in
   // first and a file that cannot be stamped costs the stamp, never the record.
@@ -754,8 +792,8 @@ if (opts.foldCycle) {
     if (!items.length) delete md.docMismatches;
   }
 
-  fs.writeFileSync(mainFile, withIsland(mainHtml, md), 'utf-8');
-  fs.writeFileSync(branchFile, withIsland(branchHtml, Object.assign({}, bd, { foldedAt: new Date().toISOString() })), 'utf-8');
+  writeReal(mainFile, withIsland(mainHtml, md));
+  writeReal(branchFile, withIsland(branchHtml, Object.assign({}, bd, { foldedAt: new Date().toISOString() })));
   done();
 }
 
@@ -1022,6 +1060,30 @@ const MIME_BY_EXT = {
 
 function humanSize(bytes) { return (bytes / (1024 * 1024)).toFixed(1) + 'MB'; }
 
+// Whether a local image may be inlined (issue 325, ledger I2): any file named
+// like an image was read, wherever it lived and through links, into a page
+// that may be published. Now its real path, links followed, must be inside the
+// project (the folder the render runs from), or it is the browser driver's own
+// screenshot: a plain file named browse-screenshot-<number>[-<viewport>].png
+// directly in the temp folder browse.js writes to (/tmp, or the user's temp
+// folder on Windows). A path that cannot be resolved is left to the read below,
+// which reports it unavailable as before.
+const BROWSE_SHOT_RE = /^browse-screenshot-\d+(?:-[a-z]+)?\.png$/;
+function imageAllowed(src) {
+  const abs = path.resolve(src);
+  let real;
+  try { real = fs.realpathSync(abs); } catch (e) { return true; }
+  let root;
+  try { root = fs.realpathSync(process.cwd()); } catch (e) { root = process.cwd(); }
+  if (real === root || real.startsWith(root + path.sep)) return true;
+  const shotDir = process.platform === 'win32' ? require('os').tmpdir() : '/tmp';
+  let shotReal;
+  try { shotReal = fs.realpathSync(shotDir); } catch (e) { return false; }
+  let isPlain = false;
+  try { isPlain = fs.lstatSync(abs).isFile(); } catch (e) { return false; }
+  return isPlain && path.dirname(real) === shotReal && BROWSE_SHOT_RE.test(path.basename(abs));
+}
+
 // Replace one <img src="..."> whose src is a local file. Returns the tag to use.
 function embedOneImage(tag, quote, src) {
   // Anything already inline or remote is left exactly as it is.
@@ -1029,6 +1091,10 @@ function embedOneImage(tag, quote, src) {
   const ext = path.extname(src).toLowerCase();
   const mime = MIME_BY_EXT[ext];
   if (!mime) return tag; // not an image type we can inline; leave it alone
+  if (!imageAllowed(src)) {
+    process.stderr.write('note: image outside the project, omitted: ' + src + '\n');
+    return '<em class="img-omitted">image unavailable (' + path.basename(src) + ', outside the project)</em>';
+  }
   let buf;
   try {
     buf = fs.readFileSync(src);
@@ -2222,6 +2288,66 @@ function findCommentDefect(html) {
   if (open) return { line: html.split('\n').length, what: 'a comment that never closes' };
   return null;
 }
+// The markup fields of the review, explore and debate pages pass through one
+// cleaner before innerHTML (issue 325, ledger I3): it keeps the tags those
+// pages are written with (code, strong, em, b, i, br, pre, a with a safe href,
+// img with a data: or https src) and turns every other tag into text, so a
+// script, an event handler or a javascript: link in a payload, or in text an
+// earlier page carries forward, never runs. The function is placed into each
+// of the three shells as source text, so it uses only what a shell's script
+// may: no Set, no RegExp constructor, no parseInt.
+function sanitizeHtml(markup) {
+  var s = markup == null ? '' : String(markup);
+  var keep = { code: [], strong: [], em: [], b: [], i: [], br: [], pre: [], a: ['href', 'title'], img: ['src', 'alt'] };
+  function plain(x) { return x.replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  function decoded(v) {
+    return v.replace(/&#x([0-9a-f]+);?/gi, function (m, h) { return String.fromCharCode(Number('0x' + h)); })
+      .replace(/&#([0-9]+);?/g, function (m, d) { return String.fromCharCode(Number(d)); })
+      .replace(/&colon;/gi, ':').replace(/&tab;|&newline;/gi, '').replace(/[\s\u0000-\u001f]+/g, '');
+  }
+  function safeHref(v) {
+    var d = decoded(v);
+    if (/^(?:https?:\/\/|vscode:\/\/|mailto:|#)/i.test(d)) return true;
+    return !/^[^\/?#]*:/.test(d);
+  }
+  function safeSrc(v) {
+    return /^data:image\/(?:png|jpeg|gif|webp|svg\+xml);base64,[A-Za-z0-9+\/=]+$/.test(v) || /^https:\/\/[^\s"'<>]+$/.test(v);
+  }
+  function tag(m) {
+    var name = m[2].toLowerCase();
+    if (!Object.prototype.hasOwnProperty.call(keep, name)) return plain(m[0]);
+    var rest = m[3].replace(/\/\s*$/, '');
+    if (m[1]) return /^\s*$/.test(rest) ? '</' + name + '>' : plain(m[0]);
+    var out = '<' + name;
+    var attr = /\s+([a-zA-Z][a-zA-Z0-9:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+    var used = 0;
+    var a;
+    while ((a = attr.exec(rest)) !== null) {
+      used += a[0].length;
+      var key = a[1].toLowerCase();
+      var v = a[2] != null ? a[2] : a[3] != null ? a[3] : a[4] != null ? a[4] : '';
+      if (keep[name].indexOf(key) === -1) continue;
+      if (key === 'href' && !safeHref(v)) continue;
+      if (key === 'src' && !safeSrc(v)) return '';
+      out += ' ' + key + '="' + v.replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '"';
+    }
+    if (used !== rest.replace(/\s+$/, '').length) return plain(m[0]);
+    if (name === 'img' && out.indexOf(' src=') === -1) return '';
+    return out + '>';
+  }
+  var re = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:\s[^<>]*)?)>/g;
+  var res = '';
+  var last = 0;
+  var m;
+  while ((m = re.exec(s)) !== null) {
+    res += plain(s.slice(last, m.index)) + tag(m);
+    last = re.lastIndex;
+  }
+  return res + plain(s.slice(last));
+}
+const SANITIZED_SHELLS = ['review', 'explore', 'debate'];
+if (SANITIZED_SHELLS.indexOf(opts.shell) !== -1 && countOccurrences(shellHtml, '/*__SANITIZE__*/') !== 1)
+  die('shell must contain /*__SANITIZE__*/ exactly once: ' + shellPath);
 if (countOccurrences(shellHtml, '/*__TOKENS__*/') !== 1)
   die('shell must contain /*__TOKENS__*/ exactly once: ' + shellPath);
 if (countOccurrences(shellHtml, '__RENDER_DATA__') !== 1)
@@ -2238,6 +2364,7 @@ if (defect)
       shellPath + ':' + defect.line);
 const out = shellHtml
   .replace('/*__TOKENS__*/', function () { return tokensCss; })
+  .replace('/*__SANITIZE__*/', function () { return sanitizeHtml.toString(); })
   .replace('__RENDER_DATA__', function () { return safeJson; });
 
 // --- name the page from the payload (issue #154) ---
@@ -2314,7 +2441,7 @@ if (opts.stable) {
   }
 }
 
-fs.writeFileSync(outPath, finalHtml, 'utf-8');
+writeReal(outPath, finalHtml);
 
 // The contract accounting goes to STDERR, beside the path, never into it.
 // stdout carries the path alone because callers capture it; stderr is where a

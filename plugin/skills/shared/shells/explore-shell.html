@@ -65,8 +65,8 @@
   Notes:
   - "summary", "notes", pros/cons/considerations items, "scopeNote", "decisions"
     items, and every field "value" may contain trusted Claude-generated inline
-    HTML (<code>, <strong>, <a>); rendered via innerHTML. This is /explore output,
-    not untrusted user input.
+    HTML (<code>, <strong>, <a>); rendered via innerHTML after a cleaner that
+    keeps those tags and a few more and turns any other tag into text.
   - File-reference rendering: <a class="file-link"
       href="vscode://file/<absPath>[:<line>]"><relPath>[:<line>]</a>.
     Visible text = relPath (+ :line if present). The href uses absPath; when absPath
@@ -178,9 +178,13 @@ header.page .sub{color:var(--text-muted);font-size:.9rem;margin:.3rem 0 0;}
     node.textContent = (str == null ? '' : String(str));
     return node;
   }
+  /*__SANITIZE__*/
+  // Every markup field goes through sanitizeHtml (placed above by
+  // render-html.js, issue 325): the tags /explore writes stay, any other tag
+  // becomes text.
   function htmlEl(tag, className, markup) {
     var node = el(tag, className);
-    node.innerHTML = (markup == null ? '' : String(markup));
+    node.innerHTML = sanitizeHtml(markup);
     return node;
   }
   function isArr(x) { return Object.prototype.toString.call(x) === '[object Array]'; }
@@ -273,7 +277,7 @@ header.page .sub{color:var(--text-muted);font-size:.9rem;margin:.3rem 0 0;}
           field.appendChild(strong);
           field.appendChild(document.createTextNode(' '));
           var span = el('span', null);
-          span.innerHTML = (f.value != null) ? String(f.value) : '';
+          span.innerHTML = sanitizeHtml(f.value);
           field.appendChild(span);
           card.appendChild(field);
         });

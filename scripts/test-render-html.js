@@ -360,6 +360,96 @@ function relPathWorktreeTest() {
 // ---------------------------------------------------------------------------
 // Item 3: local images become data: URIs, with a bounded budget
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Issue 325 (ledger I1 to I3): writes, images and markup
+// ---------------------------------------------------------------------------
+function issue812Tests() {
+  console.log('\n812. the page maker: writes, images and markup (issue 325)');
+  const dir = tmpdir('812');
+  const g = function (args) { return execFileSync('git', args, { cwd: dir, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] }); };
+  g(['init', '-q']);
+  const node = function (args) { return spawnSync('node', [SCRIPT].concat(args), { cwd: dir, encoding: 'utf-8' }); };
+
+  // I1: a link at the output path, a linked output folder, and a linked file
+  // the hosted stamp writes into: each wrote into the link's target.
+  const victim = path.join(dir, 'victim.txt');
+  fs.writeFileSync(victim, 'keep me\n');
+  const data = path.join(dir, 'data-812.json');
+  fs.writeFileSync(data, JSON.stringify({ title: 'L', findings: [] }));
+  const outDir = path.join(dir, 'out');
+  fs.mkdirSync(outDir);
+  fs.symlinkSync(victim, path.join(outDir, 'linked.html'));
+  const atLink = node(['--shell', 'review', '--name', 'linked', '--out-dir', outDir, '--stable', '--data', data]);
+  const realOut = path.join(dir, 'real-out');
+  fs.mkdirSync(realOut);
+  fs.symlinkSync(realOut, path.join(dir, 'link-out'));
+  const inLinkedFolder = node(['--shell', 'review', '--name', 'folder', '--out-dir', path.join(dir, 'link-out'), '--stable', '--data', data]);
+  fs.symlinkSync(victim, path.join(dir, 'stamp-link.html'));
+  node(['--index-add', '--type', 'review', '--name', 'stamped', '--local', path.join(dir, 'stamp-link.html'), '--url', 'https://claude.ai/artifact/abc812']);
+  const plain = node(['--shell', 'review', '--name', 'plain', '--out-dir', outDir, '--stable', '--data', data]);
+  check('812: the page is never written through a link',
+    atLink.status !== 0 && /link/.test(atLink.stderr) && inLinkedFolder.status !== 0 && /link/.test(inLinkedFolder.stderr)
+      && fs.readFileSync(victim, 'utf-8') === 'keep me\n' && fs.readdirSync(realOut).length === 0
+      && plain.status === 0 && fs.lstatSync(path.join(outDir, 'plain.html')).isFile(),
+    'link: ' + atLink.status + ' ' + atLink.stderr.slice(0, 120) + ' | folder: ' + inLinkedFolder.status + ' ' + inLinkedFolder.stderr.slice(0, 120)
+      + ' | victim: ' + JSON.stringify(fs.readFileSync(victim, 'utf-8').slice(0, 60)) + ' | real-out: ' + fs.readdirSync(realOut).join(','));
+
+  // I2: any local file named like an image was inlined, wherever it was and
+  // through a link. Now: inside the project (the folder the render runs from),
+  // or the browser driver's own screenshot in its temp folder.
+  const inside = path.join(dir, 'shots', 'in.png');
+  fs.mkdirSync(path.dirname(inside), { recursive: true });
+  fs.writeFileSync(inside, PNG_1X1);
+  const elsewhere = tmpdir('812-outside');
+  const outside = path.join(elsewhere, 'private.png');
+  fs.writeFileSync(outside, PNG_1X1);
+  const viaLink = path.join(dir, 'shots', 'via-link.png');
+  fs.symlinkSync(outside, viaLink);
+  const shotDir = process.platform === 'win32' ? os.tmpdir() : '/tmp';
+  const shot = path.join(shotDir, 'browse-screenshot-' + Date.now() + '812.png');
+  fs.writeFileSync(shot, PNG_1X1);
+  let imgs;
+  try {
+    imgs = render(dir, 'imgs-812', { title: 'I', findings: [{ id: 'R1', severity: 'warns', what: 'shots', fields: [
+      { label: 'In', value: '<img src="' + inside + '" alt="in">' },
+      { label: 'Out', value: '<img src="' + outside + '" alt="out">' },
+      { label: 'Link', value: '<img src="' + viaLink + '" alt="link">' },
+      { label: 'Shot', value: '<img src="' + shot + '" alt="shot">' }
+    ] }] }, [], dir);
+  } finally { fs.rmSync(shot, { force: true }); }
+  const inlined = (imgs.html.match(/data:image\/png;base64,/g) || []).length;
+  const omitted = (imgs.html.match(/image unavailable/g) || []).length;
+  check('812: an image outside the project is not inlined',
+    inlined === 2 && omitted === 2 && imgs.html.indexOf(outside) === -1,
+    'inlined ' + inlined + ', omitted ' + omitted);
+
+  // I3: the markup fields reached innerHTML as written, so a payload holding
+  // a script, an event handler or a javascript: link ran in the page. The
+  // tags real pages use still render.
+  const hostile = '<code>a</code> <strong>b</strong> <em>c</em> <a href="https://example.com/x">d</a><br>'
+    + '<img src=x onerror=alert(1)><script>alert(2)</script><a href="javascript:alert(3)">e</a><iframe src="x"></iframe>';
+  const pages = {
+    review: { title: 'R', subtitle: hostile, findings: [{ id: 'R1', severity: 'warns', what: hostile, fix: hostile, fields: [{ label: 'F', value: hostile }] }] },
+    explore: { title: 'E', summary: hostile, decisions: [hostile], options: [{ name: 'One', fields: [{ label: 'F', value: hostile }] }] },
+    debate: { topic: 'D', rounds: [{ n: 1, claude: hostile, model: hostile }], synthesis: { agreed: [hostile], actions: [{ id: 'R1', severity: 'warn', what: hostile }] } }
+  };
+  const bad = [];
+  Object.keys(pages).forEach(function (shell) {
+    const p = path.join(dir, shell + '-812.json');
+    fs.writeFileSync(p, JSON.stringify(pages[shell]));
+    const r = node(['--shell', shell, '--name', shell + '-812', '--out-dir', dir, '--stable', '--data', p]);
+    if (r.status !== 0) { bad.push(shell + ': render failed ' + r.stderr.slice(0, 120)); return; }
+    let built;
+    try { built = renderDom(fs.readFileSync(r.stdout.trim(), 'utf-8')); } catch (e) { bad.push(shell + ': ' + e.message); return; }
+    if (/<script|<iframe|onerror|javascript:/i.test(built)) bad.push(shell + ': unsafe markup reached the page');
+    if (!/<code>a<\/code>/.test(built) || !/<strong>b<\/strong>/.test(built) || !/<a href="https:\/\/example\.com\/x">d<\/a>/.test(built)) bad.push(shell + ': the allowed tags were lost');
+  });
+  check('812: payload text reaches each page escaped', bad.length === 0, bad.join(' | '));
+
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.rmSync(elsewhere, { recursive: true, force: true });
+}
+
 function imageTests() {
   console.log('\nimage embedding (issue #155 item 3)');
   const dir = tmpdir('img');
@@ -372,6 +462,9 @@ function imageTests() {
 
   const missing = path.join(dir, 'gone.png');
 
+  // Rendered from the test's own folder, which holds the images: since issue
+  // 325 an image is inlined only from inside the project, the folder a render
+  // runs from.
   const r = render(dir, 'img', {
     title: 'Img',
     findings: [{
@@ -382,7 +475,7 @@ function imageTests() {
         { label: 'Remote',  value: '<img src="https://example.com/x.png" alt="r">' }
       ]
     }]
-  });
+  }, [], dir);
   check('a readable local image becomes a data: URI',
         r.html.indexOf('data:image/png;base64,') !== -1);
   check('the raw filesystem path is gone from the page',
@@ -423,7 +516,7 @@ function imageTests() {
     title: 'Big',
     findings: [{ id: 'R1', severity: 'warns', what: 'oversize',
                  fields: [{ label: 'Huge', value: '<img src="' + big + '" alt="h">' }] }]
-  });
+  }, [], dir);
   check('an over-budget image is dropped', rb.html.indexOf('data:image/png;base64,') === -1);
   check('an over-budget image says so visibly', rb.html.indexOf('image omitted') !== -1);
   check('an over-budget image reports its size', /over the embed budget/.test(rb.html));
@@ -446,10 +539,10 @@ function imageTests() {
     findings: [{ id: 'R1', severity: 'warns', what: 'home shot',
                  fields: [{ label: 'Shot', value: '<img src="' + homeShot + '" alt="h">' }] }]
   };
-  const hc = render(dir, 'home-ctl', homePayload, [], null, homeEnv);
+  const hc = render(dir, 'home-ctl', homePayload, [], dir, homeEnv);
   check('control: a home-directory image embeds WITHOUT --no-abs',
         hc.html.indexOf('data:image/png;base64,') !== -1 && hc.html.indexOf('image unavailable') === -1);
-  const hs = render(dir, 'home-strip', homePayload, ['--no-abs'], null, homeEnv);
+  const hs = render(dir, 'home-strip', homePayload, ['--no-abs'], dir, homeEnv);
   check('a home-directory image still embeds as a data: URI under --no-abs (R1)',
         hs.html.indexOf('data:image/png;base64,') !== -1);
   check('--no-abs does not turn a readable home-directory image into "image unavailable" (R1)',
@@ -2968,6 +3061,7 @@ submoduleRootTest();
 branchNameCollisionTest();
 timePageTests();
 docMismatchTests();
+issue812Tests();
 
 console.log('');
 if (failures.length === 0) {
