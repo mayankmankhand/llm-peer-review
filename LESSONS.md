@@ -28,7 +28,6 @@
 - **Silent empty bodies need active detection, not just happy-path returns.**
 - **Run /ask-gpt and /ask-gemini in parallel on a change worth real scrutiny; treat a gap both raise as real.**
 - **Cross-platform mirrors can hide pre-existing gaps; audit before assuming a small change stays small.**
-- **Define a judgement gate once, in countable terms, consistent with its governing rule.**
 - **A gate must be countable against the output the model actually produces.**
 - **Review proposed prompt edits before applying them, and triage the volume hard.**
 - **Editing the currently-running command file trips the harness self-modification guard.**

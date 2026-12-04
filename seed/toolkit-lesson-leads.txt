@@ -123,6 +123,7 @@ A receipt with a backtick inside double quotes is refused unrun; search for back
 A receipt's pattern is read as a JavaScript pattern: `(?i)` is refused, so its finding goes untested.
 A record that suppresses findings must be keyed on the text a finding is about; a key that names only the file silences that check for good.
 A records-only step leaves the files behind git on purpose: check for waiting files before calling the gap unsaved work.
+A refuse list of a tool's flags reads each flag as that tool does: dashes, case, a value after it, a dotted name.
 A release needs one review of the whole range, not the sum of its per-issue reviews.
 A removal that makes a consumer refuse a form breaks every producer of that form: sweep the producers before it lands.
 A replay sandbox must hold everything the replayed agent will reach for: the range's git history and every file its inputs cite.
