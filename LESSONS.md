@@ -650,3 +650,7 @@
 ## Issue 325 (v8.1.1, Codex support made safe to rely on)
 
 - **After changing a command's arguments, rerun every caller that throws its output away: its failure is silent.**
+
+## Issue 325 (v8.1.2, the checks older than Codex)
+
+- **A refuse list of a tool's flags reads each flag as that tool does: dashes, case, a value after it, a dotted name.**
