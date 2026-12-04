@@ -150,7 +150,11 @@ header.page{padding:2rem 0 1rem;border-bottom:1px solid var(--border);}
     return n;
   }
   // Trusted inline HTML (Claude-generated audit text, not untrusted input).
-  function html(node, markup) { node.innerHTML = (markup == null ? "" : String(markup)); return node; }
+  /*__SANITIZE__*/
+  // Every markup field goes through sanitizeHtml (placed above by
+  // render-html.js, review of issue 325): the inline tags these pages are
+  // written with stay, any other tag becomes text.
+  function html(node, markup) { node.innerHTML = sanitizeHtml(markup); return node; }
   function text(node, str)    { node.textContent = (str == null ? "" : String(str));   return node; }
   function isArr(x)           { return Object.prototype.toString.call(x) === "[object Array]"; }
   function nonEmpty(x)        { return isArr(x) && x.length > 0; }

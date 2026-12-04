@@ -47,6 +47,14 @@ function tmpdir(label) {
 // innerHTML, className, id, title, style, setAttribute, getElementById for the
 // data island - and nothing else, on purpose: a call it does not know throws,
 // which is the signal to extend it rather than to let a render pass unread.
+// The page's data, where the page maker writes its notes. Since the review of
+// issue 325 every page carries the cleaner's source, which holds the words of
+// its own "image unavailable" note, so a count over the whole page counts them.
+function dataIsland(html) {
+  const m = html.match(/<script type="application\/json" id="render-data">([\s\S]*?)<\/script>/);
+  return m ? m[1] : '';
+}
+
 function renderDom(html) {
   const vm = require('vm');
   const island = html.match(/<script type="application\/json" id="render-data">([\s\S]*?)<\/script>/);
@@ -78,6 +86,8 @@ function renderDom(html) {
     });
   });
   Node.prototype.appendChild = function (c) { this.childNodes.push(c); return c; };
+  // The document view makes its table headers sortable; a click never comes here.
+  Node.prototype.addEventListener = function () {};
   Node.prototype.setAttribute = function (k, v) { this.attrs[k] = String(v); };
   Node.prototype.getAttribute = function (k) { return this.attrs[k] == null ? null : this.attrs[k]; };
   Node.prototype.inner = function () {
@@ -418,7 +428,7 @@ function issue812Tests() {
     ] }] }, [], dir);
   } finally { fs.rmSync(shot, { force: true }); }
   const inlined = (imgs.html.match(/data:image\/png;base64,/g) || []).length;
-  const omitted = (imgs.html.match(/image unavailable/g) || []).length;
+  const omitted = (dataIsland(imgs.html).match(/image unavailable/g) || []).length;
   check('812: an image outside the project is not inlined',
     inlined === 2 && omitted === 2 && imgs.html.indexOf(outside) === -1,
     'inlined ' + inlined + ', omitted ' + omitted);
@@ -445,6 +455,41 @@ function issue812Tests() {
     if (!/<code>a<\/code>/.test(built) || !/<strong>b<\/strong>/.test(built) || !/<a href="https:\/\/example\.com\/x">d<\/a>/.test(built)) bad.push(shell + ': the allowed tags were lost');
   });
   check('812: payload text reaches each page escaped', bad.length === 0, bad.join(' | '));
+
+  // Review of issue 325: the other four shells set their markup fields as
+  // written too, the document view's from a project's own markdown. They pass
+  // through the same cleaner, and their inline tags still render.
+  const others = {
+    plan: { title: 'P', subtitle: hostile, plain: [{ label: 'L', value: hostile }], tldr: hostile, goalState: { current: hostile, goal: hostile } },
+    audit: { title: 'A', subtitle: hostile, candidates: [{ file: 'STATUS.md', verdict: 'candidate', signals: ['long'], reason: hostile }] },
+    document: { title: 'C', subtitle: hostile, whatShipped: hostile, why: hostile, prNote: hostile },
+    docview: { title: 'D', sourcePath: 'docs/x.md', sections: [{ heading: 'H', blocks: [{ type: 'prose', html: hostile }, { type: 'list', items: [hostile] }, { type: 'table', headers: ['h'], rows: [[hostile]] }] }] }
+  };
+  const bad2 = [];
+  Object.keys(others).forEach(function (shell) {
+    const p = path.join(dir, shell + '-325r.json');
+    fs.writeFileSync(p, JSON.stringify(others[shell]));
+    const r = node(['--shell', shell, '--name', shell + '-325r', '--out-dir', dir, '--stable', '--data', p]);
+    if (r.status !== 0) { bad2.push(shell + ': render failed ' + r.stderr.slice(0, 120)); return; }
+    let built;
+    try { built = renderDom(fs.readFileSync(r.stdout.trim(), 'utf-8')); } catch (e) { bad2.push(shell + ': ' + e.message); return; }
+    if (/<script|<iframe|onerror|javascript:/i.test(built)) bad2.push(shell + ': unsafe markup reached the page');
+    if (!/<code>a<\/code>/.test(built) || !/<strong>b<\/strong>/.test(built) || !/<a href="https:\/\/example\.com\/x">d<\/a>/.test(built)) bad2.push(shell + ': the allowed tags were lost');
+  });
+  check('325 review: the plan, audit, cycle and document view pages clean their markup too', bad2.length === 0, bad2.join(' | '));
+
+  // Review of issue 325: an image the cleaner drops left an empty row; it
+  // shows the same "image unavailable" note the page maker writes.
+  const dropped = path.join(dir, 'dropped-325r.json');
+  fs.writeFileSync(dropped, JSON.stringify({ title: 'R', findings: [{ id: 'R1', severity: 'warns', what: 'shots', fields: [
+    { label: 'Plain', value: '<img src="http://example.com/a.png" alt="a">' },
+    { label: 'Bare', value: '<img alt="none">' }] }] }));
+  const dr = node(['--shell', 'review', '--name', 'dropped-325r', '--out-dir', dir, '--stable', '--data', dropped]);
+  let droppedPage = '';
+  try { droppedPage = renderDom(fs.readFileSync(dr.stdout.trim(), 'utf-8')); } catch (e) { droppedPage = 'error: ' + e.message; }
+  check('325 review: an image the cleaner drops shows the image unavailable note',
+    dr.status === 0 && (droppedPage.match(/image unavailable/g) || []).length === 2 && droppedPage.indexOf('http://example.com/a.png') === -1,
+    'exit ' + dr.status + ' :: notes ' + (droppedPage.match(/image unavailable/g) || []).length + ' :: ' + droppedPage.slice(0, 160));
 
   fs.rmSync(dir, { recursive: true, force: true });
   fs.rmSync(elsewhere, { recursive: true, force: true });
@@ -481,7 +526,7 @@ function imageTests() {
   check('the raw filesystem path is gone from the page',
         r.html.indexOf(small) === -1);
   check('a missing image is replaced with a visible note',
-        r.html.indexOf('image unavailable') !== -1);
+        dataIsland(r.html).indexOf('image unavailable') !== -1);
   check('a missing image does not abort the render',
         r.html.indexOf('shots') !== -1);
   check('a remote URL is left untouched',
@@ -541,12 +586,12 @@ function imageTests() {
   };
   const hc = render(dir, 'home-ctl', homePayload, [], dir, homeEnv);
   check('control: a home-directory image embeds WITHOUT --no-abs',
-        hc.html.indexOf('data:image/png;base64,') !== -1 && hc.html.indexOf('image unavailable') === -1);
+        hc.html.indexOf('data:image/png;base64,') !== -1 && dataIsland(hc.html).indexOf('image unavailable') === -1);
   const hs = render(dir, 'home-strip', homePayload, ['--no-abs'], dir, homeEnv);
   check('a home-directory image still embeds as a data: URI under --no-abs (R1)',
         hs.html.indexOf('data:image/png;base64,') !== -1);
   check('--no-abs does not turn a readable home-directory image into "image unavailable" (R1)',
-        hs.html.indexOf('image unavailable') === -1);
+        dataIsland(hs.html).indexOf('image unavailable') === -1);
   check('the home-directory path is gone from the --no-abs page',
         hs.html.indexOf(fakeHome) === -1);
 

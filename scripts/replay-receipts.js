@@ -7,6 +7,7 @@
 //
 //   node scripts/replay-receipts.js --checks --base <commit> --out <file> [--sorted <file>]
 //   node scripts/replay-receipts.js --push-guard --base <commit> --out <file> [--sorted <file>] [--sessions <dir>]
+//   node scripts/replay-receipts.js --run-nothing-found --out <file>
 //
 // --checks reads every receipt check (`receipt.check`) in every
 // findings.jsonl under reports/, judges each with the checks runner as it was
@@ -31,7 +32,18 @@
 // the push guard at <commit> and now, through its exported classify. A line
 // is one the new guard refuses (deny) and the old one did not.
 //
-// Dependency-free; writes only the --out file and a temp folder it removes.
+// --run-nothing-found (review of issue 325) RUNS, through the checks runner
+// as it is now, each distinct past receipt that expects to find nothing (a
+// noMatch, or a line count of at most 0) and each that names a git grep or
+// git log path after --. The judge-only modes above cannot see the two errors
+// a check gets only when it runs: a "nothing found" whose output passed the
+// 60,000-byte cap, and a git grep or git log path that matches nothing. The
+// result file lists the counts and one line per check that now ends in either
+// error. The runner's own output for each check is kept in a folder beside
+// the result file (<out>.d/), as the evidence for the counts.
+//
+// Dependency-free; writes only the --out file, its <out>.d/ folder for
+// --run-nothing-found, and a temp folder it removes.
 
 const fs = require('fs');
 const os = require('os');
@@ -39,7 +51,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..');
-const USAGE = 'usage: node scripts/replay-receipts.js --checks|--push-guard --base <commit> --out <file> [--sorted <file>] [--sessions <dir>]';
+const USAGE = 'usage: node scripts/replay-receipts.js --checks|--push-guard --base <commit> --out <file> [--sorted <file>] [--sessions <dir>] | --run-nothing-found --out <file>';
 
 function die(msg) { process.stderr.write('replay-receipts: ' + msg + '\n'); process.exit(1); }
 
@@ -49,12 +61,13 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === '--checks') o.mode = 'checks';
     else if (a === '--push-guard') o.mode = 'push-guard';
+    else if (a === '--run-nothing-found') o.mode = 'run-nothing-found';
     else if (a === '--base' || a === '--out' || a === '--sorted' || a === '--sessions') {
       if (i + 1 >= argv.length) die(a + ' needs a value. ' + USAGE);
       o[a.slice(2)] = argv[++i];
     } else die('unknown argument ' + a + '. ' + USAGE);
   }
-  if (!o.mode || !o.base || !o.out) die(USAGE);
+  if (!o.mode || !o.out || (!o.base && o.mode !== 'run-nothing-found')) die(USAGE);
   return o;
 }
 
@@ -228,6 +241,79 @@ function replayChecks(o) {
   }
 }
 
+// The receipts the run-time errors can reach: a "nothing found" expect, or a
+// git grep or git log check with a path after --. Keyed by check and expect.
+function nothingFoundReceipts(file) {
+  const out = [];
+  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+    if (!line.trim().startsWith('{')) continue;
+    let o;
+    try { o = JSON.parse(line); } catch (e) { continue; }
+    if (!o || !o.receipt || typeof o.receipt.check !== 'string' || !o.receipt.expect || typeof o.receipt.expect !== 'object') continue;
+    const e = o.receipt.expect;
+    const kind = Object.keys(e)[0];
+    const nothing = kind === 'noMatch' || (kind === 'lines' && e.lines && e.lines.max === 0);
+    const names = /^git (?:--no-pager )?(?:grep|log)\b.* -- /.test(o.receipt.check);
+    if (nothing || names) out.push({ check: o.receipt.check, expect: e });
+  }
+  return out;
+}
+
+function runNothingFound(o) {
+  const files = findingFiles(path.join(ROOT, 'reports'));
+  let total = 0;
+  const distinct = new Map();
+  for (const f of files) {
+    for (const r of nothingFoundReceipts(f)) {
+      total++;
+      const key = r.check + '\u0000' + JSON.stringify(r.expect);
+      if (!distinct.has(key)) distinct.set(key, Object.assign({ from: path.relative(ROOT, f) }, r));
+    }
+  }
+  const list = [...distinct.values()].map((r, i) => ({ id: 'past-' + (i + 1), check: r.check, expect: r.expect, from: r.from }));
+  const outFile = path.resolve(ROOT, o.out);
+  const runDir = outFile + '.d';
+  fs.rmSync(runDir, { recursive: true, force: true });
+  fs.mkdirSync(runDir, { recursive: true });
+  const checksFile = path.join(runDir, 'checks.json');
+  fs.writeFileSync(checksFile, JSON.stringify(list.map((r) => ({ id: r.id, check: r.check, expect: r.expect })), null, 2) + '\n');
+  // The runner exits 1 when a check fails; its JSON is the answer either way.
+  let raw;
+  try {
+    raw = execFileSync(process.execPath, [path.join(ROOT, '.claude', 'scripts', 'run-checks.js'), '--checks', checksFile, '--out', runDir, '--timeout', '120000'],
+      { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
+  } catch (e) {
+    raw = e.stdout || '';
+  }
+  let rows;
+  try { rows = JSON.parse(raw).checks; } catch (e) { die('the checks runner did not answer with its JSON: ' + String(raw).slice(0, 200)); }
+  const byId = new Map(list.map((r) => [r.id, r]));
+  const count = { pass: 0, fail: 0, error: 0 };
+  const capped = [];
+  const missing = [];
+  for (const row of rows) {
+    count[row.verdict] = (count[row.verdict] || 0) + 1;
+    const r = byId.get(row.id);
+    if (/passed the [0-9]+-byte cap/.test(row.detail || '')) capped.push(r);
+    else if (/matches nothing in the project or its history/.test(row.detail || '')) missing.push(r);
+  }
+  const lines = [
+    'run of past "nothing found" checks through the checks runner now',
+    'files read: ' + files.length,
+    'checks read: ' + total,
+    'distinct checks run: ' + list.length,
+    'pass: ' + count.pass + ', fail: ' + count.fail + ', error: ' + count.error,
+    'error, output past the cap: ' + capped.length,
+    'error, a path that matches nothing: ' + missing.length,
+    '',
+  ];
+  for (const r of capped) lines.push('- cap | ' + r.check + ' | from ' + r.from);
+  for (const r of missing) lines.push('- path | ' + r.check + ' | from ' + r.from);
+  fs.writeFileSync(outFile, lines.join('\n') + '\n');
+  process.stdout.write(lines.slice(1, 7).join('\n') + '\nwrote ' + o.out + '\n');
+}
+
 const opts = parseArgs(process.argv.slice(2));
 if (opts.mode === 'checks') replayChecks(opts);
 else if (opts.mode === 'push-guard') replayPushGuard(opts);
+else if (opts.mode === 'run-nothing-found') runNothingFound(opts);

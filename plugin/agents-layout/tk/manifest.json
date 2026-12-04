@@ -670,7 +670,7 @@
     "tk/scripts/merge-findings.js": {
       "path": ".agents/tk/scripts/merge-findings.js",
       "tool": "all",
-      "sha256": "bb4649a9c1b899100faae58dcca3e1342fcf50ab1d3f1081f165b7d9341bb38c"
+      "sha256": "825a98b6fed745c32517e8bb9dd3bf89d6b36e776699427dac4f9b0588cc1afa"
     },
     "tk/scripts/open-artifact.sh": {
       "path": ".agents/tk/scripts/open-artifact.sh",
@@ -695,17 +695,17 @@
     "tk/scripts/pre-push-check.js": {
       "path": ".agents/tk/scripts/pre-push-check.js",
       "tool": "all",
-      "sha256": "29d132d95c9603c608e8fc94106f60425de921f5908ba8d200578fbe7be5a7bc"
+      "sha256": "1d7e164ce84c664340c54847c01182757cbfe1ba3157bc4d8a938b98c445c250"
     },
     "tk/scripts/render-html.js": {
       "path": ".agents/tk/scripts/render-html.js",
       "tool": "all",
-      "sha256": "6490c675ae01dd1e77b9116cf0d5344fe0f1e333c584b0428b399b23564b1140"
+      "sha256": "ad5b35316beccdc3a8e7856eeece9a4b76f729deb60a99a3e89cb8220e7b4483"
     },
     "tk/scripts/run-checks.js": {
       "path": ".agents/tk/scripts/run-checks.js",
       "tool": "all",
-      "sha256": "65d0ee1bcd1a22df2ea91ee3e34d6b0552f6cbbdc9f4a9a7656947687b70e8ed"
+      "sha256": "6e24e115dbf2b26b62290da3d4d4fb835aacfdde3a32f3e2d98f2cd3d235cc9a"
     },
     "tk/scripts/session-init.js": {
       "path": ".agents/tk/scripts/session-init.js",
@@ -870,7 +870,7 @@
     "tk/skills/shared/shells/audit-shell.html": {
       "path": ".agents/tk/skills/shared/shells/audit-shell.html",
       "tool": "all",
-      "sha256": "54d211910012ea4032cc925346fc7be0251508c118f5ef5353413b1023549df9"
+      "sha256": "ef130aea02c763f60d634b5915fb1dde1f4e5e082f8b228268c759e67ec793a7"
     },
     "tk/skills/shared/shells/debate-shell.html": {
       "path": ".agents/tk/skills/shared/shells/debate-shell.html",
@@ -880,12 +880,12 @@
     "tk/skills/shared/shells/document-shell.html": {
       "path": ".agents/tk/skills/shared/shells/document-shell.html",
       "tool": "all",
-      "sha256": "c93c77917de250a0d5d7351ed3f5fc7f2837bbbd5f7674c86c9cdf35505923d4"
+      "sha256": "e219462dc8947fd75a018d56ea16f15c3d198f147eff9309d221fe654ee54437"
     },
     "tk/skills/shared/shells/docview-shell.html": {
       "path": ".agents/tk/skills/shared/shells/docview-shell.html",
       "tool": "all",
-      "sha256": "4e2d1f748dab9c955df65822cadfe97edba898272c5835349b79cc1bd917d390"
+      "sha256": "776857a27b7f9d1a073954a40d25735fbcf053630ea7799c28bac574cdf620ed"
     },
     "tk/skills/shared/shells/explore-shell.html": {
       "path": ".agents/tk/skills/shared/shells/explore-shell.html",
@@ -895,7 +895,7 @@
     "tk/skills/shared/shells/plan-shell.html": {
       "path": ".agents/tk/skills/shared/shells/plan-shell.html",
       "tool": "all",
-      "sha256": "840c70a490b8cae72769c56c4875dfb17f2aaf2c3323f14a1c0f812a9249a2e2"
+      "sha256": "91157d7d2199aab9e3793d105892a681013e5b35760426d525959526240ac4d2"
     },
     "tk/skills/shared/shells/review-shell.html": {
       "path": ".agents/tk/skills/shared/shells/review-shell.html",

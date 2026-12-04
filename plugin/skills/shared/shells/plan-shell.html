@@ -210,10 +210,14 @@ th.narrow{width:1%;}
     node.textContent = (str == null ? '' : String(str));
     return node;
   }
-  // Trusted inline HTML (Claude-generated plan text, not untrusted input).
+  // Inline HTML (Claude-generated plan text).
+  /*__SANITIZE__*/
+  // Every markup field goes through sanitizeHtml (placed above by
+  // render-html.js, review of issue 325): the inline tags these pages are
+  // written with stay, any other tag becomes text.
   function htmlEl(tag, className, markup) {
     var node = el(tag, className);
-    node.innerHTML = (markup == null ? '' : String(markup));
+    node.innerHTML = sanitizeHtml(markup);
     return node;
   }
   function isArr(x) { return Object.prototype.toString.call(x) === '[object Array]'; }

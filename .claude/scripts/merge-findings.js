@@ -737,7 +737,10 @@ function readReturn(text, ids, tier) {
     // A verdict is the word as M2 and M3 write it, in capitals (issue 325,
     // ledger D13): matched in any case, a reasoning line that starts "fixed the
     // import" read as FIXED. Any other case is prose about the ID.
-    const word = words.find((w) => rest.startsWith(w) && !/[A-Za-z0-9]/.test(rest.charAt(w.length)));
+    // The level after DOWNGRADE is not the verdict word, so DOWNGRADE WARN is
+    // DOWNGRADE Warn (review of issue 325); DOWNGRADE itself stays capitals.
+    const word = words.find((w) => rest.startsWith(w) && !/[A-Za-z0-9]/.test(rest.charAt(w.length)))
+      || words.find((w) => w.startsWith('DOWNGRADE ') && rest.startsWith('DOWNGRADE ') && rest.slice(0, w.length).toLowerCase() === w.toLowerCase() && !/[A-Za-z0-9]/.test(rest.charAt(w.length)));
     if (!word) {
       const token = (rest.match(/^[^\s.,;:*`_-]*/) || [''])[0];
       // An all-capitals word where a verdict goes (KEEP, KILL, DOWNGRADE in tier
@@ -1706,7 +1709,7 @@ function verifyNext(built, opts) {
   // goes, and the record that lands the verdict.
   for (const id of built.browser) {
     const save = path.join(opts.out, 'browser-' + built.call + '-' + id + '-return.txt');
-    next.push({ do: 'browser', ids: [id], what: 'run the browse.js check written before the fix for ' + id + ' again and save its output, with "' + id + ': FIXED" or "' + id + ': NOT FIXED" as the first line, to ' + save, save, record: 'node ' + self + ' --verdicts --tier verify --ids ' + id + ' ' + shellWord(save) + ' --ledger ' + ledgerWord });
+    next.push({ do: 'browser', ids: [id], what: 'run the browse.js check written before the fix for ' + id + ' again and save its output, with "' + id + ': FIXED" or "' + id + ': NOT FIXED" as the first line, to ' + save, save, record: 'node ' + self + ' --verdicts --tier verify --ids ' + id + ' ' + shellWord(save) + ' --ledger ' + ledgerWord + ' --call ' + built.call });
   }
   next.push({ do: 'run', after: 'the checkpoint commit', command: 'node ' + self + ' --checkpoint --ledger ' + ledgerWord + (opts.rootGiven ? ' --root ' + shellWord(opts.root) : '') });
   return next;
@@ -2051,14 +2054,15 @@ function checkpointMain(argv, fail) {
 
 // --verdicts <shard file> <return>...   or   --verdicts --tier <2|3|verify> --ids <R1,R2> <return>...
 // Add --ledger <file> to record a verify return; --verdicts --ledger <file> --recheck <results.json>
-// records the checks runner's recheck results instead.
+// records the checks runner's recheck results instead. A browser re-run has
+// no shard, so its record names the call with --call <n> (review of issue 325).
 function verdictsMain(argv, fail) {
-  const usage = 'usage: node merge-findings.js --verdicts <shard file> <return file>... [--ledger <ledger.json>] | --verdicts --tier <2|3|verify> --ids <R1,R2,...> <return file>... | --verdicts --ledger <ledger.json> --recheck <results.json> (tier 2 and verify take one return, tier 3 one to three)';
+  const usage = 'usage: node merge-findings.js --verdicts <shard file> <return file>... [--ledger <ledger.json>] | --verdicts --tier <2|3|verify> --ids <R1,R2,...> <return file>... [--ledger <ledger.json> --call <n>, verify only] | --verdicts --ledger <ledger.json> --recheck <results.json> (tier 2 and verify take one return, tier 3 one to three)';
   const opts = {};
   const positional = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--tier' || a === '--ids' || a === '--ledger' || a === '--recheck') {
+    if (a === '--tier' || a === '--ids' || a === '--ledger' || a === '--recheck' || a === '--call') {
       const v = argv[i + 1];
       if (v === undefined || v.startsWith('--')) fail('usage', null, usage);
       opts[a.slice(2)] = v;
@@ -2068,7 +2072,7 @@ function verdictsMain(argv, fail) {
   }
   const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch (e) { fail('not_found', null, f + ' could not be read: ' + e.message); } return ''; };
   if (opts.recheck !== undefined) {
-    if (!opts.ledger || positional.length || opts.tier !== undefined || opts.ids !== undefined) fail('usage', null, '--recheck takes the checks runner\'s results.json with --ledger <file>, and nothing else. ' + usage);
+    if (!opts.ledger || positional.length || opts.tier !== undefined || opts.ids !== undefined || opts.call !== undefined) fail('usage', null, '--recheck takes the checks runner\'s results.json with --ledger <file>, and nothing else. ' + usage);
     return recordRechecks(opts, read, fail);
   }
   let tier;
@@ -2080,7 +2084,13 @@ function verdictsMain(argv, fail) {
     tier = opts.tier;
     ids = opts.ids.split(',').map((s) => s.trim()).filter(Boolean);
     if (!ids.length || !ids.every((id) => /^R\d+$/.test(id))) fail('usage', null, usage);
+    // The call a browser re-run answers, which --verify printed in its record.
+    if (opts.call !== undefined) {
+      if (tier !== 'verify' || opts.ledger === undefined || !/^[1-9]\d*$/.test(opts.call)) fail('usage', null, '--call names the --verify call a browser re-run answers, with --tier verify and --ledger only. ' + usage);
+      verifyCall = Number(opts.call);
+    }
   } else {
+    if (opts.call !== undefined) fail('usage', null, '--call goes with --tier verify and --ids; a shard file names its call in its header. ' + usage);
     if (!positional.length) fail('usage', null, usage);
     shardText = read(positional.shift());
     const first = shardText.split('\n')[0].replace(/^\uFEFF/, '');
@@ -2098,7 +2108,7 @@ function verdictsMain(argv, fail) {
   // the current call (issue 325, ledger D12): a shard and reply from an earlier
   // call, recorded later, landed as if this round's verifier had said it. The
   // call is read from the shard's header, so --ledger needs the shard.
-  if (opts.ledger !== undefined && verifyCall === null) fail('usage', null, '--ledger needs the verify shard file, whose header names the call the reply answers; --tier and --ids record nothing. ' + usage);
+  if (opts.ledger !== undefined && verifyCall === null) fail('usage', null, '--ledger needs the verify shard file, whose header names the call the reply answers, or --call <n> for a browser re-run; --tier and --ids alone record nothing. ' + usage);
   const out = checkVerdicts(tier, ids, positional.map((f) => ({ file: f, text: read(f) })), shardText);
   if (out.ok && opts.ledger !== undefined) out.ledger = recordVerdicts(opts.ledger, out.verdicts, 'verifier', positional.join(','), fail, verifyCall);
   process.stdout.write(JSON.stringify(out) + '\n');

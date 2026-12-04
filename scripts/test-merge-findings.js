@@ -1518,9 +1518,32 @@ console.log('\n11. --verify writes the recheck rows, the verify shards and the l
   const bEntry = n1.find((e) => e.do === 'browser') || {};
   check11('a browser ID gets a browser entry naming its re-run, its return file and its record, before the checkpoint entry',
     (bEntry.ids || []).join() === 'R12' && bEntry.save === path.join(out, 'browser-1-R12-return.txt') && /R12: FIXED/.test(bEntry.what)
-      && bEntry.record === 'node ' + SCRIPT + ' --verdicts --tier verify --ids R12 ' + bEntry.save + ' --ledger ' + ledger
+      && bEntry.record === 'node ' + SCRIPT + ' --verdicts --tier verify --ids R12 ' + bEntry.save + ' --ledger ' + ledger + ' --call 1'
       && n1.indexOf(bEntry) < n1.length - 1 && n1[n1.length - 1].do === 'run' && /--checkpoint/.test(n1[n1.length - 1].command),
     JSON.stringify(n1).slice(0, 600));
+  // Review of issue 325: the record the browser entry prints must land the
+  // verdict, not only read right. A fresh --verify call with only a browser
+  // ID, its record run as printed on a FIXED return; and the first call's
+  // record, now two calls old, is refused as an earlier round's.
+  {
+    const outB = path.join(sandbox, 'verify-out-11-browser');
+    fs.mkdirSync(outB);
+    const rB = run(['--verify', file, '--receipts', receipts, '--scope', scope, '--out', outB, '--root', repo, '--browser', 'R12']);
+    const eB = ((parse(rB) || {}).next || []).find((e) => e.do === 'browser') || {};
+    const runRecord = (record) => {
+      const words = String(record || '').split(' ');
+      return words[0] === 'node' && words[1] === SCRIPT ? run(words.slice(2)) : { status: -1, stderr: 'not a record of this script: ' + record, stdout: '' };
+    };
+    if (eB.save) fs.writeFileSync(eB.save, 'R12: FIXED\nThe re-run of the browse check now shows the button.\n');
+    const rec = runRecord(eB.record);
+    const r12 = ((readJson(path.join(outB, 'ledger.json')) || {}).findings || {}).R12;
+    if (bEntry.save) fs.writeFileSync(bEntry.save, 'R12: FIXED\nThe re-run of the browse check now shows the button.\n');
+    const stale = runRecord(bEntry.record);
+    check11('325 review: the record printed for a browser finding lands its verdict, and an earlier call\'s record is refused',
+      rB.status === 0 && rec.status === 0 && !!r12 && JSON.stringify(r12).indexOf('FIXED') !== -1
+        && stale.status === 1 && /stale_call/.test(stale.stderr + stale.stdout),
+      'verify exit ' + rB.status + ' :: record exit ' + rec.status + ' :: ' + String(rec.stderr).slice(0, 200) + ' :: ' + JSON.stringify(r12 || null).slice(0, 150) + ' :: stale exit ' + stale.status);
+  }
   // The verifier instruction lives in three places and a change to one must
   // fail here rather than drift, as section 8 holds M2's two instructions.
   const HITL = fs.readFileSync(path.resolve(__dirname, '..', '.claude', 'skills', 'shared', 'hitl-loop.md'), 'utf8');
@@ -1893,6 +1916,19 @@ console.log('\n11. --verify writes the recheck rows, the verify shards and the l
     lower.status === 1 && lj.ok === false && !lj.verdicts && title.status === 1 && tj.ok === false
       && caps.status === 0 && cj.verdicts && cj.verdicts.R1 === 'FIXED',
     lower.stdout.slice(0, 200) + ' / ' + title.stdout.slice(0, 120) + ' / ' + caps.stdout.slice(0, 120));
+
+  // Review of issue 325: the level after DOWNGRADE is not the verdict word, so
+  // a ballot that writes it in capitals still counts; the word itself stays
+  // capitals only.
+  const shout = run(['--verdicts', '--tier', '3', '--ids', 'R1', say('R1: DOWNGRADE WARN\nnot reachable through a normal user action\n'),
+    say('R1: DOWNGRADE warn\nharms only the user who triggers it\n'), say('R1: STANDS\nreal\n')]);
+  const lowWord = run(['--verdicts', '--tier', '3', '--ids', 'R1', say('R1: downgrade Warn\na workaround exists\n'),
+    say('R1: STANDS\nreal\n'), say('R1: STANDS\nreal too\n')]);
+  const shj = parsed(shout) || {};
+  const lwj = parsed(lowWord) || {};
+  check('325 review: a DOWNGRADE level in capitals counts, a lower-case downgrade does not',
+    shout.status === 0 && shj.verdicts && shj.verdicts.R1 === 'DOWNGRADE Warn' && lowWord.status === 1 && lwj.ok === false,
+    shout.stdout.slice(0, 200) + ' / ' + lowWord.stdout.slice(0, 200));
 }
 // --- 812b. a known package flaw is lowered, never dropped (issue 325, ledger P1) ----
 {

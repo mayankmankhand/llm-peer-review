@@ -1300,7 +1300,7 @@ const RECEIPT_SECRET_PATTERNS = [
   },
   {
     name: 'unquoted-secret',
-    re: /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*?(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)[A-Za-z0-9_]*\s*[=:]\s*)(?!["'$])(?!(?:[a-z]+[-_])*your(?:[-_][a-z]+)*(?:\s|$))(?=[^\s#;]*\d)([^\s#;"']{8,})/gi,
+    re: /^\s*(?:-\s+)?(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*?(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)[A-Za-z0-9_]*\s*[=:]\s*)(?!["'$])(?!(?:[a-z]+[-_])*your(?:[-_][a-z]+)*(?:\s|$))(?=[^\s#;]*\d)([^\s#;"']{8,})/gi,
     // The value only: group 2.
     hide: function (m) { return [m.index + m[0].length - m[2].length, m.index + m[0].length]; }
   }
@@ -2288,14 +2288,17 @@ function findCommentDefect(html) {
   if (open) return { line: html.split('\n').length, what: 'a comment that never closes' };
   return null;
 }
-// The markup fields of the review, explore and debate pages pass through one
-// cleaner before innerHTML (issue 325, ledger I3): it keeps the tags those
-// pages are written with (code, strong, em, b, i, br, pre, a with a safe href,
-// img with a data: or https src) and turns every other tag into text, so a
-// script, an event handler or a javascript: link in a payload, or in text an
-// earlier page carries forward, never runs. The function is placed into each
-// of the three shells as source text, so it uses only what a shell's script
-// may: no Set, no RegExp constructor, no parseInt.
+// The markup fields of every page pass through one cleaner before innerHTML
+// (issue 325, ledger I3, for the review, explore and debate pages; the plan,
+// audit, cycle and document view pages since the review of issue 325): it
+// keeps the tags those pages are written with (code, strong, em, b, i, br,
+// pre, a with a safe href, img with a data: or https src) and turns every
+// other tag into text, so a script, an event handler or a javascript: link in
+// a payload, in a project's markdown, or in text an earlier page carries
+// forward, never runs. An image it cannot keep shows the "image unavailable"
+// note the page maker writes for an image it cannot inline. The function is
+// placed into each shell as source text, so it uses only what a shell's
+// script may: no Set, no RegExp constructor, no parseInt.
 function sanitizeHtml(markup) {
   var s = markup == null ? '' : String(markup);
   var keep = { code: [], strong: [], em: [], b: [], i: [], br: [], pre: [], a: ['href', 'title'], img: ['src', 'alt'] };
@@ -2328,11 +2331,11 @@ function sanitizeHtml(markup) {
       var v = a[2] != null ? a[2] : a[3] != null ? a[3] : a[4] != null ? a[4] : '';
       if (keep[name].indexOf(key) === -1) continue;
       if (key === 'href' && !safeHref(v)) continue;
-      if (key === 'src' && !safeSrc(v)) return '';
+      if (key === 'src' && !safeSrc(v)) return '<em class="img-omitted">image unavailable</em>';
       out += ' ' + key + '="' + v.replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '"';
     }
     if (used !== rest.replace(/\s+$/, '').length) return plain(m[0]);
-    if (name === 'img' && out.indexOf(' src=') === -1) return '';
+    if (name === 'img' && out.indexOf(' src=') === -1) return '<em class="img-omitted">image unavailable</em>';
     return out + '>';
   }
   var re = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:\s[^<>]*)?)>/g;
@@ -2345,7 +2348,7 @@ function sanitizeHtml(markup) {
   }
   return res + plain(s.slice(last));
 }
-const SANITIZED_SHELLS = ['review', 'explore', 'debate'];
+const SANITIZED_SHELLS = ['review', 'explore', 'debate', 'plan', 'audit', 'document', 'docview'];
 if (SANITIZED_SHELLS.indexOf(opts.shell) !== -1 && countOccurrences(shellHtml, '/*__SANITIZE__*/') !== 1)
   die('shell must contain /*__SANITIZE__*/ exactly once: ' + shellPath);
 if (countOccurrences(shellHtml, '/*__TOKENS__*/') !== 1)
