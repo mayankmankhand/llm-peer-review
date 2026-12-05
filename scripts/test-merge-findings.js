@@ -241,6 +241,31 @@ console.log('\n5. a missing key is derived by the one shared rule');
   check('requiring the helper as a module runs no command-line body', r.status === 0 && mod.stableFindingKey && typeof mod.main === 'function');
 }
 
+// --- 5b. a shared key merges only findings on the same lines (issue #325) ---------
+// Its close-out (ledger D14): the key is the file and the first eight words of
+// the claim, so two different claims on one file that open alike merged into
+// one and the second was lost. They now merge only when their cited lines
+// overlap or lie within ten lines of each other (two reviewers often cite one
+// problem a few lines apart; see the merge case in section 3), or when either
+// cites none; the others keep their own entries, and the one whose lines come
+// later takes the key with #2.
+console.log('\n5b. a shared key merges only findings on the same lines');
+{
+  const mod = require(SCRIPT);
+  const at = (id, what, line, specialist) => ({ id, severity: 'warn', specialist, what, file: { relPath: 'src/app.js', line } });
+  const early = 'Should fix. The handler does not check the user id before it deletes the cached record.';
+  const late = 'Should fix. The handler does not check the user id before it writes the audit log entry.';
+  const apart = mod.mergeFindings([at('F2', late, 88, 'code'), at('F1', early, 12, 'security')]);
+  const byLine = (n) => apart.find((o) => o.file && Number(o.file.line) === n) || {};
+  check('325c: two findings on one file whose claims share the first eight words stay apart when their lines differ',
+    apart.length === 2 && byLine(12).key && byLine(88).key === byLine(12).key + '#2',
+    JSON.stringify(apart.map((o) => [o.file && o.file.line, o.key])));
+  const together = mod.mergeFindings([at('F3', late, '85-90', 'code'), at('F4', late + ' It is in the hot path.', 88, 'security')]);
+  check('325c: one claim from two reviewers on the same lines still merges',
+    together.length === 1 && together[0].sources.length === 2,
+    JSON.stringify(together.map((o) => [o.file && o.file.line, o.key, (o.sources || []).length])));
+}
+
 // --- 6. the finding contract's countable rules -----------------------------------
 console.log('\n6. a finding that breaks a countable contract rule warns on stderr, and nothing else changes');
 {

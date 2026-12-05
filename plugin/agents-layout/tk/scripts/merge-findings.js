@@ -261,17 +261,61 @@ function unionFields(primary, members) {
   return out;
 }
 
-// Merge the findings that share a key, sort by severity (stable), and number
-// the result R1 onward. Returns the output objects in order.
+// The span of lines a finding cites, [first, last], or null when it cites none
+// (a claim about the whole file, or a reviewer that gave no line).
+function lineSpan(f) {
+  const line = f && f.file && typeof f.file === 'object' ? f.file.line : undefined;
+  if (typeof line === 'number' && Number.isFinite(line)) return [line, line];
+  const m = typeof line === 'string' ? line.trim().match(/^(\d+)(?:\s*[-\u2013]\s*(\d+))?$/) : null;
+  if (!m) return null;
+  const a = Number(m[1]);
+  const b = Number(m[2] || m[1]);
+  return [Math.min(a, b), Math.max(a, b)];
+}
+// Two reviewers often cite one problem a few lines apart (a function's first
+// line and the line in its body), so spans within this many lines of each
+// other count as the same lines.
+const SAME_PROBLEM_LINES = 10;
+const sameLines = (s, t) => s === null || t === null || (s[0] - SAME_PROBLEM_LINES <= t[1] && t[0] - SAME_PROBLEM_LINES <= s[1]);
+
+// Merge the findings that are one finding, sort by severity (stable), and
+// number the result R1 onward. Returns the output objects in order.
+// One finding means one key and the same lines (issue #325, its close-out;
+// ledger D14): the key is the file and the first eight words of the claim, so
+// two different claims on one file that open alike used to merge, and one was
+// lost. Findings that share a key made from their claims merge when their
+// cited lines overlap or lie within SAME_PROBLEM_LINES of each other, or when
+// either cites none; otherwise each keeps its own entry. A key a reviewer wrote
+// merges as before: replayed on the 132 saved reviews of 2026-12-05, the line
+// rule on those keys split one problem cited in two places far more often than
+// it kept two problems apart. Of the entries that
+// share a key, the one whose lines come first keeps it (an entry with no line
+// first of all), and the others take it with #2, #3 appended, so the review
+// page holds them apart too and the numbering does not depend on the order the
+// reviewers answered in.
 function mergeFindings(findings) {
-  const groups = new Map();
+  const byKey = new Map();
+  const all = [];
   findings.forEach((f, order) => {
-    const key = stableFindingKey(f);
-    if (!groups.has(key)) groups.set(key, { key, order, members: [] });
-    groups.get(key).members.push(f);
+    const base = stableFindingKey(f);
+    const span = lineSpan(f);
+    if (!byKey.has(base)) byKey.set(base, []);
+    // A key a reviewer wrote is that reviewer's word that this is one finding,
+    // so findings sharing one merge wherever their lines are; the line rule is
+    // for keys made from a claim's first words.
+    const near = byKey.get(base).find((g) => f.key || g.members.some((m) => m.key || sameLines(lineSpan(m), span)));
+    if (near) { near.members.push(f); return; }
+    const g = { key: base, order, members: [f] };
+    byKey.get(base).push(g);
+    all.push(g);
   });
+  const firstLine = (g) => { const s = g.members.map(lineSpan).filter(Boolean); return s.length < g.members.length ? -1 : Math.min(...s.map((x) => x[0])); };
+  for (const [base, list] of byKey) {
+    if (list.length < 2) continue;
+    list.slice().sort((x, y) => firstLine(x) - firstLine(y) || x.order - y.order).forEach((g, i) => { g.key = i === 0 ? base : base + '#' + (i + 1); });
+  }
   const merged = [];
-  for (const g of groups.values()) {
+  for (const g of all) {
     let primary = g.members[0];
     for (const m of g.members) if (rankOf(m) < rankOf(primary)) primary = m;
     const out = {};
