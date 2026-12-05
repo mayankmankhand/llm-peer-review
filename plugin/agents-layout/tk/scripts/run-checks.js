@@ -1661,15 +1661,60 @@ function nodeOutputArrives() {
 // read up to it and reported as an overflow, as on the pipe path. The check is
 // not stopped at the cap here, so its exit code is its own.
 const CAPTURE_LIMIT_BLOCKS = 1024 * 1024;
-function runCheckViaFiles(line, cwd, timeout, env) {
+
+// The group wrapper (issue #325, its close-out; ledger D10). Node's spawnSync
+// time limit stops only the bash it started, so a pipeline's other programs ran
+// on after a timeout. Each check runs under this small Node program instead,
+// which spawnSync starts with the time limit, a marker file's path and the check
+// line as separate arguments, never pasted into its text. It starts bash in a
+// process group of its own with the output passed straight through, and stops
+// the whole group when the limit is reached (writing the marker file first, so
+// the runner knows the check timed out) or when it is told to stop itself: the
+// runner's own outer limit, a little longer, and an output past the buffer both
+// end it with SIGTERM. It exits with bash's code, or 128 plus the number of the
+// signal that ended bash, as the runner read bash before. Windows has no
+// process groups, so there the runner starts bash itself, as it always did.
+const GROUP_WRAPPER = [
+  "'use strict';",
+  "const { spawn } = require('child_process');",
+  "const fs = require('fs');",
+  "const os = require('os');",
+  "const [ms, marker, line] = process.argv.slice(1);",
+  "const child = spawn('bash', ['-o', 'pipefail', '-c', line], { stdio: ['ignore', 'inherit', 'inherit'], detached: true });",
+  "const stopAll = () => { try { process.kill(-child.pid, 'SIGKILL'); } catch (e) { /* already gone */ } };",
+  "const timer = setTimeout(() => { try { fs.writeFileSync(marker, 'timeout'); } catch (e) { /* the outer limit still reports it */ } stopAll(); }, Number(ms));",
+  "for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, () => { stopAll(); process.exit(128 + os.constants.signals[s]); });",
+  "child.on('error', (e) => { clearTimeout(timer); process.stderr.write('run-checks: bash could not be started: ' + e.message + '\\n'); process.exit(127); });",
+  "child.on('exit', (code, signal) => { clearTimeout(timer); process.exit(signal ? 128 + (os.constants.signals[signal] || 1) : code); });",
+].join('\n');
+// How much longer the runner's own limit runs than the wrapper's: only a
+// wrapper that failed to stop itself meets it.
+const GROUP_GRACE_MS = 5000;
+const useGroup = () => process.platform !== 'win32';
+// The program and arguments that run one check line, and the marker file a
+// timeout writes (null where no wrapper runs).
+function checkCommand(line, timeout) {
+  if (!useGroup()) return { file: 'bash', args: ['-o', 'pipefail', '-c', line], marker: null, limit: timeout };
+  const marker = path.join(os.tmpdir(), 'run-checks-timeout-' + process.pid + '-' + crypto.randomBytes(6).toString('hex'));
+  return { file: process.execPath, args: ['-e', GROUP_WRAPPER, String(timeout), marker, line], marker, limit: timeout + GROUP_GRACE_MS };
+}
+// Whether the wrapper reported a timeout; the marker file is removed either way.
+function markedTimeout(marker) {
+  if (marker === null) return false;
+  const hit = fs.existsSync(marker);
+  fs.rmSync(marker, { force: true });
+  return hit;
+}
+
+function runCheckViaFiles(line, cwd, timeout, env, cmd) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-checks-capture-'));
   try {
     const outFd = fs.openSync(path.join(dir, 'out'), 'w');
     const errFd = fs.openSync(path.join(dir, 'err'), 'w');
     let r;
     try {
-      r = spawnSync('bash', ['-o', 'pipefail', '-c', 'ulimit -f ' + CAPTURE_LIMIT_BLOCKS + ' 2>/dev/null; ' + line], {
-        cwd, timeout, env: env || checkEnv(), stdio: ['ignore', outFd, errFd],
+      r = spawnSync(cmd.file, cmd.args, {
+        cwd, timeout: cmd.limit, env: env || checkEnv(), stdio: ['ignore', outFd, errFd],
       });
     } finally {
       fs.closeSync(outFd);
@@ -1698,22 +1743,29 @@ function runCheckViaFiles(line, cwd, timeout, env) {
 }
 
 function runCheck(line, cwd, timeout, env) {
-  const r = nodeOutputArrives()
-    ? spawnSync('bash', ['-o', 'pipefail', '-c', line], {
-      cwd, timeout, env: env || checkEnv(), encoding: 'utf8', maxBuffer: MAX_BUFFER, stdio: ['ignore', 'pipe', 'pipe'],
+  const pipes = nodeOutputArrives();
+  // The file path caps the output by the shell's own file size limit.
+  const cmd = checkCommand(pipes ? line : 'ulimit -f ' + CAPTURE_LIMIT_BLOCKS + ' 2>/dev/null; ' + line, timeout);
+  const r = pipes
+    ? spawnSync(cmd.file, cmd.args, {
+      cwd, timeout: cmd.limit, env: env || checkEnv(), encoding: 'utf8', maxBuffer: MAX_BUFFER, stdio: ['ignore', 'pipe', 'pipe'],
     })
-    : runCheckViaFiles(line, cwd, timeout, env);
-  // Node reports a timeout as ETIMEDOUT and an output past maxBuffer as
-  // ENOBUFS; both kill the child with SIGTERM, so the signal alone cannot tell
+    : runCheckViaFiles(line, cwd, timeout, env, cmd);
+  // A timeout is the wrapper's marker, or Node's ETIMEDOUT when the runner's
+  // own limit stopped the program; an output past maxBuffer is ENOBUFS. Node
+  // ends the program with SIGTERM for both, so the signal alone cannot tell
   // them apart (review R18: the overflow used to be reported as a timeout).
-  const timedOut = !!(r.error && r.error.code === 'ETIMEDOUT');
+  const timedOut = markedTimeout(cmd.marker) || !!(r.error && r.error.code === 'ETIMEDOUT');
   const overflow = !!(r.error && r.error.code === 'ENOBUFS') || r.fileOverflow === true;
   // On the pipe path Node stops the check at the buffer; on the file path it
   // runs to its end and the rest of its output is dropped.
   const overflowNote = 'output passed the ' + (MAX_BUFFER / 1048576) + ' MB buffer and ' + (r.fileOverflow === true ? 'the rest was dropped' : 'the check was stopped');
   if (r.error && !timedOut && !overflow && r.status === null && !r.signal) {
-    return { failed: 'bash could not be started: ' + r.error.message };
+    return { failed: (cmd.marker === null ? 'bash' : 'the check wrapper') + ' could not be started: ' + r.error.message };
   }
+  // The wrapper says so itself when bash would not start.
+  const noBash = /^run-checks: bash could not be started: (.*)$/m.exec(r.stderr || '');
+  if (r.status === 127 && cmd.marker !== null && noBash) return { failed: 'bash could not be started: ' + noBash[1] };
   let exit;
   if (timedOut) exit = TIMEOUT_EXIT;
   else if (typeof r.status === 'number') exit = r.status;

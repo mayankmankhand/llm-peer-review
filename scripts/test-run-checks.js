@@ -206,6 +206,26 @@ section('4. a timeout is a fail with exit 124, whatever the expectation', functi
   check('the detail carries the timeout line', /timed out/.test(r.byId.slow.detail), r.byId.slow.detail);
 });
 
+// Issue #325, its close-out (ledger D10): a timeout stops every program the
+// check started, not only its bash. A pipeline whose first program outlives the
+// limit, on both capture paths: the run must come back within a bound (on the
+// pipe path the runner used to wait for that program to close the pipe) and
+// leave no such program running (on the file path it used to be orphaned). Each
+// sleep carries its own odd length, so the process list names it alone.
+section('4b. a timeout stops the whole pipeline', function () {
+  const FILES = Object.assign({}, ENV, { TK_CAPTURE: 'files' });
+  const timed = (list, label, env) => { const t0 = Date.now(); const r = runChecks(list, label, ['--timeout', '1000'], env); return { r, ms: Date.now() - t0 }; };
+  const pipes = timed([{ id: 'pipeline', check: 'sleep 20.325 | cat', expect: { exit: 0 } }], 'timeout-pipeline');
+  const files = timed([{ id: 'pipeline', check: 'sleep 20.326 | cat', expect: { exit: 0 } }], 'timeout-pipeline-files', FILES);
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+  const ps = spawnSync('ps', ['-eo', 'args'], { encoding: 'utf8' });
+  const left = (ps.stdout || '').split('\n').filter((l) => /^sleep 20\.32[56]$/.test(l.trim()));
+  const timedOut = (x) => !!x.r.byId.pipeline && x.r.byId.pipeline.exit === 124;
+  check('325c: a timed-out pipeline leaves no program running and returns within the bound',
+    timedOut(pipes) && timedOut(files) && pipes.ms < 10000 && files.ms < 10000 && ps.status === 0 && left.length === 0,
+    'pipes ' + pipes.ms + ' ms exit ' + (pipes.r.byId.pipeline || {}).exit + ', files ' + files.ms + ' ms exit ' + (files.r.byId.pipeline || {}).exit + ', still running: ' + left.length);
+});
+
 // --- 5. the saved file's shape ---------------------------------------------------
 section('5. the saved file: stdout, then stderr, then exit N; capped with [truncated]', function () {
   const r = runChecks([
