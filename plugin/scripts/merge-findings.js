@@ -284,35 +284,79 @@ const sameLines = (s, t) => s === null || t === null || (s[0] - SAME_PROBLEM_LIN
 // ledger D14): the key is the file and the first eight words of the claim, so
 // two different claims on one file that open alike used to merge, and one was
 // lost. Findings that share a key made from their claims merge when their
-// cited lines overlap or lie within SAME_PROBLEM_LINES of each other, or when
-// either cites none; otherwise each keeps its own entry. A key a reviewer wrote
-// merges as before: replayed on the 132 saved reviews of 2026-12-05, the line
-// rule on those keys split one problem cited in two places far more often than
-// it kept two problems apart. Of the entries that
-// share a key, the one whose lines come first keeps it (an entry with no line
-// first of all), and the others take it with #2, #3 appended, so the review
-// page holds them apart too and the numbering does not depend on the order the
-// reviewers answered in.
+// cited lines overlap or lie within SAME_PROBLEM_LINES of each other, and a
+// finding that lies near two entries joins them into one; otherwise each keeps
+// its own entry. A key a reviewer wrote merges as before: replayed on the 132
+// saved reviews of 2026-12-05, the line rule on those keys split one problem
+// cited in two places far more often than it kept two problems apart. A
+// finding that cites no line, with no key a reviewer wrote, could belong with
+// any entry of its key, so it joins the one whose lines come first once the
+// others are formed (the close-out's review: taken in answer order, one that
+// came first drew in every later one). Of the entries that share a key, the one
+// whose lines come first keeps it (an entry with no line first of all), and the
+// others take it with #2, #3 appended, so the review page holds them apart too.
+// Neither the entries nor their numbering depends on the order the reviewers
+// answered in.
 function mergeFindings(findings) {
+  const bases = findings.map(stableFindingKey);
+  const spans = findings.map(lineSpan);
+  const loose = (i) => !findings[i].key && spans[i] === null;
+  // Every pair that shares a key is joined when either carries a key a
+  // reviewer wrote (that reviewer's word that this is one finding, wherever the
+  // lines are) or their lines are near. A joined set is named by its earliest
+  // finding, so the root of each set is its first finding in answer order.
+  const parent = findings.map((_, i) => i);
+  const root = (i) => { while (parent[i] !== i) i = parent[i]; return i; };
+  for (let i = 0; i < findings.length; i++) {
+    if (loose(i)) continue;
+    for (let j = 0; j < i; j++) {
+      if (loose(j) || bases[j] !== bases[i]) continue;
+      if (!findings[i].key && !findings[j].key && !sameLines(spans[i], spans[j])) continue;
+      const a = root(i);
+      const b = root(j);
+      if (a !== b) parent[Math.max(a, b)] = Math.min(a, b);
+    }
+  }
   const byKey = new Map();
+  const groupAt = new Map();
   const all = [];
-  findings.forEach((f, order) => {
-    const base = stableFindingKey(f);
-    const span = lineSpan(f);
-    if (!byKey.has(base)) byKey.set(base, []);
-    // A key a reviewer wrote is that reviewer's word that this is one finding,
-    // so findings sharing one merge wherever their lines are; the line rule is
-    // for keys made from a claim's first words.
-    const near = byKey.get(base).find((g) => f.key || g.members.some((m) => m.key || sameLines(lineSpan(m), span)));
-    if (near) { near.members.push(f); return; }
-    const g = { key: base, order, members: [f] };
-    byKey.get(base).push(g);
-    all.push(g);
+  findings.forEach((f, i) => {
+    if (loose(i)) return;
+    const r = root(i);
+    if (!groupAt.has(r)) {
+      const g = { key: bases[i], order: r, members: [], at: [] };
+      groupAt.set(r, g);
+      if (!byKey.has(bases[i])) byKey.set(bases[i], []);
+      byKey.get(bases[i]).push(g);
+      all.push(g);
+    }
+    groupAt.get(r).members.push(f);
+    groupAt.get(r).at.push(i);
   });
   const firstLine = (g) => { const s = g.members.map(lineSpan).filter(Boolean); return s.length < g.members.length ? -1 : Math.min(...s.map((x) => x[0])); };
+  const byLines = (x, y) => firstLine(x) - firstLine(y) || x.order - y.order;
+  findings.forEach((f, i) => {
+    if (!loose(i)) return;
+    let g = (byKey.get(bases[i]) || []).slice().sort(byLines)[0];
+    if (!g) {
+      g = { key: bases[i], order: i, members: [], at: [] };
+      byKey.set(bases[i], [g]);
+      all.push(g);
+    }
+    g.members.push(f);
+    g.at.push(i);
+  });
+  // Each entry's findings in answer order, and the entries in the order their
+  // first finding came, as before.
+  for (const g of all) {
+    const pairs = g.members.map((m, k) => [g.at[k], m]).sort((x, y) => x[0] - y[0]);
+    g.members = pairs.map((p) => p[1]);
+    g.order = pairs[0][0];
+  }
+  all.sort((x, y) => x.order - y.order);
   for (const [base, list] of byKey) {
     if (list.length < 2) continue;
-    list.slice().sort((x, y) => firstLine(x) - firstLine(y) || x.order - y.order).forEach((g, i) => { g.key = i === 0 ? base : base + '#' + (i + 1); });
+    list.slice().sort(byLines).forEach((g, i) => { g.key = i === 0 ? base : base + '#' + (i + 1); });
   }
   const merged = [];
   for (const g of all) {

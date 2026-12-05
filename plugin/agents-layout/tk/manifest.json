@@ -645,7 +645,7 @@
     "tk/scripts/env-local.js": {
       "path": ".agents/tk/scripts/env-local.js",
       "tool": "all",
-      "sha256": "51305834eb389912e03b81510dc58486efc89cbdaf5b5c9c68a33ef905cc0c14"
+      "sha256": "f51876bdf56c7a1281038cc5385d73da5cc3e203eee4dda55fd8b75c62a93911"
     },
     "tk/scripts/gen-media.js": {
       "path": ".agents/tk/scripts/gen-media.js",
@@ -670,7 +670,7 @@
     "tk/scripts/merge-findings.js": {
       "path": ".agents/tk/scripts/merge-findings.js",
       "tool": "all",
-      "sha256": "dfb0f16ba9f0a54e2a8dd6f3f6cd9e95b9026919641c01dd2657c22c733ac559"
+      "sha256": "443ad83472b02b2b9434a64cb3f29a31413fbc46cd972e5e2b0289c8fc8197db"
     },
     "tk/scripts/open-artifact.sh": {
       "path": ".agents/tk/scripts/open-artifact.sh",

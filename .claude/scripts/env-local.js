@@ -152,15 +152,45 @@ function findProjectEnvLocal(startDir) {
   }
 }
 
+// Git by its full path: the first one in a search path folder that is absolute
+// and lies outside `projectDir`, or null when there is none. Windows looks for
+// a bare program name in the starting folder before the search path, so a
+// cloned project could ship its own git there (checkpoint.js's findProgram
+// says the same); a search path folder inside the project is that hole on any
+// system. Kept here rather than loaded from checkpoint.js, since the media
+// script is often run from a folder holding only itself and this file.
+function gitProgram(projectDir) {
+  const pathKey = Object.keys(process.env).find(k => k.toUpperCase() === 'PATH') || 'PATH';
+  const names = process.platform === 'win32' ? ['git.exe', 'git.com'] : ['git'];
+  const project = realOrNull(projectDir);
+  for (const dir of String(process.env[pathKey] || '').split(path.delimiter).filter(Boolean)) {
+    if (!path.isAbsolute(dir)) continue;
+    const real = realOrNull(dir);
+    if (real === null || (project !== null && (real === project || real.startsWith(project.endsWith(path.sep) ? project : project + path.sep)))) continue;
+    for (const n of names) {
+      const file = path.join(real, n);
+      try {
+        if (!fs.statSync(file).isFile()) continue;
+        fs.accessSync(file, fs.constants.X_OK);
+        return file;
+      } catch (e) { /* not here, or not a program this process may run */ }
+    }
+  }
+  return null;
+}
+
 // Whether git tracks `file` in its own repository (issue #325, its close-out).
 // With no git, or outside a repository, the answer is no, which keeps the
-// behavior from before the check. The file-system monitor is switched off for
+// behavior from before the check. Git is started by its full path, never one
+// the project ships (gitProgram). The file-system monitor is switched off for
 // the call, since a monitor named in the repository's own settings would run a
 // program, and no GIT_ variable is passed on, so the repository asked is the
 // file's own.
 function trackedByGit(file) {
+  const git = gitProgram(projectFolder(path.dirname(file)));
+  if (git === null) return false;
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
-  const r = spawnSync('git', ['-c', 'core.fsmonitor=false', 'ls-files', '--error-unmatch', '--', path.basename(file)],
+  const r = spawnSync(git, ['-c', 'core.fsmonitor=false', 'ls-files', '--error-unmatch', '--', path.basename(file)],
     { cwd: path.dirname(file), env, stdio: ['ignore', 'ignore', 'ignore'], timeout: 10000 });
   return r.status === 0;
 }
@@ -234,8 +264,10 @@ function describeLookup() {
 // through links, it sits inside the project's folder or a temp folder, each
 // resolved through links too (on macOS /tmp is /private/tmp, and the OS's own
 // temp folder sits under /var/folders), and never when its name is one the
-// push check never pushes. The commands write their context and prompt files
-// to the temp folder, and the design step's images sit in the project.
+// push check never pushes or names a key file, in any letter case, since a file
+// system that ignores case opens .ENV.LOCAL as .env.local. The commands write
+// their context and prompt files to the temp folder, and the design step's
+// images sit in the project.
 
 // The push check's never-push names (.claude/scripts/pre-push-check.js), copied
 // because that script runs when it is required and because the media script is
@@ -253,6 +285,11 @@ const NEVER_SEND_BASENAMES = [
 // Every .env.<name> but one a project shares on purpose, as the push check reads it.
 const ENV_VARIANT = /^\.env\.[^/]+$/;
 const ENV_SHARED = /\.(?:example|sample|template|dist|defaults|vault)$/;
+// The push check's key-file names and extensions (its SECRET_CONTAINER_BASENAMES
+// and SECRET_CONTAINER_EXTENSIONS), copied for the same reasons and held to it
+// by the same test.
+const SECRET_KEY_BASENAMES = ['id_rsa', 'id_ed25519', 'id_ecdsa', 'id_dsa'];
+const SECRET_KEY_EXTENSIONS = ['.pfx', '.p12', '.jks', '.keystore', '.kdbx', '.gpg', '.asc', '.der', '.key'];
 
 function realOrNull(p) {
   try { return fs.realpathSync(p); } catch (e) { return null; }
@@ -278,8 +315,12 @@ function senderFileRefusal(filePath, options) {
     return filePath + ' is outside the project or the temp folder, so it is not sent';
   }
   const name = path.basename(real);
-  const rel = inside(project) ? path.relative(project, real).split(path.sep).join('/') : null;
-  if (NEVER_SEND_BASENAMES.includes(name) || (rel !== null && NEVER_SEND_PATHS.includes(rel)) || (ENV_VARIANT.test(name) && !ENV_SHARED.test(name))) {
+  // Compared in lower case: every name on the lists is lower case.
+  const low = name.toLowerCase();
+  const rel = inside(project) ? path.relative(project, real).split(path.sep).join('/').toLowerCase() : null;
+  const dot = low.lastIndexOf('.');
+  if (NEVER_SEND_BASENAMES.includes(low) || (rel !== null && NEVER_SEND_PATHS.includes(rel)) || (ENV_VARIANT.test(low) && !ENV_SHARED.test(low))
+    || SECRET_KEY_BASENAMES.includes(low) || (dot !== -1 && SECRET_KEY_EXTENSIONS.includes(low.slice(dot)))) {
     return filePath + ' is a secret file (' + name + '), which is never sent';
   }
   return null;
@@ -289,6 +330,8 @@ module.exports = {
   ALLOWED_KEYS,
   NEVER_SEND_PATHS,
   NEVER_SEND_BASENAMES,
+  SECRET_KEY_BASENAMES,
+  SECRET_KEY_EXTENSIONS,
   senderFileRefusal,
   loadEnvLocal,
   parseEnvLocal,

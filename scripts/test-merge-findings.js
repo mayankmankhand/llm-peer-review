@@ -264,6 +264,19 @@ console.log('\n5b. a shared key merges only findings on the same lines');
   check('325c: one claim from two reviewers on the same lines still merges',
     together.length === 1 && together[0].sources.length === 2,
     JSON.stringify(together.map((o) => [o.file && o.file.line, o.key, (o.sources || []).length])));
+  // The close-out's review: the groups never depend on the order the reviewers
+  // answered in. A finding with no line joins the group whose lines come first,
+  // and lines 12, 21 and 30 are one group through 21, which is near both.
+  const bare = (id, specialist) => ({ id, severity: 'warn', specialist, what: early, file: { relPath: 'src/app.js' } });
+  const set = [bare('F5', 'plan'), at('F6', early, 12, 'code'), at('F7', early, 88, 'security'), at('F8', early, 30, 'ux'), at('F9', early, 21, 'copy')];
+  const perms = (xs) => (xs.length < 2 ? [xs] : xs.flatMap((x, i) => perms(xs.slice(0, i).concat(xs.slice(i + 1))).map((p) => [x].concat(p))));
+  const shape = (out) => out.map((o) => o.key + '=' + o.sources.map((s) => s.id).sort().join('+')).sort().join(' ');
+  const shapes = new Set(perms(set).map((p) => shape(mod.mergeFindings(p))));
+  const one = mod.mergeFindings(set);
+  const withBare = one.find((o) => o.sources.some((s) => s.id === 'F5')) || { sources: [] };
+  check('325c: a finding with no line joins the group whose lines come first, whatever order the reviewers answered in',
+    shapes.size === 1 && one.length === 2 && ['F6', 'F8', 'F9'].every((id) => withBare.sources.some((s) => s.id === id)),
+    JSON.stringify(Array.from(shapes)).slice(0, 400));
 }
 
 // --- 6. the finding contract's countable rules -----------------------------------

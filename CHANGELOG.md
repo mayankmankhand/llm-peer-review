@@ -9,15 +9,15 @@
 ### Changed
 
 - **Codex asks at side copy and landing steps for good.** v8.1.1 stopped shipping the two scripts behind those steps after an audit found a way out of the sandbox and four ways to lose work; they are now deleted from the toolkit. `$worktree` and `$merge` ask a few times each, as they have since v8.1.1.
-- **Setup and the upgrade delete leftovers of an older copy for other agents.** A file an earlier copy for Codex, Antigravity or Gemini CLI wrote, which the current copy no longer has, is deleted when it is unchanged; one you edited is kept and named in the report. This removes the `land.js` and `sidecopy.js` copies v8.1.0 left in `.agents/tk/scripts/`, and the two rules v8.1.0 wrote for them keep being removed.
+- **Setup and the upgrade delete leftovers of an older copy for other agents.** A file an earlier copy for Codex, Antigravity or Gemini CLI wrote, which the current copy no longer has, is deleted when it is unchanged; one you edited is kept and named in the report. This removes the `land.js` and `sidecopy.js` copies v8.1.0 left in `.agents/tk/scripts/`, and the two rules v8.1.0 wrote for them, which let Codex run those scripts without asking, keep being removed.
 
 ### Fixed
 
-- **The debate and media helpers send only your project's files and the temp folder's.** `/tk:ask-gpt`, `/tk:ask-gemini` and the design workflow's media helper refuse a file outside the project or the temp folder, and any secret file such as `.env.local` or `.env.production`, before any key is used.
+- **The debate and media helpers send only your project's files and the temp folder's.** `/tk:ask-gpt`, `/tk:ask-gemini` and the design workflow's media helper refuse a file outside the project or the temp folder, and any secret file such as `.env.local`, `.env.production` or a private key file like `id_rsa`, in any letter case, before they look up your API key.
 - **A key file that came with a cloned project is no longer used.** A project `.env.local` that git tracks is skipped with a warning, and your machine's own `~/.claude/plugins/.env.local` applies. An untracked `.env.local` in the project still wins, as before.
 - **The upgrade no longer records itself as done when the copy for other agents fails.** The copy is written before anything is recorded; when it fails, the upgrade's stamp stops and records nothing, so the next upgrade tries again.
 - **A check that runs too long stops every program it started.** Before, only the check's shell was stopped, and the rest of a pipeline ran on in the background.
-- **Two different findings about one file are no longer merged into one.** Findings whose keys come from the first eight words of their claims merge only when they point at the same lines (within ten); a key a reviewer wrote merges as before. Replayed on 132 saved reviews, no merge changed.
+- **Two different findings about one file are no longer merged into one.** Before, two findings merged whenever their descriptions began with the same eight words. Now they merge only when they also point at the same lines of the file, or lines within ten of each other, and the result no longer depends on which reviewer answered first. Findings that reviewers labelled the same way still merge as before. Replayed on 130 saved reviews, no merge changed.
 
 ### Upgrade steps
 

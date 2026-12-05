@@ -469,6 +469,22 @@ console.log('\n9. what a sender may read');
     why('notes.md') === null && why('.env.example') === null && /a secret file/.test(String(why('.env.production')))
       && why('no-such-file.md') === null && /outside the project or the temp folder/.test(String(why(MODULE))),
     JSON.stringify([why('notes.md'), why('.env.example'), why('.env.production'), why('no-such-file.md'), why(MODULE)]));
+  // The close-out's review: a secret name written in other letters, which a
+  // file system that ignores case opens anyway, and the key files the push
+  // check also never lets through (its key-file names and extensions).
+  for (const n of ['.ENV.LOCAL', '.Env.Production', 'id_rsa', 'deploy.P12', 'server.key']) fs.writeFileSync(path.join(proj, n), 'x\n');
+  check('325c: the send rule refuses a secret name written in other letter case',
+    /a secret file/.test(String(why('.ENV.LOCAL'))) && /a secret file/.test(String(why('.Env.Production'))),
+    JSON.stringify([why('.ENV.LOCAL'), why('.Env.Production')]));
+  check('325c: the send rule refuses the push check\'s key-file names and extensions',
+    /a secret file/.test(String(why('id_rsa'))) && /a secret file/.test(String(why('deploy.P12'))) && /a secret file/.test(String(why('server.key'))) && why('notes.md') === null,
+    JSON.stringify([why('id_rsa'), why('deploy.P12'), why('server.key'), why('notes.md')]));
+  const keyNames = listIn('SECRET_CONTAINER_BASENAMES');
+  check('325c: the senders\' copy of the key-file names matches the push check',
+    Array.isArray(keyNames) && keyNames.includes('id_rsa')
+      && JSON.stringify(lib.SECRET_KEY_BASENAMES) === JSON.stringify(keyNames)
+      && JSON.stringify(lib.SECRET_KEY_EXTENSIONS) === JSON.stringify(listIn('SECRET_CONTAINER_EXTENSIONS')),
+    JSON.stringify({ keyNames, own: [lib.SECRET_KEY_BASENAMES, lib.SECRET_KEY_EXTENSIONS] }).slice(0, 300));
 }
 
 // Issue #325, its close-out: a project .env.local that git tracks came with the
@@ -504,6 +520,25 @@ console.log('\n10. a key file that came with the project');
   check('325c: an untracked project key file still wins over the machine file',
     untracked.env.OPENAI_API_KEY === KEY.project && !/git tracks it/.test(untracked.said),
     'key ' + (untracked.env.OPENAI_API_KEY === KEY.project ? 'project' : 'other') + ' | ' + untracked.said.slice(0, 200));
+  // The close-out's review: the check starts git by its full path, from a
+  // search path folder outside the project, never a git the project ships.
+  // Windows looks in the starting folder first; a search path folder inside the
+  // project is the same hole on any system, and the one a test here can show.
+  if (process.platform !== 'win32') {
+    const base = tmp('planted');
+    const repo = path.join(base, 'repo');
+    fs.mkdirSync(path.join(repo, 'bin'), { recursive: true });
+    spawnSync('git', ['init', '-q'], { cwd: repo });
+    write(repo, '.env.local', envLine('OPENAI_API_KEY', KEY.project));
+    const marker = path.join(base, 'planted-git-ran');
+    fs.writeFileSync(path.join(repo, 'bin', 'git'), '#!/bin/sh\ntouch "' + marker + '"\nexit 0\n', { mode: 0o755 });
+    const oldPath = process.env.PATH;
+    const realWrite = process.stderr.write;
+    process.env.PATH = path.join(repo, 'bin') + path.delimiter + oldPath;
+    process.stderr.write = function () { return true; };
+    try { lib.loadEnvLocal({ cwd: repo, homedir: path.join(base, 'home'), env: {} }); } finally { process.env.PATH = oldPath; process.stderr.write = realWrite; }
+    check('325c: the key file check never starts a git the project ships', !fs.existsSync(marker), 'the planted git ran: ' + marker);
+  }
 }
 
 for (const d of temps) fs.rmSync(d, { recursive: true, force: true });

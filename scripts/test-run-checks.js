@@ -213,6 +213,9 @@ section('4. a timeout is a fail with exit 124, whatever the expectation', functi
 // leave no such program running (on the file path it used to be orphaned). Each
 // sleep carries its own odd length, so the process list names it alone.
 section('4b. a timeout stops the whole pipeline', function () {
+  // Windows has no process groups, so the runner starts bash itself there and
+  // this guarantee is not made; nor does Git Bash's process list take -o.
+  if (process.platform === 'win32') { console.log('  (skipped on Windows: no process groups, so the runner makes no such promise there)'); return; }
   const FILES = Object.assign({}, ENV, { TK_CAPTURE: 'files' });
   const timed = (list, label, env) => { const t0 = Date.now(); const r = runChecks(list, label, ['--timeout', '1000'], env); return { r, ms: Date.now() - t0 }; };
   const pipes = timed([{ id: 'pipeline', check: 'sleep 20.325 | cat', expect: { exit: 0 } }], 'timeout-pipeline');
