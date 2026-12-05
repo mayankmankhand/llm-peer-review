@@ -2325,20 +2325,23 @@ function recordLostRowOffers(P, project, pluginRoot) {
     + (fresh.length === 1 ? 'it' : 'them') + ' again');
 }
 
-// The end of a clean /tk:upgrade, after --stamp recorded the version (issue
-// #287): a project whose state file records other agents gets its toolkit copy
-// for them rewritten from this plugin's layout, and each stderr line says what
-// was written, what was already current and what was kept because it was edited
-// here. A project that never chose, or chose none, gets nothing and no line.
+// Part of a clean /tk:upgrade's --stamp, before it records the version (issue
+// #287; issue #325's close-out moved it ahead of the record): a project whose
+// state file records other agents gets its toolkit copy for them rewritten from
+// this plugin's layout, and each stderr line says what was written, what was
+// already current and what was kept because it was edited here. A project that
+// never chose, or chose none, gets nothing and no line. False when the copy
+// could not be written, so the stamp records nothing.
 function refreshAgentsLayout(project, pluginRoot, state) {
   const agents = recordedAgents(state);
-  if (agents === null || !agents.length) return;
+  if (agents === null || !agents.length) return true;
   const plan = planAgentsLayout(project, pluginRoot, agents);
   try { applyAgentsLayout(project, plan); } catch (e) {
-    console.error('upgrade-audit: could not write the toolkit copy for ' + agents.join(', ') + ' (' + (e.code || e.message) + '); run /tk:setup in this project to write it');
-    return;
+    console.error('upgrade-audit: could not write the toolkit copy for ' + agents.join(', ') + ' (' + (e.code || e.message) + ')');
+    return false;
   }
   for (const line of agentsLayoutReport(plan, agents, true, true)) console.error('upgrade-audit: ' + line.replace(/^ {2}/, ''));
+  return true;
 }
 
 // --rollback-to <x.y.z> (issue #183): the one path that lowers the recorded
@@ -2763,6 +2766,13 @@ function main() {
       if (earlierAnswer.problems.length) console.error('upgrade-audit: not stamping: the earlier read ' + (opts.earlierAdoption !== null ? 'rows in ' + opts.earlierAdoption + ' do not cover its range' : 'has no answer the stamp can record') + ', and nothing was written; write one row per entry --release-notes --earlier lists, or pass --earlier-declined after a no, then stamp again');
       process.exit(1);
     }
+    // The copy for other agents is written before anything is recorded (issue
+    // #325, its close-out): a copy that fails half way must not leave the record
+    // saying this project is up to date, so the stamp stops here instead.
+    if (!refreshAgentsLayout(project, pluginRoot, state)) {
+      console.error('upgrade-audit: not stamping: the toolkit copy for other agents could not be written, so nothing was recorded; fix it, then run the stamp again');
+      process.exit(1);
+    }
     if (earlierAnswer.section !== null) writeAdoption(P, earlierAnswer.section);
     if (earlierAnswer.note !== null) console.error('upgrade-audit: ' + earlierAnswer.note);
     if (adoption.section !== null) {
@@ -2797,7 +2807,6 @@ function main() {
     restampRules(P, pluginRoot, toVersion);
     recordLostRowOffers(P, project, pluginRoot);
     recordRefutedKeys(project, refutedKeys);
-    refreshAgentsLayout(project, pluginRoot, state);
     return;
   }
   // A default run prints call-back receipts, which reach this script through

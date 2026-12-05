@@ -2348,6 +2348,23 @@ if (OWN('7')) {
     'status ' + s.status + ' still there: ' + left.join(', ') + ' | ' + s.stderr.slice(-400).replace(/\n/g, ' / '));
 }
 {
+  // Issue #325, its close-out: the stamp records the version only after the
+  // copy for other agents is written. With .agents a plain file the copy cannot
+  // be written, so the stamp refuses with exit 1 and records nothing: no state,
+  // no adoption section.
+  const proj = path.join(TMP, 'stamp-325c-copy-fails');
+  const stateRel = path.join(proj, '.claude', '.toolkit-state.json');
+  write(proj, '.claude/.toolkit-state.json', JSON.stringify({ version: '7.0.0', auditedVersion: '7.0.0', path: 'plugin', agents: ['codex'] }));
+  write(proj, '.agents', 'not a folder\n');
+  const before = read(stateRel);
+  const s = spawnSync('node', stampWithRows([SCRIPT, '--project', proj, '--plugin-root', PLUGIN, '--stamp']), { encoding: 'utf8' });
+  const after = read(stateRel);
+  const adoption = fs.existsSync(path.join(proj, '.claude', 'toolkit', 'adoption.md'));
+  check('325c: the stamp records nothing when the copy for other agents fails',
+    s.status === 1 && after === before && !adoption && /not stamping[^\n]*copy for other agents/.test(s.stderr),
+    'status ' + s.status + ' state changed ' + (after !== before) + ' adoption written ' + adoption + ' | ' + s.stderr.slice(-300).replace(/\n/g, ' / '));
+}
+{
   // Issue #325, its close-out: a file the last copy wrote that this layout no
   // longer carries is deleted when it is as the toolkit wrote it, and kept and
   // named when it was edited here, as setup does.
