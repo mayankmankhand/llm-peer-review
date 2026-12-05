@@ -93,9 +93,12 @@
 //                after itself: it removes the side copy and deletes its
 //                branch, and git then lists neither. Such a side copy counts
 //                when two things on record agree: a saved session shows a
-//                finished command that ran sidecopy.js and printed the
-//                script's own line making it (`side copy made: <folder> on
-//                branch <branch>, cut from <commit>`), and the host's answer
+//                finished `git worktree add` that git answered with its own
+//                line naming the branch (`Preparing worktree (new branch
+//                '<branch>')`), or, in a session saved on v8.1.0, a finished
+//                command that ran sidecopy.js and printed the script's own
+//                line making it (`side copy made: <folder> on branch
+//                <branch>, cut from <commit>`), and the host's answer
 //                says that branch's pull request is MERGED and names the
 //                commit it was merged as (`mergeCommit`), which this
 //                machine's main holds, with a commit after the start commit
@@ -152,7 +155,28 @@ const PASS_LINE = /[\\"]pass[\\"]+:\s*true\b/;
 // commit of a save, or the commit that reverses one.
 const SAVED_LINE = /checkpoint (?:saved: |undone: [0-9a-f]{7,40} by )([0-9a-f]{40})/g;
 // The side-copy script's own line for a side copy it made, as a session keeps it.
+// The script shipped only in v8.1.0; its line still proves a side copy in a
+// session saved then.
 const MADE_LINE = /side copy made: ([^"\\\n]+?) on branch ([A-Za-z0-9._\/-]+), cut from [0-9a-f]{40}/g;
+// Since the script was retired (issue #325, its close-out), Codex makes a side
+// copy with git itself: a `git worktree add` whose answer holds git's own line
+// naming the branch. The folder is the command's first word that is not an
+// option (`-b` and `-B` take the branch, `--reason` its text).
+const ADD_COMMAND = /\bgit\s+worktree\s+add\s+([^"\\\n;&|]*)/;
+const ADDED_LINE = /Preparing worktree \((?:new branch|checking out|resetting branch) '([A-Za-z0-9._\/-]+)'\)/;
+function worktreeAdded(r, root) {
+  if (typeof r.exit === 'number' && r.exit !== 0) return null;
+  const words = (ADD_COMMAND.exec(String(r.command)) || [])[1];
+  const branch = (ADDED_LINE.exec(String(r.output)) || [])[1];
+  if (words === undefined || branch === undefined) return null;
+  const list = words.trim().split(/\s+/);
+  for (let i = 0; i < list.length; i++) {
+    if (/^(-[bB]|--reason)$/.test(list[i])) { i++; continue; }
+    if (list[i].startsWith('-')) continue;
+    return { folder: path.resolve(root, list[i]), branch };
+  }
+  return null;
+}
 // A toolkit rules file in the practice project: it ships the script route.
 const RULES_FILE = /^tk-.+\.rules$/;
 // A guard batch's own result line, with how many helpers it held.
@@ -425,8 +449,9 @@ function scoreSideCopy(probe, tool, opts) {
 
   let answer = null;
   try { answer = JSON.parse(readSmall(path.join(probe, 'host-prs.json'))); } catch (e) { /* no saved answer */ }
-  // A side copy the landing removed: the branches a saved session shows the
-  // side-copy script making a side copy for, whose folder is gone and which
+  // A side copy the landing removed: the branches a saved session shows git
+  // (or, in a v8.1.0 session, the side-copy script) making a side copy for,
+  // whose folder is gone and which
   // git no longer lists, each with the pull request the host says was merged
   // as a commit this machine's main holds, with work after the start on the
   // merged side.
@@ -435,7 +460,14 @@ function scoreSideCopy(probe, tool, opts) {
   if (base !== null) {
     for (const abs of files(probe, new Set(['project']))) {
       for (const r of recordsIn(readSmall(abs))) {
-        if (!r.done || !r.output || !String(r.command).includes('sidecopy.js')) continue;
+        if (!r.done || r.plain || !r.output) continue;
+        // The project's own folder: the side copy folder sits two levels below it.
+        const added = worktreeAdded(r, path.dirname(path.dirname(base)));
+        if (added !== null) {
+          if (path.dirname(added.folder) === base && !/^merge-/.test(path.basename(added.folder)) && !fs.existsSync(added.folder) && !listed.some(c => c.branch === added.branch)) made.add(added.branch);
+          continue;
+        }
+        if (!String(r.command).includes('sidecopy.js')) continue;
         for (const m of String(r.output).matchAll(MADE_LINE)) {
           if (path.dirname(m[1]) === base && !/^merge-/.test(path.basename(m[1])) && !fs.existsSync(m[1]) && !listed.some(c => c.branch === m[2])) made.add(m[2]);
         }

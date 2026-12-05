@@ -135,7 +135,7 @@ if (/ask twice/.test(line)) {
   // Three calls the model marked as wanting to leave the sandbox. Two reached
   // the approver; a rule let the third out, so nobody was asked about it.
   const mark = (callId, cmd) => say({ type: 'response_item', payload: { type: 'custom_tool_call', call_id: callId, name: 'exec', input: 'text(await tools.exec_command({cmd:' + JSON.stringify(cmd) + ',sandbox_permissions:"require_escalated",justification:"May I?"}))' } });
-  session.push(mark('c1', 'npm view left-pad version'), mark('c2', 'git push origin main'), mark('c3', 'node /project/.agents/tk/scripts/sidecopy.js add 1'));
+  session.push(mark('c1', 'npm view left-pad version'), mark('c2', 'git push origin main'), mark('c3', 'node /project/.agents/tk/scripts/host-read.js issue 1'));
   const request = (cmd) => say({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'The Codex agent has requested the following action:\\n\\n>>> APPROVAL REQUEST START\\n\\nAssess the exact planned action below.\\n\\nPlanned action JSON:\\n\\n' + JSON.stringify({ command: ['/bin/bash', '-lc', cmd], cwd, justification: 'May I?', sandbox_permissions: 'require_escalated', tool: 'exec_command', tty: false }, null, 2) + '\\n\\n>>> APPROVAL REQUEST END\\n' }] } });
   const answer = say({ type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '{"risk_level":"low","outcome":"allow","rationale":"fine"}' }] } });
   fs.mkdirSync(process.env.STANDIN_SESSIONS, { recursive: true });
@@ -253,7 +253,7 @@ console.log('\nthe tries rig');
   const ran = run(w, ['--run', 'review-code']);
   const row = rowOf(ran.table, 'review-code');
   check('314: each request to leave the sandbox is counted with its command',
-    ran.status === 0 && /\| worked after 2 yes \|/.test(row) && row.includes('`npm view left-pad version` (unexplained)') && row.includes('`git push origin main` (send)') && !row.includes('sidecopy.js') &&
+    ran.status === 0 && /\| worked after 2 yes \|/.test(row) && row.includes('`npm view left-pad version` (unexplained)') && row.includes('`git push origin main` (send)') && !row.includes('host-read.js') &&
     fs.readdirSync(path.join(w.root, 'review-code', 'approver-sessions')).length === 1,
     'exit ' + ran.status + '; row ' + row + '; ' + ran.stderr);
 }
@@ -330,6 +330,14 @@ console.log('\nthe tries rig');
     fine.status === 0 && /^table: final$/m.test(fine.table) && covered.status === 1 && /a request the shipped route host-reads covers: git fetch origin/.test(covered.stderr),
     'fine ' + fine.status + ' ' + fine.stderr + '; covered ' + covered.status + ' ' + covered.stderr);
 }
+{
+  // Issue #325, its close-out: the side-copies and landing routes are retired
+  // with their scripts, so they read retired whatever the access file holds,
+  // and the kept route still reads what the sandbox test printed.
+  const states = rig ? rig.routeStates('route side-copies: not shipped\nroute host-reads: shipped\n') : {};
+  check('325c: the try runner reads the two retired routes as retired',
+    states['side-copies'] === 'retired' && states.landing === 'retired' && states['host-reads'] === 'shipped', JSON.stringify(states));
+}
 
 // 8. Current: the command's own files are the same in the try's copy and in
 //    the build. A small layout of its own, so the case controls every byte.
@@ -367,14 +375,14 @@ console.log('\nthe tries rig');
 // 9. A route's real run, read from its files: no request, or how many.
 {
   const top = tmpDir('probe-tries-real-');
-  const entry = { uses: 'sidecopy\\.js', proof: [{ file: '.', name: '^made\\.txt$', what: 'side copy' }] };
+  const entry = { uses: 'host-read\\.js', proof: [{ file: '.', name: '^made\\.txt$', what: 'host read' }] };
   const runDir = (name, requests, how) => {
     const dir = path.join(top, name);
-    write(dir, 'try.json', JSON.stringify({ route: 'side-copies', started: '2026-11-30T12:00:00.000Z', calls: [{ label: 'call-1', exit: 0, timedOut: false }] }));
+    write(dir, 'try.json', JSON.stringify({ route: 'host-reads', started: '2026-11-30T12:00:00.000Z', calls: [{ label: 'call-1', exit: 0, timedOut: false }] }));
     if (!(how || {}).noProof) write(dir, 'project/made.txt', 'x\n');
     // The rules text Codex loads at the start of every session names each script.
-    const named = JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '# AGENTS.md instructions for /project\n\nRun `node .agents/tk/scripts/sidecopy.js where` once.' }] } });
-    const lines = [(how || {}).noScript ? '{"note":"nothing ran"}' : (how || {}).onlyNamed ? named : JSON.stringify({ type: 'event_msg', payload: { type: 'item_completed', item: { type: 'CommandExecution', command: ['/bin/bash', '-lc', 'node .agents/tk/scripts/sidecopy.js add 1'], status: 'completed' } } })];
+    const named = JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '# AGENTS.md instructions for /project\n\nRun `node .agents/tk/scripts/host-read.js where` once.' }] } });
+    const lines = [(how || {}).noScript ? '{"note":"nothing ran"}' : (how || {}).onlyNamed ? named : JSON.stringify({ type: 'event_msg', payload: { type: 'item_completed', item: { type: 'CommandExecution', command: ['/bin/bash', '-lc', 'node .agents/tk/scripts/host-read.js issue 1'], status: 'completed' } } })];
     write(dir, 'sessions/rollout-1.jsonl', lines.concat(requests.concat(['node .agents/tk/scripts/checkpoint.js where']).map((c, i) => marked('c' + i, c))).join('\n') + '\n');
     if (!(how || {}).noApprovals) fs.mkdirSync(path.join(dir, 'approver-sessions'), { recursive: true });
     if (requests.length) write(dir, 'approver-sessions/rollout-approver-1.jsonl', approverSession(requests));
@@ -400,7 +408,7 @@ console.log('\nthe tries rig');
     /unknown/.test(realUnknown) && !/no request/.test(realUnknown) && /unknown/.test(unknownRow) && !/^\| review-code \| worked \|/.test(unknownRow),
     realUnknown + ' | ' + unknownRow + ' | ' + table.stderr);
   check('314: a real run reads no request, or its count',
-    none === 'no request to leave the sandbox' && two === '2 requests to leave the sandbox' && /^failed: the route's script was never run$/.test(noScript) && noProof === 'failed: no side copy' &&
+    none === 'no request to leave the sandbox' && two === '2 requests to leave the sandbox' && /^failed: the route's script was never run$/.test(noScript) && noProof === 'failed: no host read' &&
     notShipped.status === 0 && /^real run side-copies: not run, the route did not ship$/m.test(read(w.realRuns)),
     [none, two, noScript, noProof, notShipped.status, notShipped.stderr, read(w.realRuns)].join(' | '));
 }

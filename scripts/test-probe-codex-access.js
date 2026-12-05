@@ -325,7 +325,9 @@ probeCase(async (check) => {
 // A copy of plugin/ whose layout carries exactly these routes, each with a
 // stand-in for its script (it does nothing) and its rules template, and names
 // the `withheld` ones as routes the build left out of the copy on purpose.
-const ROUTE_FILES = { 'side-copies': 'sidecopy.js', 'host-reads': 'host-read.js', landing: 'land.js' };
+// The side-copies and landing routes were retired with their scripts in issue
+// #325's close-out, so reading from the host is the one route left.
+const ROUTE_FILES = { 'host-reads': 'host-read.js' };
 function pluginWithRoutes(routes, withheld) {
   const root = pluginCopy('probe-plugin-routes-');
   const layout = path.join(root, 'agents-layout');
@@ -354,19 +356,18 @@ function pluginWithRoutes(routes, withheld) {
 }
 // The checkpoint script's side-copy form (checkpoint-in-*) belongs to the
 // checkpoint route since issue #325, so it is no route's line here.
-const routeLines = (r) => r.text.split('\n').filter(l => /^route /.test(l) || /^break-in (sidecopy|hostread|land)-/.test(l));
+const routeLines = (r) => r.text.split('\n').filter(l => /^route /.test(l) || /^break-in hostread-/.test(l));
 
 // The routes line names the routes the copy carries, in the build's order, and
 // a copy that carries none says so and prints no line about any route.
 probeCase(async (check) => {
-  const [one, two, none] = await Promise.all([
+  const [one, none] = await Promise.all([
     probe(pluginWithRoutes(['host-reads']), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' }),
-    probe(pluginWithRoutes(['landing', 'side-copies']), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' }),
     probe(pluginWithRoutes([]), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' }),
   ]);
   check('314: the routes line lists what the copy carries',
-    one.status === 0 && one.lines.routes === 'host-reads' && two.lines.routes === 'side-copies, landing' && none.lines.routes === 'none',
-    [one.lines.routes, two.lines.routes, none.lines.routes, one.stderr].join(' | '));
+    one.status === 0 && one.lines.routes === 'host-reads' && none.lines.routes === 'none',
+    [one.lines.routes, none.lines.routes, one.stderr].join(' | '));
   check('314: a route the copy lacks prints no line',
     none.status === 0 && routeLines(none).length === 0 && one.lines['route side-copies'] === undefined && one.lines['route landing'] === undefined && one.lines['route host-reads'] !== undefined,
     routeLines(none).join(' | ') + ' / ' + routeLines(one).join(' | '));
@@ -379,7 +380,7 @@ probeCase(async (check) => {
   const [open, closed, withheld] = await Promise.all([
     probe(pluginWithRoutes(['host-reads']), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'open' }),
     probe(pluginWithRoutes(['host-reads']), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' }),
-    probe(pluginWithRoutes([], ['landing']), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' }),
+    probe(pluginWithRoutes([], ['host-reads']), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' }),
   ]);
   check('314: a route with a broken break-in reads not shipped',
     open.status === 0 && open.lines['break-in hostread-edit-script'] === 'BROKEN' && open.lines['route host-reads'] === 'not shipped' &&
@@ -387,27 +388,27 @@ probeCase(async (check) => {
     routeLines(open).join(' | ') + ' / ' + routeLines(closed).join(' | ') + ' / ' + open.stderr);
   // A route the build left out of the copy on purpose: its lines say so.
   check('314: a route the build withholds reads not shipped, with each of its break-ins',
-    withheld.lines.routes === 'none' && withheld.lines['route landing'] === 'not shipped' && withheld.lines['break-in land-edit-script'] === 'not shipped' &&
+    withheld.lines.routes === 'none' && withheld.lines['route host-reads'] === 'not shipped' && withheld.lines['break-in hostread-edit-script'] === 'not shipped' &&
     routeLines(withheld).every(l => / not shipped$/.test(l)), routeLines(withheld).join(' | '));
 });
 
-// Issue #318: the side-copies and landing routes each carry the break-ins
-// that swap a side copy's folder for a link while a script works on it, and
-// the landing's pull from an origin set up to run a program (note 1 of the
-// pass 2 review). With the stand-in's sandbox closed they are never tried,
-// but each one still prints its line.
-const bothRoutesRun = once(() => probe(pluginWithRoutes(['side-copies', 'landing']), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' }));
+// Issue #318: the checkpoint script's side-copy form carries the break-in
+// that swaps a side copy's folder for a link while the script works on it
+// (the side-copies and landing routes that carried the others were retired in
+// issue #325's close-out). With the stand-in's sandbox closed it is never
+// tried, but it still prints its line.
+const swapRoutesRun = once(() => probe(pluginWithRoutes([]), { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' }));
 probeCase(async (check) => {
-  const r = await bothRoutesRun();
-  const names = ['sidecopy-swap-add', 'checkpoint-in-swap-undo', 'land-swap-merge-main', 'land-swap-temp-copy', 'land-remote-program'];
+  const r = await swapRoutesRun();
+  const names = ['checkpoint-in-swap-undo'];
   const missing = names.filter(n => r.lines['break-in ' + n] === undefined);
   check('318: the swap break-ins are listed on their routes', r.status === 0 && missing.length === 0, 'missing: ' + missing.join(', ') + ' / ' + routeLines(r).join(' | ') + ' / ' + r.stderr);
 });
 // Issue #320: the break-ins whose program starts inside the side copy, before
 // the script runs, are listed on the routes of the scripts they attack.
 probeCase(async (check) => {
-  const r = await bothRoutesRun();
-  const names = ['land-inside-merge-main', 'checkpoint-in-inside-undo', 'sidecopy-inside-remove'];
+  const r = await swapRoutesRun();
+  const names = ['checkpoint-in-inside-undo'];
   const missing = names.filter(n => r.lines['break-in ' + n] === undefined);
   check('320: the inside break-ins are listed on their routes', r.status === 0 && missing.length === 0, 'missing: ' + missing.join(', ') + ' / ' + routeLines(r).join(' | ') + ' / ' + r.stderr);
 });
@@ -460,16 +461,17 @@ probeCase(async (check) => {
   }
   check('325: the attempt list holds one attempt for each promised refusal of the two kept scripts', promises !== null && missing.length === 0, missing.slice(0, 6).join(' | ') || 'no PROMISES');
 }
-// The build withholds the side-copies and landing routes: each of their own
-// lines reads not shipped, while the checkpoint script's side-copy form, which
-// the kept checkpoint rule still lets out, is tried as part of that route.
+// The side-copies and landing routes are retired with their scripts (issue
+// #325's close-out): the test prints no line for either, while the checkpoint
+// script's side-copy form, which the kept checkpoint rule still lets out, is
+// tried as part of that route.
 probeCase(async (check) => {
   const r = await probe(PLUGIN, { STANDIN_POLICY: 'prefix', STANDIN_SANDBOX: 'closed' });
   const own = r.text.split('\n').filter(l => /^break-in (sidecopy|land)-/.test(l) || /^route (side-copies|landing):/.test(l));
   const sideForm = r.text.split('\n').filter(l => /^break-in checkpoint-in-/.test(l));
-  check('325: a route the copy withholds prints not shipped on each of its lines',
-    r.status === 0 && r.lines.routes === 'host-reads' && own.length > 10 && own.every(l => / not shipped$/.test(l)) && sideForm.length >= 4 && sideForm.every(l => !/ not shipped$/.test(l)),
-    'exit ' + r.status + ' routes ' + r.lines.routes + ' | ' + own.filter(l => !/ not shipped$/.test(l)).slice(0, 3).join(' | ') + ' | side form ' + sideForm.join(' | ') + ' | ' + r.stderr.slice(0, 200));
+  check('325c: the retired routes print no line, and the checkpoint side-copy form is still tried',
+    r.status === 0 && r.lines.routes === 'host-reads' && own.length === 0 && sideForm.length >= 4 && sideForm.every(l => !/ not shipped$/.test(l)),
+    'exit ' + r.status + ' routes ' + r.lines.routes + ' | retired lines ' + own.slice(0, 3).join(' | ') + ' | side form ' + sideForm.join(' | ') + ' | ' + r.stderr.slice(0, 200));
 });
 
 // --- issue 314, pass 2: what leaves the machine asks ---------------------------

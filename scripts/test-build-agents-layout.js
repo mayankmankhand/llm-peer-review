@@ -233,7 +233,7 @@ const agentNames = fs.readdirSync(path.join(SRC, 'agents')).filter(n => n.endsWi
 {
   // A route that ships (issue #314, pass 2) adds its own script, and the first
   // one the module the routes' scripts share; the manifest says which ship.
-  const ROUTE_SCRIPTS = { 'side-copies': 'sidecopy.js', 'host-reads': 'host-read.js', landing: 'land.js' };
+  const ROUTE_SCRIPTS = { 'host-reads': 'host-read.js' };
   let routes = {};
   try { routes = JSON.parse(L('tk/manifest.json')).routes || {}; } catch (e) { routes = {}; }
   const carried = Object.keys(ROUTE_SCRIPTS).filter(r => routes[r] === 'carried').map(r => ROUTE_SCRIPTS[r]);
@@ -676,30 +676,18 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   check('314: the rules block covers every page', pages.endsWith(PAGES_ENDS), why(pages.slice(-200)));
 }
 
-// Issue #314, pass 2: the route for side copies. When it ships, the copy carries
-// its script, the module the routes' scripts share and its rules template, and
-// the rules block says how to use it, right after the checkpoint bullet. When
-// the sandbox test broke it, none of that is in the copy, the manifest names
-// the route withheld, and the block says Codex asks.
+// Issue #314, pass 2, and #325: the route for side copies, withheld in v8.1.1
+// and retired with its script in #325's close-out. The copy carries neither
+// the script nor its rules template, the manifest names no such route, and
+// the block, right after the checkpoint bullet, says Codex asks.
 {
   const t = L('AGENTS.md');
   let m = null;
   try { m = JSON.parse(L('tk/manifest.json')); } catch (e) { /* reported below */ }
   const rulesRel = 'codex/rules/tk-side-copies.rules';
-  const state = m && m.routes ? m.routes['side-copies'] : undefined;
-  const entry = m && m.files ? m.files[rulesRel] : null;
   const after = t.indexOf('- **Saving a checkpoint.**') !== -1 && t.indexOf('- **Side copies.**') > t.indexOf('- **Saving a checkpoint.**') && t.indexOf('- **Side copies.**') < t.indexOf('- **Local servers.**');
-  const parts = state === 'carried' ? {
-    scripts: has('tk/scripts/sidecopy.js') && has('tk/scripts/outside-git.js'),
-    rules: has(rulesRel) && L(rulesRel).includes('\nprefix_rule(\n    pattern = [{{node}}, {{plugin:sidecopy.js}}, "--project", {{project}}],\n    decision = "allow",\n'),
-    place: !!entry && entry.path === '.codex/rules/tk-side-copies.rules' && entry.tool === 'codex' && entry.local === true && entry.template === true,
-    after,
-    block: t.includes('- **Side copies.** Work in a side copy from a Codex session opened in the project\'s main folder. Git\'s folder is locked for side copies too. Run `node .agents/tk/scripts/sidecopy.js where` once: it prints the command that makes, renames or removes a side copy.')
-      && t.includes('`add <n>` makes `.claude/worktrees/worktree-<n>` on a new branch and records where it was cut, `rename <n> <branch>` renames its branch, `remove <name>` removes one that holds no unsaved work.')
-      && t.includes('Save a checkpoint inside a side copy with the checkpoint command and `--in <the side copy\'s folder>` before `save`.')
-      && t.includes('When a script refuses, it says why: ask the user, and never look for another way to write git\'s folder.'),
-  } : {
-    withheld: state === 'withheld',
+  const parts = {
+    noRoute: !!m && !(m.routes && 'side-copies' in m.routes),
     noScript: !has('tk/scripts/sidecopy.js') && !has(rulesRel),
     after,
     // Issue #325, the owner's wording 1.
@@ -741,29 +729,20 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   check('314: the rules block says how to read from the host', Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
 }
 
-// Issue #314, pass 2: the route for the local part of a landing. When it
-// ships, the copy carries its script and its rules template, and the rules
-// block says how to use it, right after the host-reads bullet. When the
-// sandbox test broke it, none of that is in the copy, the manifest names the
-// route withheld, and the block says Codex asks at every step.
+// Issue #314, pass 2, and #325: the route for the local part of a landing,
+// withheld in v8.1.1 and retired with its script in #325's close-out. The copy
+// carries neither the script nor its rules template, the manifest names no
+// such route, and the block, right after the host-reads bullet, says Codex
+// asks at every step.
 {
   const t = L('AGENTS.md');
   let m = null;
   try { m = JSON.parse(L('tk/manifest.json')); } catch (e) { /* reported below */ }
   const rulesRel = 'codex/rules/tk-landing.rules';
-  const state = m && m.routes ? m.routes.landing : undefined;
-  const entry = m && m.files ? m.files[rulesRel] : null;
   const at = t.indexOf('- **Landing.**');
   const after = at !== -1 && at > t.indexOf('- **Reading from the host.**') && t.indexOf('- **Reading from the host.**') !== -1 && at < t.indexOf('- **Local servers.**');
-  const parts = state === 'carried' ? {
-    scripts: has('tk/scripts/land.js') && has('tk/scripts/outside-git.js') && has('tk/scripts/merge-check.js'),
-    rules: has(rulesRel) && L(rulesRel).includes('\nprefix_rule(\n    pattern = [{{node}}, {{plugin:land.js}}, "--project", {{project}}],\n    decision = "allow",\n'),
-    place: !!entry && entry.path === '.codex/rules/tk-landing.rules' && entry.tool === 'codex' && entry.local === true && entry.template === true,
-    after,
-    block: t.includes('- **Landing.** Where the landing skill merges, takes one side of a file, finishes a merge, makes or removes a temporary side copy, removes a branch, pulls, or records the cut point, the landing style or the landing mark, run `node .agents/tk/scripts/land.js where` once and type the command it prints, on a line of its own, with the action its `help` lists for that step.')
-      && t.includes('It works only in this repository and its own side copies, and refuses a merge that would run a hook, a filter or a merge driver. The push and the merge on the host still ask. This is for Codex only.'),
-  } : {
-    withheld: state === 'withheld',
+  const parts = {
+    noRoute: !!m && !(m.routes && 'landing' in m.routes),
     noScript: !has('tk/scripts/land.js') && !has(rulesRel),
     after,
     // Issue #325, the owner's wording 2.
@@ -772,9 +751,10 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   check('314: the rules block says how to land', Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
 }
 
-// Issue #325: landing and side copies in Codex ask again. The build's switch
-// (`ships` in ROUTES) is off for both, so the copy carries neither script nor
-// rules template for them and the manifest names each withheld, while
+// Issue #325: landing and side copies in Codex ask again. Their routes were
+// withheld in v8.1.1 and retired with their scripts in the close-out, so the
+// build knows only the host-reads route: the copy carries neither script nor
+// rules template for the other two and the manifest names neither, while
 // reading from the host still ships with the module the routes' scripts share,
 // which the checkpoint script's side-copy form loads too.
 {
@@ -783,8 +763,8 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   const routes = (m && m.routes) || {};
   const files = Object.keys((m && m.files) || {});
   const parts = {
-    switchOff: layoutLib.ROUTES.filter(r => !r.ships).map(r => r.name).sort().join(',') === 'landing,side-copies',
-    withheld: routes['side-copies'] === 'withheld' && routes.landing === 'withheld',
+    onlyHostReads: layoutLib.ROUTES.map(r => r.name).join(',') === 'host-reads',
+    unnamed: !('side-copies' in routes) && !('landing' in routes),
     hostReadsKept: routes['host-reads'] === 'carried' && has('tk/scripts/host-read.js') && has('tk/scripts/outside-git.js') && has('codex/rules/tk-host-reads.rules'),
     noScripts: !has('tk/scripts/sidecopy.js') && !has('tk/scripts/land.js'),
     noRules: !has('codex/rules/tk-side-copies.rules') && !has('codex/rules/tk-landing.rules'),

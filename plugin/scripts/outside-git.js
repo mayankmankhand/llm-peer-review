@@ -2,9 +2,9 @@
 // outside-git.js - what the scripts that run outside Codex's sandbox share
 // (issue #314, pass 2). Not a command: it is loaded by the checkpoint script
 // and the host-read script, which a Codex rules file lets out of the sandbox
-// by the plugin's own copy and the project's folder (issue #325), and by the
-// side-copy and landing scripts, whose routes issue #325 withholds. This file
-// is named by no rule, so starting it by itself leaves nothing.
+// by the plugin's own copy and the project's folder (issue #325). The side-copy
+// and landing scripts that also loaded it were retired in #325's close-out.
+// This file is named by no rule, so starting it by itself leaves nothing.
 //
 // Everything here serves one promise the callers make: an agent inside the
 // sandbox chooses their arguments and can write every file in the working
@@ -42,7 +42,7 @@ const { childEnv, findProgram, inside, realOrNull, staleNodeLine } = require('./
 const COPY_PARTS = ['.agents', 'tk', 'scripts'];
 const BUILT_IN = { filter: ['unspecified', 'unset'], merge: ['unspecified', 'set', 'unset', 'text', 'binary', 'union'] };
 
-// The kit for one calling script: `script` is its file name (sidecopy.js), for
+// The kit for one calling script: `script` is its file name (host-read.js), for
 // its messages, and `filename` its own __filename. `proj`, when given, is the
 // project the caller found with the checkpoint script's projectOf (issue
 // #325): the plugin's copy of a script acts on the folder named after

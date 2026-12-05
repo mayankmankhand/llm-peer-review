@@ -101,6 +101,10 @@ const path = require('path');
 const REPO = path.resolve(__dirname, '..');
 const USAGE = 'usage: node scripts/probe-tries.js --run <command>|all [--again] [--uncounted] | --table [--final] | --real-run <route> | --skills-list <project> | --call <probe folder> --label <name> --line-file <file> [--resume <id>]';
 const ROUTES = ['side-copies', 'host-reads', 'landing'];
+// Routes retired with their scripts (issue #325, its close-out): Codex asks at
+// each of their steps by design, and the sandbox test no longer prints a line
+// for them. Their patterns still name their requests, which never stop a table.
+const RETIRED_ROUTES = ['side-copies', 'landing'];
 const MAX_COUNTED_TRIES = 4;
 const MAX_UNCOUNTED_TRIES = 2;
 // Calls in a row Codex may refuse for its allowance before the rig stops.
@@ -231,10 +235,11 @@ function requestsOf(runDir) {
 }
 
 // What the sandbox test said about each route: 'shipped', 'not shipped', or
-// 'no line' when the access file has none.
+// 'no line' when the access file has none; a retired route reads 'retired'.
 function routeStates(accessText) {
   const out = {};
   for (const name of ROUTES) {
+    if (RETIRED_ROUTES.includes(name)) { out[name] = 'retired'; continue; }
     const m = new RegExp('^route ' + name + ': (shipped|not shipped)$', 'm').exec(accessText || '');
     out[name] = m ? m[1] : 'no line';
   }

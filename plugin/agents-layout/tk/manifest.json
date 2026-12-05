@@ -680,7 +680,7 @@
     "tk/scripts/outside-git.js": {
       "path": ".agents/tk/scripts/outside-git.js",
       "tool": "all",
-      "sha256": "d7ddf53fc19c303b9aff25cef8115f7dcd033f5a0360d8924a0e58e5b67f2d68"
+      "sha256": "bf7b90eaf8bebf086c77d345dd691dad1bc4a6e36309c2947768b49a327114f2"
     },
     "tk/scripts/package-lock.json": {
       "path": ".agents/tk/scripts/package-lock.json",
@@ -919,8 +919,6 @@
     }
   },
   "routes": {
-    "side-copies": "withheld",
-    "host-reads": "carried",
-    "landing": "withheld"
+    "host-reads": "carried"
   }
 }

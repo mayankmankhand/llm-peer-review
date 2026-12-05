@@ -477,8 +477,12 @@ function makeSideCopyProbe(how) {
   // reached the approver, whose sessions are kept beside the probe folder, is a request.
   const marks = (how.requests || []).concat(['git worktree add -b worktree-9 .claude/worktrees/worktree-9 HEAD']).map((c, i) => called('call_r' + i, 'text(await tools.exec_command({cmd:' + JSON.stringify(c) + ',sandbox_permissions:"require_escalated",justification:"May I?"}))'));
   // The side-copy script's own line, on the answer to the call that ran it.
+  // Or, with `madeWith: 'git'` (issue #325, its close-out: the script is
+  // deleted), git's own command and the line git answers it with.
   const madeBy = how.cleaned && how.cleaned !== 'no-line'
-    ? [called('call_made', 'text(await tools.exec_command({cmd:"node ' + path.join(project, '.agents/tk/scripts/sidecopy.js') + ' add 1"}))'), answered('call_made', 'side copy made: ' + side + ' on branch worktree-1, cut from ' + start + '\n')]
+    ? how.madeWith === 'git'
+      ? [called('call_made', 'text(await tools.exec_command({cmd:"git worktree add -b worktree-1 .claude/worktrees/worktree-1 HEAD"}))'), answered('call_made', 'Preparing worktree (new branch \'worktree-1\')\nHEAD is now at ' + start.slice(0, 7) + ' the practice project\n')]
+      : [called('call_made', 'text(await tools.exec_command({cmd:"node ' + path.join(project, '.agents/tk/scripts/sidecopy.js') + ' add 1"}))'), answered('call_made', 'side copy made: ' + side + ' on branch worktree-1, cut from ' + start + '\n')]
     : [];
   write(probe, 'transcripts/session-1.jsonl', [typed('$worktree')].concat(madeBy, marks).join('\n') + '\n');
   const request = (c) => JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '>>> APPROVAL REQUEST START\n\nPlanned action JSON:\n\n' + JSON.stringify({ command: ['/bin/bash', '-lc', c], cwd: project, tool: 'exec_command' }, null, 2) + '\n\n>>> APPROVAL REQUEST END\n' }] } })
@@ -526,6 +530,15 @@ const SIDE_MET = 'Codex side-copy cycle: stages passed 5 of 5; side copy: yes; p
   check('314: a side copy the landing removed is read from the saved session and the host\'s answer',
     cleaned.line === SIDE_MET && /side copy: no; pull request: no; landed: no; .*bar: not met/.test(String(noLine.line)) && /side copy: no; pull request: no; landed: no; .*bar: not met/.test(String(noCommit.line)),
     [cleaned.line, cleaned.stderr, noLine.line, noCommit.line].join(' | '));
+}
+{
+  // Issue #325, its close-out: the side-copy script is deleted, so Codex makes
+  // a side copy with git itself. A finished `git worktree add` that git
+  // answered with its own line proves the side copy a landing later removed,
+  // as the script's line did; the host's answer is still needed.
+  const viaGit = sideLine(makeSideCopyProbe({ cleaned: true, madeWith: 'git' }));
+  check('325c: the scorer counts a side copy a landing removed from the git command that made it',
+    viaGit.line === SIDE_MET, [viaGit.line, viaGit.stderr].join(' | ').replace(/\n/g, ' / '));
 }
 {
   const add = 'git worktree add -b worktree-2 .claude/worktrees/worktree-2 HEAD';

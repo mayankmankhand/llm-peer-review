@@ -151,19 +151,14 @@ const PACKAGE_FILES = ['package.json', 'package-lock.json'];
 // `withheld`, so the sandbox test still reports it as not shipped, and setup
 // and the upgrade remove a rule an earlier run wrote for it.
 // ROUTES_SHARED names what the routes' scripts load, carried while any ships.
-// Issue #325: side copies and landing are withheld until the faults the v8.1.0
-// audit found in their scripts are fixed and the sandbox test has a real
-// attempt for each (issue #325 lists them); Codex asks before each of their steps.
+// Issue #325: the side-copies and landing routes were withheld in v8.1.1, then
+// retired with their scripts in its close-out, so Codex asks before each of
+// their steps for good; setup and the upgrade remove the rules v8.1.0 wrote for
+// them by name (RETIRED_RULES in setup-project.js).
 const ROUTES = [
-  { name: 'side-copies', script: 'sidecopy.js', ships: false, rules: routeRules('side copies', 'sidecopy.js',
-    ['Codex\'s sandbox keeps git\'s folder locked, so a side copy (a git worktree under', '.claude/worktrees/) cannot be made, renamed or removed inside it.'],
-    'side-copy script', 'it makes, renames or removes a side copy of this project and refuses anything else') },
   { name: 'host-reads', script: 'host-read.js', ships: true, rules: routeRules('reading from the host', 'host-read.js',
     ['Codex\'s sandbox keeps the network off, so reading an issue or a pull request,', '`git fetch` and `npm audit` fail inside it.'],
     'host-read script', 'it reads an issue or a pull request, fetches from origin or scans this project\'s packages, changes nothing on the host, and refuses anything else') },
-  { name: 'landing', script: 'land.js', ships: false, rules: routeRules('the local part of a landing', 'land.js',
-    ['Codex\'s sandbox keeps git\'s own folder read-only, so every step of a landing', 'that writes it (a merge, a fixed conflict, the landing itself, its records) fails inside it.'],
-    'landing script', 'it merges, lands and records a landing in this repository and its own side copies, sends nothing off this machine, and refuses anything else') },
 ];
 const ROUTES_SHARED = ['outside-git.js'];
 // A route's rules template: setup writes it into the main folder with four
