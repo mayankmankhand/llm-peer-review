@@ -2,6 +2,30 @@
 
 <!-- The "What's new since v4.3.3" rollup lives at the BOTTOM of this file. When cutting a release, add the new "## vX.Y.Z" section right below this comment and extend that rollup paragraph with one sentence for the new version. -->
 
+## Unreleased
+
+**This release closes issue #325.** Codex keeps asking for your yes at side copy and landing steps, now by design, and the two scripts that once let those steps past Codex's sandbox are deleted. Five smaller holes that reach Claude Code users too are fixed. What else the v8.1.0 audit parked moves to one new low-priority issue.
+
+### Changed
+
+- **Codex asks at side copy and landing steps for good.** v8.1.1 stopped shipping the two scripts behind those steps after an audit found a way out of the sandbox and four ways to lose work; they are now deleted from the toolkit. `$worktree` and `$merge` ask a few times each, as they have since v8.1.1.
+- **Setup and the upgrade delete leftovers of an older copy for other agents.** A file an earlier copy for Codex, Antigravity or Gemini CLI wrote, which the current copy no longer has, is deleted when it is unchanged; one you edited is kept and named in the report. This removes the `land.js` and `sidecopy.js` copies v8.1.0 left in `.agents/tk/scripts/`, and the two rules v8.1.0 wrote for them keep being removed.
+
+### Fixed
+
+- **The debate and media helpers send only your project's files and the temp folder's.** `/tk:ask-gpt`, `/tk:ask-gemini` and the design workflow's media helper refuse a file outside the project or the temp folder, and any secret file such as `.env.local` or `.env.production`, before any key is used.
+- **A key file that came with a cloned project is no longer used.** A project `.env.local` that git tracks is skipped with a warning, and your machine's own `~/.claude/plugins/.env.local` applies. An untracked `.env.local` in the project still wins, as before.
+- **The upgrade no longer records itself as done when the copy for other agents fails.** The copy is written before anything is recorded; when it fails, the upgrade's stamp stops and records nothing, so the next upgrade tries again.
+- **A check that runs too long stops every program it started.** Before, only the check's shell was stopped, and the rest of a pipeline ran on in the background.
+- **Two different findings about one file are no longer merged into one.** Findings whose keys come from the first eight words of their claims merge only when they point at the same lines (within ten); a key a reviewer wrote merges as before. Replayed on 132 saved reviews, no merge changed.
+
+### Upgrade steps
+
+1. Update the plugin, then run `/tk:upgrade` in each project.
+2. In a project set up for Codex, the upgrade deletes the unchanged `land.js` and `sidecopy.js` from `.agents/tk/scripts/`. Commit the deletions with the upgrade's other changes.
+
+Review quality may move, because the findings log and the checks runner changed; the release's two practice runs on the practice project measure it. The practice project's answer key now also credits a correct finding that names a GHSA advisory, so the v8.1.2 run that scored 6 of 9 counts 7.
+
 ## v8.1.2 - The Older Checks, Closed (2026-12-04)
 
 **This patch closes the holes the v8.1.0 audit found in parts of the toolkit that are older than Codex (#325).** A check a reviewer writes could be shaped to run a program, read another file or print a secret. A push to a remote whose address had changed skipped the secret scan. The checks between stages let some unfinished work through, the page maker could put any image on the machine into a page, and a known package flaw could be dropped without you seeing it. Each fix came with a test that failed before it.

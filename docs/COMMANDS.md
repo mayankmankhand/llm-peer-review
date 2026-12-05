@@ -164,6 +164,8 @@ Run an automated debate between Claude and ChatGPT (or Gemini) about your code o
 
 Each debate typically costs $0.01-$0.10 in API credits, depending on context size, and needs an OpenAI and/or Gemini API key with credits: [API-KEYS.md](../API-KEYS.md) walks through the setup.
 
+**What it sends.** The debate sends the context and debate files the command writes to the temp folder. A file outside the project or the temp folder is refused, and so is a secret file such as `.env.local`, before any key is used.
+
 **Choosing what to review:**
 
 <img src="images/ask-gpt-prompt.png" alt="ask-gpt prompt showing review options" width="700">

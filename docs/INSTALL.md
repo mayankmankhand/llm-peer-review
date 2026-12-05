@@ -29,7 +29,7 @@ Open your project in Claude Code and run `/tk:setup`. Run it in the project's ma
 
 ### Optional: API keys and Chromium
 
-- `/tk:ask-gpt`, `/tk:ask-gemini`, and the design workflow's media helper look for each key in a real environment variable first, then in the project's own `.env.local` (from the folder the command runs in up to the git root), then in `~/.claude/plugins/.env.local` (one file shared by every project on the machine). Only the toolkit's own key and model variables are read from those files. [API-KEYS.md](../API-KEYS.md) walks through it.
+- `/tk:ask-gpt`, `/tk:ask-gemini`, and the design workflow's media helper look for each key in a real environment variable first, then in the project's own `.env.local` (from the folder the command runs in up to the git root), then in `~/.claude/plugins/.env.local` (one file shared by every project on the machine). Only the toolkit's own key and model variables are read from those files. A project `.env.local` that git tracks is skipped, with a warning, because it came with the project rather than from you. The three helpers send only files inside the project or the temp folder, and never a secret file such as `.env.local`. [API-KEYS.md](../API-KEYS.md) walks through it.
 - `/tk:review-browser` needs Chromium once per machine: `npx --prefix ~/.claude/plugins/data/tk-llm-peer-review/current playwright-core install chromium` (on Linux and WSL also `sudo npx playwright-core install-deps chromium`). That `current` path is a link the plugin keeps pointing at its installed version.
 
 ### Cloning a project that uses the toolkit
@@ -277,9 +277,9 @@ Neither setting has been tried with the toolkit: every run on this page had all 
 
 ### Side copies and landing ask
 
-An audit of v8.1.0 found a way out of the sandbox and four ways to lose work in the two scripts that carried side copies and landing, so since v8.1.1 the copy ships neither script nor its rule, until a later release fixes them and proves them again (#325). Making, renaming and removing a side copy (`git worktree add`, `git branch -m`, `git worktree remove`) and each local step of a landing (a merge, one side of a conflict, a finished merge, a pull, the landing's records) write git's folder, so Codex asks before each one, and you say yes. `$worktree` and `$merge` ask a few times each. Saving a checkpoint inside a side copy still needs no yes: the checkpoint script takes `--in <the side copy's folder>`.
+An audit of v8.1.0 found a way out of the sandbox and four ways to lose work in the two scripts that carried side copies and landing. v8.1.1 stopped shipping them, and both have since been deleted, so Codex asks before these steps by design (#325). Making, renaming and removing a side copy (`git worktree add`, `git branch -m`, `git worktree remove`) and each local step of a landing (a merge, one side of a conflict, a finished merge, a pull, the landing's records) write git's folder, so Codex asks before each one, and you say yes. `$worktree` and `$merge` ask a few times each. Saving a checkpoint inside a side copy still needs no yes: the checkpoint script takes `--in <the side copy's folder>`.
 
-Open Codex in the project's main folder and let it work in a side copy from there. Setup and the upgrade remove the side-copy and landing rules v8.1.0 wrote, and name them in their report.
+Open Codex in the project's main folder and let it work in a side copy from there. Setup and the upgrade remove the side-copy and landing rules v8.1.0 wrote, and delete the copies of `land.js` and `sidecopy.js` that v8.1.0 put in `.agents/tk/scripts/` unless you edited them. Their report names each file they removed, and each edited one they kept.
 
 ### The two scripts that run outside the sandbox
 
