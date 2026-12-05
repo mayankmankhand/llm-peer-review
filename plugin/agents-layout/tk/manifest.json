@@ -645,7 +645,7 @@
     "tk/scripts/env-local.js": {
       "path": ".agents/tk/scripts/env-local.js",
       "tool": "all",
-      "sha256": "ef997357f25758a115ecafd65d15e0ccab4a821bbec3b2b34a5476a7eb21930d"
+      "sha256": "51305834eb389912e03b81510dc58486efc89cbdaf5b5c9c68a33ef905cc0c14"
     },
     "tk/scripts/gen-media.js": {
       "path": ".agents/tk/scripts/gen-media.js",

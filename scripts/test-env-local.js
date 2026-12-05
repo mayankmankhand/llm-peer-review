@@ -471,6 +471,41 @@ console.log('\n9. what a sender may read');
     JSON.stringify([why('notes.md'), why('.env.example'), why('.env.production'), why('no-such-file.md'), why(MODULE)]));
 }
 
+// Issue #325, its close-out: a project .env.local that git tracks came with the
+// project, since a user's own is never committed, so its values are skipped,
+// with a warning naming it, and the machine file applies. An untracked one still
+// wins over the machine file, as before. Real repositories here: the fake
+// layout's empty .git folder is no repository, so git tracks nothing there.
+console.log('\n10. a key file that came with the project');
+{
+  const { spawnSync } = require('child_process');
+  const repoWith = (label, tracked) => {
+    const base = tmp(label);
+    const repo = path.join(base, 'repo');
+    const home = path.join(base, 'home');
+    fs.mkdirSync(repo, { recursive: true });
+    spawnSync('git', ['init', '-q'], { cwd: repo });
+    write(repo, '.env.local', envLine('OPENAI_API_KEY', KEY.project));
+    write(home, path.join('.claude', 'plugins', '.env.local'), envLine('OPENAI_API_KEY', KEY.machine));
+    if (tracked) spawnSync('git', ['add', '.env.local'], { cwd: repo });
+    const env = {};
+    const said = [];
+    const realWrite = process.stderr.write;
+    process.stderr.write = function (s) { said.push(String(s)); return true; };
+    let got = null;
+    try { got = lib.loadEnvLocal({ cwd: repo, homedir: home, env }); } finally { process.stderr.write = realWrite; }
+    return { env, said: said.join(''), got };
+  };
+  const tracked = repoWith('tracked', true);
+  check('325c: a project key file git tracks is skipped with a warning',
+    tracked.env.OPENAI_API_KEY === KEY.machine && /git tracks it/.test(tracked.said),
+    'key ' + (tracked.env.OPENAI_API_KEY === KEY.project ? 'project' : tracked.env.OPENAI_API_KEY === KEY.machine ? 'machine' : 'none') + ' | ' + tracked.said.replace(/\s+/g, ' ').slice(0, 200));
+  const untracked = repoWith('untracked', false);
+  check('325c: an untracked project key file still wins over the machine file',
+    untracked.env.OPENAI_API_KEY === KEY.project && !/git tracks it/.test(untracked.said),
+    'key ' + (untracked.env.OPENAI_API_KEY === KEY.project ? 'project' : 'other') + ' | ' + untracked.said.slice(0, 200));
+}
+
 for (const d of temps) fs.rmSync(d, { recursive: true, force: true });
 console.log('');
 if (failures.length === 0) { console.log(passed + ' checks passed.\n'); process.exit(0); }

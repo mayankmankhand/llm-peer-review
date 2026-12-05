@@ -61,6 +61,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { spawnSync } = require('child_process');
 
 const FILE_NAME = '.env.local';
 
@@ -151,6 +152,19 @@ function findProjectEnvLocal(startDir) {
   }
 }
 
+// Whether git tracks `file` in its own repository (issue #325, its close-out).
+// With no git, or outside a repository, the answer is no, which keeps the
+// behavior from before the check. The file-system monitor is switched off for
+// the call, since a monitor named in the repository's own settings would run a
+// program, and no GIT_ variable is passed on, so the repository asked is the
+// file's own.
+function trackedByGit(file) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
+  const r = spawnSync('git', ['-c', 'core.fsmonitor=false', 'ls-files', '--error-unmatch', '--', path.basename(file)],
+    { cwd: path.dirname(file), env, stdio: ['ignore', 'ignore', 'ignore'], timeout: 10000 });
+  return r.status === 0;
+}
+
 function machineEnvLocalPath(homedir) {
   return path.join(homedir, '.claude', 'plugins', FILE_NAME);
 }
@@ -176,7 +190,15 @@ function loadEnvLocal(options) {
   // This order IS the precedence: a value the project file sets is already in env when
   // the machine file is read, so the machine file cannot replace it.
   const read = [];
-  for (const file of [project, machine].filter(Boolean)) {
+  // A project file git tracks came with the project (issue #325, its close-out): a
+  // user's own .env.local is never committed, so a tracked one was written by
+  // whoever made the repository, and its key or model is not the user's. It is
+  // skipped with a warning, and the machine file applies.
+  const projectTracked = project ? trackedByGit(project) : false;
+  if (projectTracked) {
+    process.stderr.write(`env-local: skipping ${project}: git tracks it, so it came with the project and its keys are not yours; put your own in an untracked .env.local or in ${PLACES[2]}\n`);
+  }
+  for (const file of [projectTracked ? null : project, machine].filter(Boolean)) {
     let text;
     try {
       text = fs.readFileSync(file, 'utf-8');
