@@ -96,7 +96,7 @@ Then restart PowerShell (or any open terminals) for the change to take effect.
 This stores your keys in a plain-text file on your disk. The scripts look for each key in three places, in this order, and use the first value they find:
 
 1. **A real environment variable** (Option A). It always wins.
-2. **Your project's own `.env.local`.** The scripts search from the folder the command runs in up to the top of the git repository, and read only the nearest file. It is listed in `.gitignore`, so git skips it.
+2. **Your project's own `.env.local`.** The scripts search from the folder the command runs in up to the top of the git repository, and read only the nearest file. It is listed in `.gitignore`, so git skips it. A `.env.local` that git does track came with the project rather than from you, so the scripts skip it with a warning and the shared file below applies.
 3. **`~/.claude/plugins/.env.local`**, one file shared by every project on this machine. It only fills in what the first two leave out.
 
 The order is the same on the plugin and on a copy-install, so a project `.env.local` you already have keeps working. A blank value counts as not set: a project file copied from the example with its keys still empty does not hide the keys in the shared file. Only the toolkit's own key and model variables (`OPENAI_API_KEY`, `GEMINI_API_KEY`, `FAL_KEY`, and the model and token settings further down) are read from these files, and every other line is ignored. That way a repository you cloned cannot use its own `.env.local` to send your shared keys to someone else's server.

@@ -653,3 +653,8 @@
 ## Issue 325 (v8.1.2, the checks older than Codex)
 
 - **A refuse list of a tool's flags reads each flag as that tool does: dashes, case, a value after it, a dotted name.**
+
+## Issue 325 (the close-out)
+
+- **A copied safety list copies every list the original decision reads, and compares names in lower case.**
+- **Grouping items one at a time follows their order: join every pair, then place items with no position last.**
