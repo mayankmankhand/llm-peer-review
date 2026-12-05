@@ -680,7 +680,7 @@
     "tk/scripts/outside-git.js": {
       "path": ".agents/tk/scripts/outside-git.js",
       "tool": "all",
-      "sha256": "bf7b90eaf8bebf086c77d345dd691dad1bc4a6e36309c2947768b49a327114f2"
+      "sha256": "2880302361f82570bc89b4bffb4cbf3fa06b4c857926c3f10286bd30cfd3fd51"
     },
     "tk/scripts/package-lock.json": {
       "path": ".agents/tk/scripts/package-lock.json",

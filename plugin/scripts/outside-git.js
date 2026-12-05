@@ -92,27 +92,6 @@ function kit(script, filename, proj) {
   const ask = (args) => start(args);
   const out = (r) => (r.stdout || '').trim();
 
-  // The two words a rules file names for a script, [node program, script], or
-  // null when the file is absent, unreadable, or names another copy. This is
-  // the shape the landing and side-copy routes' rules had; issue #325 withholds
-  // both routes, and the two that ship (checkpoint, host reads) take the
-  // four-word shape through the checkpoint script's ruleWords.
-  function ruleWords(rulesRel) {
-    let rules = '';
-    try { rules = fs.readFileSync(path.join(root, rulesRel), 'utf8'); } catch (e) { rules = ''; }
-    const named = /^\s*pattern\s*=\s*\[\s*("(?:[^"\\]|\\.)*")\s*,\s*("(?:[^"\\]|\\.)*")\s*\]\s*,?\s*$/m.exec(rules);
-    let words = null;
-    try { words = named ? [JSON.parse(named[1]), JSON.parse(named[2])] : null; } catch (e) { words = null; }
-    if (words === null || realOrNull(words[1]) !== self) return null;
-    // Only a `where` asks this. A rule written under a node program that is gone
-    // since (Node upgraded or moved, as a version manager does) names a command
-    // that cannot run, so none is printed.
-    if (realOrNull(words[0]) === null) {
-      console.log(staleNodeLine(words[0]));
-      process.exit(3);
-    }
-    return words;
-  }
   // A word as it is typed in a shell line: bare when it needs no quoting.
   const typed = (word) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : "'" + word.split("'").join("'\\''") + "'");
 
@@ -249,8 +228,6 @@ function kit(script, filename, proj) {
   const pointAt = (admin, folder) => fs.writeFileSync(path.join(admin, 'gitdir'), path.join(folder, '.git') + '\n');
   const dropOwner = (h) => { try { fs.rmSync(h.owner, { force: true }); } catch (e) { /* gone already */ } };
   const busy = (name) => '.claude/worktrees/' + name + ' is busy: another of the toolkit\'s scripts is working on it right now. Wait for that command to end, then run this one again';
-  const cannotMove = (name, why) => '.claude/worktrees/' + name + ' could not be moved into git\'s folder while this script works on it (' + why + ')' +
-    (process.platform === 'win32' ? ': on Windows, close any editor window or terminal that sits in the side copy, then run this again' : ': ask the user');
   // Whether the process an owner file names is still running.
   function holderRunning(owner) {
     let pid = null;
@@ -298,42 +275,6 @@ function kit(script, filename, proj) {
     dropOwner(h);
     return why;
   }
-  // Puts the copy back when this process ends, by any path, unless `settle`,
-  // which the caller runs before it reports success, did so already.
-  function settleOnExit(gitDir, name) {
-    let settled = false;
-    const settle = (atExit) => {
-      if (settled) return;
-      settled = true;
-      const why = release(gitDir, name);
-      if (why === null) return;
-      if (!atExit) refuse(why);
-      console.error(script + ': refused: ' + why);
-      process.exitCode = 2;
-    };
-    process.on('exit', () => settle(true));
-    return () => settle(false);
-  }
-  // This process's claim on the holding place for `name`: the folder made, and
-  // the owner file written only when none is there. An owner file with no copy
-  // held, whose process has ended, was left by a run that stopped between its
-  // claim and its move (a kill runs no exit handler), so it is cleared once.
-  // Two runs that find the same such file at the same moment could both clear
-  // it; that takes a stopped run and then two at once on one side copy, and is
-  // left as it is (review of #318).
-  function claim(h) {
-    try { fs.mkdirSync(h.dir, { recursive: true }); } catch (e) { refuse(cannotMove(h.name, e.code + ' at .git/tk-held')); }
-    let st = null;
-    try { st = fs.lstatSync(h.dir); } catch (e) { st = null; }
-    if (st === null || !st.isDirectory()) refuse(cannotMove(h.name, '.git/tk-held is not a folder'));
-    const write = () => fs.writeFileSync(h.owner, JSON.stringify({ pid: process.pid }) + '\n', { flag: 'wx' });
-    let held = false;
-    try { fs.lstatSync(h.held); held = true; } catch (e) { held = false; }
-    try { write(); return; } catch (e) { if (e.code !== 'EEXIST') refuse(cannotMove(h.name, e.code)); }
-    if (held || holderRunning(h.owner)) refuse(busy(h.name));
-    dropOwner(h);
-    try { write(); } catch (e) { if (e.code === 'EEXIST') refuse(busy(h.name)); refuse(cannotMove(h.name, e.code)); }
-  }
   // A side copy an earlier run left held: refused while that run is still
   // going, put back when it has ended and the place is free.
   function restoreHeld(gitDir, name) {
@@ -347,57 +288,6 @@ function kit(script, filename, proj) {
     if (!free) refuse('.claude/worktrees/' + name + ' was left held at .git/tk-held/' + name + ' by a run that stopped, and something new sits in its place, so it is left there: ask the user');
     const why = release(gitDir, name);
     if (why !== null) refuse(why);
-  }
-  // The holding place for a side copy about to be made: the caller makes it at
-  // `held`, and it moves to `place` when this process ends or `settle` runs.
-  // A copy an earlier run left held under that name is put back first, and a
-  // removed copy's folder still waiting to be deleted stops it (#320).
-  function holdNew(gitDir, name) {
-    refuseWaitingRemoval(gitDir, name);
-    restoreHeld(gitDir, name);
-    const h = heldOf(gitDir, name);
-    claim(h);
-    const settle = settleOnExit(gitDir, name);
-    return Object.assign({}, h, { settle, admin: () => adminFor(gitDir, h.held) });
-  }
-
-  // --- removing a side copy (issue #320) -----------------------------------------
-  // A side copy's files are never deleted from here: a program already working
-  // inside it could swap one of its folders for a link while a delete walks
-  // through it. So a removal clears git's own records of the copy (its records
-  // folder under .git/worktrees/, which the sandbox cannot write) and leaves
-  // the folder to one `rm -r`, run inside the sandbox, where a swapped link can
-  // only lead where the sandbox can write anyway. Codex runs `rm -r` there
-  // without asking, and asks before `rm -rf` (measured on Codex 0.172.0). A
-  // note in .git/tk-removed/ names the folder until it is gone, so making a
-  // side copy of that name meanwhile refuses and prints the line again.
-  const removedNote = (gitDir, name) => path.join(gitDir, 'tk-removed', name);
-  const deleteLine = (name) => 'rm -r ' + typed('.claude/worktrees/' + name);
-  // Clears git's records of `copy` (from sideCopy) and returns the line that
-  // deletes its folder. Refused, as `git worktree remove` refuses, for a copy
-  // git keeps locked or one that holds a submodule, whose own repository lives
-  // in those records and cannot be rebuilt once they are gone.
-  function dropRecords(gitDir, copy, whatToAsk) {
-    if (fs.existsSync(path.join(copy.admin, 'locked'))) refuse('.claude/worktrees/' + copy.name + ' is locked in git (git worktree lock), so it is left alone: ask the user to ' + whatToAsk);
-    const kept = git(copy.there.concat(['ls-files', '-s', '-z']), null, copy.folder);
-    if (kept.status !== 0) gitFailed('git could not list the side copy\'s files, so it was left alone', kept);
-    if (fs.existsSync(path.join(copy.admin, 'modules')) || (kept.stdout || '').split('\0').some(e => e.startsWith('160000 '))) {
-      refuse('.claude/worktrees/' + copy.name + ' holds a submodule, whose own repository git keeps in the side copy\'s records, so it is left alone: ask the user to ' + whatToAsk);
-    }
-    fs.mkdirSync(path.dirname(removedNote(gitDir, copy.name)), { recursive: true });
-    fs.writeFileSync(removedNote(gitDir, copy.name), copy.place + '\n');
-    fs.rmSync(copy.admin, { recursive: true, force: true });
-    return 'next, inside the sandbox: ' + deleteLine(copy.name);
-  }
-  // Refused while the folder of a side copy removed under `name` is still
-  // there; the note of a removal whose folder is gone is cleared.
-  function refuseWaitingRemoval(gitDir, name) {
-    const note = removedNote(gitDir, name);
-    if (!fs.existsSync(note)) return;
-    let there = true;
-    try { fs.lstatSync(path.join(base, name)); } catch (e) { there = false; }
-    if (!there) { fs.rmSync(note, { force: true }); return; }
-    refuse('.claude/worktrees/' + name + ' was removed, but its folder is not deleted yet: run `' + deleteLine(name) + '` inside the sandbox first, on a line of its own');
   }
 
   // Refused when git would run a program of the project's own choosing on a
@@ -477,39 +367,7 @@ function kit(script, filename, proj) {
     const links = [...new Set((r.stdout || '').split('\0').filter(e => e.startsWith('160000 ')).map(e => e.slice(e.indexOf('\t') + 1)))];
     if (links.length) refuse('git keeps ' + few(links) + ' as a link to a repository of its own (a submodule), which git checks by starting git inside it under that repository\'s own settings, outside Codex\'s sandbox: ask the user to ' + whatToAsk);
   }
-  // The same for paths about to be staged: staging a folder that holds a
-  // repository of its own keeps it as such a link. Git lists one that is not
-  // kept yet as its folder name with a slash at the end. `more` is the
-  // environment the staging call itself gets, so both read the paths alike.
-  function refuseNewNested(there, cwd, paths, more, whatToAsk) {
-    const r = git((there || []).concat(['ls-files', '-z', '--others', '--exclude-standard', '--'], paths), more, cwd);
-    if (r.status !== 0) gitFailed('git could not list the paths, so nothing was changed', r);
-    const repos = (r.stdout || '').split('\0').filter(e => e.endsWith('/'));
-    if (repos.length) refuse(few(repos) + ' holds a repository of its own, which staging would keep as a link that git then checks by starting git inside it, outside Codex\'s sandbox: ask the user to ' + whatToAsk);
-  }
 
-  // Every file git keeps in a folder, against that folder's attribute files.
-  // A status, a commit, a merge or a revert rereads any kept file whose time
-  // changed (the agent can touch one) and passes it through its content
-  // filter, so a filter named by an attributes file never saved in git is
-  // refused before any of them runs there. Listing the files reads nothing.
-  function refuseFolderDrivers(there, cwd, whatToAsk) {
-    refuseNested(there, cwd, whatToAsk);
-    const r = git((there || []).concat(['ls-files', '-z']), null, cwd);
-    if (r.status !== 0) gitFailed('git could not list the files it keeps, so nothing was changed', r);
-    refuseWorkDrivers(there, cwd, (r.stdout || '').split('\0').filter(Boolean), false, whatToAsk);
-  }
-
-  // The toolkit's own files in the main folder: the scripts Codex's rules let
-  // out of the sandbox, and the rules themselves. A merge, a pull or an undo
-  // that would change one is refused by its script, because the next call
-  // would run what it brought with the rules' trust. These are the paths under
-  // .agents/ or .codex/ that `to` changes since any one of `froms`.
-  function lockedChanges(froms, to) {
-    const changed = new Set();
-    for (const from of froms) for (const p of changedPaths(from, to)) if (/^\.(agents|codex)\//.test(p)) changed.add(p);
-    return [...changed].sort();
-  }
   // A few names of a list, for a refusal.
   const few = (list) => list.slice(0, 3).join(', ') + (list.length > 3 ? ' and ' + (list.length - 3) + ' more' : '');
 
@@ -774,7 +632,7 @@ function kit(script, filename, proj) {
     return rel;
   }
 
-  return { root, self, scriptsDir, ENV, refuse, gitFailed, git, ask, out, start, ruleWords, fixAttributes, refuseProjectSettings, typed, mainFolder, repoFolder, refuseHooks, base, holdBase, listed, adminFor, sideCopy, holdNew, dropRecords, refuseWaitingRemoval, refuseTreeDrivers, changedPaths, refuseWorkDrivers, refuseFolderDrivers, refuseNested, refuseNewNested, lockedChanges, few, heldPath, originForFetch, NO_PROGRAM_TRANSPORT, settlePending, mergeTree, moveBranch, applyLine, place, writePending, refuseInTheWay };
+  return { root, self, scriptsDir, ENV, refuse, gitFailed, git, ask, out, start, fixAttributes, refuseProjectSettings, typed, mainFolder, repoFolder, refuseHooks, base, holdBase, listed, adminFor, sideCopy, refuseTreeDrivers, changedPaths, refuseWorkDrivers, refuseNested, few, heldPath, originForFetch, NO_PROGRAM_TRANSPORT, settlePending, mergeTree, moveBranch, applyLine, place, writePending, refuseInTheWay };
 }
 
 // --- the sandbox self-test (issue #325) ---------------------------------------
