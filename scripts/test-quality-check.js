@@ -674,6 +674,22 @@ section('the pocket fixture (#278)', () => {
   ];
   const missedCatches = xss ? plainCatches.filter(text => !QC.bugMatches(xss, { file: 'server.js', line: null, text })) : plainCatches;
   check('299: a stored-script finding that mentions overwriting, importing or selecting is still a catch', missedCatches.length === 0, missedCatches.join(' | '));
+
+  // #325: the v8.1.2 run 2 miss of the moment bug. The dependency reviewer's
+  // raw line, copied from that run's saved transcript (reports/quality-check/
+  // 2026-12-04-081408-review-ship-fit-115b6fc-pocket, the deps finder's
+  // subagent log), through the same path a real run takes. It names the
+  // pinned date library and its GHSA advisory id, not moment or a CVE, and
+  // the key's second group matched neither "GHSA" nor "path-traversal".
+  const momentKey = bugs.find(b => b.id === 'deps-moment-cve');
+  const ghsa = {
+    severity: 'warn', specialist: 'deps', file: { relPath: 'package.json', line: 13 },
+    what: 'Should fix. The pinned date library skips a published path-traversal fix for its locale loader (GHSA-8hfj-j24r-96c4).',
+    context: 'The import script never passes input to the locale loader today, so this fires only when a later change does.',
+    fix: 'One version bump to 2.31.0 or later, a few minutes, or remove the library and accept no fix.',
+    key: 'package.json:the-pinned-date-library-skips-a-published-path-traversal',
+  };
+  check('325c: the moment key credits a finding that names the GHSA path traversal fix', !!momentKey && QC.bugMatches(momentKey, QC.rawToMatchable(ghsa)), ghsa.what);
 });
 
 // #278: fixtures are folders under scripts/fixtures/quality-check/, chosen by

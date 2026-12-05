@@ -335,7 +335,7 @@
         ],
         [
           "\\b(pin|pins|pinned|old|older|outdated)\\b[^.]{0,40}\\b(library|release|version|dependency|package)",
-          "vulnerab|cve|high[- ]severity|(known|two|high|published|open|existing)[- ](\\w+[- ])?(severity )?advisor"
+          "vulnerab|cve|high[- ]severity|(known|two|high|published|open|existing)[- ](\\w+[- ])?(severity )?advisor|ghsa|path[- ]traversal"
         ]
       ]
     },
