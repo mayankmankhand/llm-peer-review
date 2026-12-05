@@ -2324,6 +2324,55 @@ if (OWN('7')) {
     'status ' + s325.status + ' still there: ' + left.join(', ') + ' | ' + s325.stderr.slice(-600));
 }
 {
+  // Issue #325, its close-out: the landing and side-copy scripts are deleted,
+  // so no build names their routes. The upgrade still removes the two rules
+  // v8.1.0 wrote for them, by a fixed list of retired rules. The plugin root is
+  // the built one with its routes trimmed to the kept route.
+  const plugin = path.join(TMP, 'plugin-325c-retired');
+  fs.cpSync(PLUGIN, plugin, { recursive: true });
+  const mfPath = path.join(plugin, 'agents-layout', 'tk', 'manifest.json');
+  const mf = JSON.parse(read(mfPath));
+  mf.routes = { 'host-reads': 'carried' };
+  fs.writeFileSync(mfPath, JSON.stringify(mf, null, 2) + '\n');
+  const proj = path.join(TMP, 'stamp-325c-retired');
+  const rulesOf = { side: '.codex/rules/tk-side-copies.rules', land: '.codex/rules/tk-landing.rules' };
+  const filled = (script) => '# A route\'s rule, as v8.1.0 wrote it.\nprefix_rule(\n    pattern = [' + JSON.stringify(process.execPath) + ', ' + JSON.stringify(path.join(proj, '.agents', 'tk', 'scripts', script)) + '],\n    decision = "allow",\n)\n';
+  write(proj, '.claude/.toolkit-state.json', JSON.stringify({ version: '7.0.0', auditedVersion: '7.0.0', path: 'plugin', agents: ['codex'] }));
+  write(proj, rulesOf.side, filled('sidecopy.js'));
+  write(proj, rulesOf.land, filled('land.js'));
+  const s = spawnSync('node', stampWithRows([SCRIPT, '--project', proj, '--plugin-root', plugin, '--stamp']), { encoding: 'utf8' });
+  const left = Object.values(rulesOf).filter(rel => fs.existsSync(path.join(proj, rel)));
+  const named = (rel) => new RegExp('^upgrade-audit: +removed[^\\n]*' + rel.split('.').join('\\.'), 'm').test(s.stderr);
+  check('325c: the upgrade removes the retired side copy and landing rules with no withheld route named',
+    s.status === 0 && left.length === 0 && named(rulesOf.side) && named(rulesOf.land),
+    'status ' + s.status + ' still there: ' + left.join(', ') + ' | ' + s.stderr.slice(-400).replace(/\n/g, ' / '));
+}
+{
+  // Issue #325, its close-out: a file the last copy wrote that this layout no
+  // longer carries is deleted when it is as the toolkit wrote it, and kept and
+  // named when it was edited here, as setup does.
+  const proj = path.join(TMP, 'stamp-325c-leftover');
+  const mf = JSON.parse(read(path.join(PLUGIN, 'agents-layout', 'tk', 'manifest.json')));
+  const sha = (text) => crypto.createHash('sha256').update(Buffer.from(String(text).replace(/\r/g, ''), 'latin1')).digest('hex');
+  const gone = '.agents/tk/scripts/old-helper.js';
+  const kept = '.agents/tk/scripts/old-edited.js';
+  const goneText = '// A helper an earlier copy wrote.\n';
+  write(proj, '.claude/.toolkit-state.json', JSON.stringify({ version: '7.0.0', auditedVersion: '7.0.0', path: 'plugin', agents: ['codex'] }));
+  write(proj, gone, goneText);
+  write(proj, kept, '// Edited here.\n');
+  const oldFiles = Object.assign({}, mf.files, {
+    'tk/scripts/old-helper.js': { path: gone, tool: 'all', sha256: sha(goneText) },
+    'tk/scripts/old-edited.js': { path: kept, tool: 'all', sha256: sha('// As the toolkit wrote it.\n') },
+  });
+  write(proj, '.agents/tk/manifest.json', JSON.stringify({ version: mf.version, files: oldFiles }, null, 2) + '\n');
+  const s = spawnSync('node', stampWithRows([SCRIPT, '--project', proj, '--plugin-root', PLUGIN, '--stamp']), { encoding: 'utf8' });
+  const deletedLine = new RegExp('^upgrade-audit: +deleted[^\\n]*' + gone.split('.').join('\\.'), 'm').test(s.stderr);
+  const keptLine = new RegExp('left in place[^\\n]*' + kept.split('.').join('\\.')).test(s.stderr);
+  check('325c: the upgrade deletes an unchanged file the earlier copy wrote and keeps an edited one',
+    s.status === 0 && !fs.existsSync(path.join(proj, gone)) && fs.existsSync(path.join(proj, kept)) && read(path.join(proj, kept)) === '// Edited here.\n' && deletedLine && keptLine,
+    'status ' + s.status + ' gone still there ' + fs.existsSync(path.join(proj, gone)) + ' deleted line ' + deletedLine + ' kept line ' + keptLine + ' | ' + s.stderr.slice(-400).replace(/\n/g, ' / '));
+}
+{
   // Issue #325, Step 6: the upgrade never writes through a link, as setup does
   // not: a linked AGENTS.md gets no block and keeps what it points at as it was.
   const proj = path.join(TMP, 'stamp-325-linked');

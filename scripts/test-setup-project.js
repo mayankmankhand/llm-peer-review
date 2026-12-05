@@ -2364,6 +2364,91 @@ fs.rmSync(layoutRepo, { recursive: true, force: true });
     'status ' + r325.status + ' still there: ' + left.join(', ') + ' | ' + r325.out.slice(-600));
   for (const d of [plugin, project]) fs.rmSync(d, { recursive: true, force: true });
 }
+// The LF-normalized SHA-256 the copy's manifest records for each file it wrote.
+const layoutSha = (text) => crypto.createHash('sha256').update(Buffer.from(String(text).replace(/\r/g, ''), 'latin1')).digest('hex');
+{
+  // Issue #325, its close-out: the landing and side-copy scripts are deleted,
+  // so no build names their routes, withheld or otherwise. Setup still removes
+  // the two rules v8.1.0 wrote for them, by a fixed list of retired rules.
+  const plugin = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-325c-retired-plugin-'));
+  fs.cpSync(layoutPlugin, plugin, { recursive: true });
+  const mf = JSON.parse(read(plugin, 'agents-layout/tk/manifest.json'));
+  mf.routes = { 'host-reads': 'carried' };
+  write(plugin, 'agents-layout/tk/manifest.json', JSON.stringify(mf, null, 2) + '\n');
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-325c-retired-'));
+  initRepo(project);
+  write(project, 'README.md', '# app\n');
+  commitAll(project, 'init');
+  const earlier = { side: '.codex/rules/tk-side-copies.rules', land: '.codex/rules/tk-landing.rules' };
+  const filled = (script) => '# A route\'s rule, as v8.1.0 wrote it.\nprefix_rule(\n    pattern = [' + JSON.stringify(process.execPath) + ', ' + JSON.stringify(path.join(project, '.agents', 'tk', 'scripts', script)) + '],\n    decision = "allow",\n)\n';
+  write(project, earlier.side, filled('sidecopy.js'));
+  write(project, earlier.land, filled('land.js'));
+  const oldFiles = Object.assign({}, mf.files, {
+    'codex/rules/tk-side-copies.rules': { path: earlier.side, tool: 'codex', local: true, template: true, sha256: 'a'.repeat(64) },
+    'codex/rules/tk-landing.rules': { path: earlier.land, tool: 'codex', local: true, template: true, sha256: 'b'.repeat(64) },
+  });
+  write(project, '.agents/tk/manifest.json', JSON.stringify({ version: mf.version, files: oldFiles, routes: { 'host-reads': 'carried' } }, null, 2) + '\n');
+  const r = run(project, plugin, ['--agents', 'codex']);
+  const left = [earlier.side, earlier.land].filter(rel => exists(project, rel));
+  const named = (rel) => new RegExp('^ {4}(removed|to remove)[^\\n]*' + rel.split('.').join('\\.'), 'm').test(r.out);
+  check('325c: setup removes the retired side copy and landing rules with no withheld route named',
+    r.status === 0 && left.length === 0 && named(earlier.side) && named(earlier.land),
+    'status ' + r.status + ' still there: ' + left.join(', ') + ' | ' + r.out.slice(-400).replace(/\n/g, ' / '));
+  for (const d of [plugin, project]) fs.rmSync(d, { recursive: true, force: true });
+}
+{
+  // Issue #325, its close-out: a file the last copy wrote that this layout no
+  // longer carries is deleted when it is as the toolkit wrote it (its
+  // fingerprint is the one the last copy's manifest records), and kept and
+  // named when it was edited here.
+  const plugin = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-325c-leftover-plugin-'));
+  fs.cpSync(layoutPlugin, plugin, { recursive: true });
+  const mf = JSON.parse(read(plugin, 'agents-layout/tk/manifest.json'));
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-325c-leftover-'));
+  initRepo(project);
+  write(project, 'README.md', '# app\n');
+  commitAll(project, 'init');
+  const gone = '.agents/tk/scripts/old-helper.js';
+  const kept = '.agents/tk/scripts/old-edited.js';
+  const goneText = '// A helper an earlier copy wrote.\n';
+  write(project, gone, goneText);
+  write(project, kept, '// Edited here.\n');
+  const oldFiles = Object.assign({}, mf.files, {
+    'tk/scripts/old-helper.js': { path: gone, tool: 'all', sha256: layoutSha(goneText) },
+    'tk/scripts/old-edited.js': { path: kept, tool: 'all', sha256: layoutSha('// As the toolkit wrote it.\n') },
+  });
+  write(project, '.agents/tk/manifest.json', JSON.stringify({ version: mf.version, files: oldFiles }, null, 2) + '\n');
+  const r = run(project, plugin, ['--agents', 'codex']);
+  const deletedLine = new RegExp('^ {4}(deleted|to delete)[^\\n]*' + gone.split('.').join('\\.'), 'm').test(r.out);
+  const keptLine = new RegExp('left in place[^\\n]*' + kept.split('.').join('\\.')).test(r.out);
+  check('325c: setup deletes an unchanged file the earlier copy wrote and keeps an edited one',
+    r.status === 0 && !exists(project, gone) && readOr(project, kept) === '// Edited here.\n' && deletedLine && keptLine,
+    'status ' + r.status + ' gone still there ' + exists(project, gone) + ' deleted line ' + deletedLine + ' kept line ' + keptLine + ' | ' + r.out.slice(-400).replace(/\n/g, ' / '));
+  // A v8.1.0 script whose project has been updated since: the manifest no
+  // longer lists it, so the fixed list of retired files vouches for it. The
+  // list's real entries must be the fingerprints v8.1.0's manifest recorded.
+  const lib = require(SCRIPT);
+  const retired = '.agents/tk/scripts/zz-retired.js';
+  const retiredText = '// A script only an older release wrote.\n';
+  write(project, retired, retiredText);
+  const had = lib.RETIRED_FILES && lib.RETIRED_FILES[retired];
+  if (lib.RETIRED_FILES) lib.RETIRED_FILES[retired] = [layoutSha(retiredText)];
+  let plan = null;
+  try { plan = lib.planAgentsLayout(project, plugin, ['codex']); lib.applyAgentsLayout(project, plan); } catch (e) { plan = null; }
+  if (lib.RETIRED_FILES) { if (had === undefined) delete lib.RETIRED_FILES[retired]; else lib.RETIRED_FILES[retired] = had; }
+  const v810 = spawnSync('git', ['show', 'v8.1.0:plugin/agents-layout/tk/manifest.json'], { cwd: path.resolve(__dirname, '..'), encoding: 'utf8' });
+  let realMatch = true;
+  let realNote = 'tag v8.1.0 not in this clone, so the real fingerprints were not compared';
+  if (v810.status === 0) {
+    const files = JSON.parse(v810.stdout).files;
+    realNote = 'v8.1.0 fingerprints compared';
+    realMatch = !!lib.RETIRED_FILES && ['land.js', 'sidecopy.js'].every(n => (lib.RETIRED_FILES['.agents/tk/scripts/' + n] || []).includes(files['tk/scripts/' + n].sha256));
+  }
+  check('325c: setup deletes an unchanged v8.1.0 script its manifest no longer lists',
+    plan !== null && !exists(project, retired) && (plan.staleGone || []).includes(retired) && realMatch,
+    'plan ' + (plan !== null) + ' still there ' + exists(project, retired) + ' real fingerprints match ' + realMatch + ' (' + realNote + ')');
+  for (const d of [plugin, project]) fs.rmSync(d, { recursive: true, force: true });
+}
 {
   // Issue #325: the two rules Codex keeps (saving a checkpoint, reading from
   // the host) name four fixed words: this machine's node program, the plugin's

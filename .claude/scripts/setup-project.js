@@ -588,6 +588,23 @@ function selfTestWhy(project, pluginRoot, projectSettings) {
 // that is not due here is removed, whatever it holds, and named with `why`
 // (null: the reason is already among the plan's problems).
 const MACHINE_RULES = ['checkpoint', 'host-reads', 'side-copies', 'landing'].map(n => '.codex/rules/tk-' + n + '.rules');
+// Why a rule for a step Codex now asks about goes (a withheld route, or a
+// retired one).
+const ASKS_AGAIN = 'rules for steps this toolkit no longer lets past Codex\'s sandbox, so Codex asks before each of them';
+// The routes the toolkit retired (issue #325, its close-out): v8.1.0 wrote a
+// rule for each, and once their scripts were deleted no build names them, as
+// withheld or otherwise, so a rule an earlier run wrote for one goes by this
+// fixed list.
+const RETIRED_RULES = ['side-copies', 'landing'].map(n => '.codex/rules/tk-' + n + '.rules');
+// The files only v8.1.0's copy wrote, each with the fingerprint (sha256Lf) of
+// the bytes it wrote, as that release's manifest records them. A project
+// updated since has a manifest that no longer lists them, so its own record
+// cannot vouch for them; this list does. One whose bytes match is deleted like
+// any other leftover, and one edited here is kept and named.
+const RETIRED_FILES = {
+  '.agents/tk/scripts/land.js': ['9de6fde6ca5b0a345fcdf322761d6566feb5874a189085bf26d00d3e0325be71'],
+  '.agents/tk/scripts/sidecopy.js': ['914e7d19b577db200e6434c727ba799a3490d35b90c6b0c69a6b2d96da2d0b6f'],
+};
 function dropMachineRules(project, plan, why, only) {
   for (const dest of only || MACHINE_RULES) {
     if (plan.rulesGone.some(g => g.dest === dest)) continue;
@@ -607,11 +624,13 @@ function dropMachineRules(project, plan, why, only) {
 // overwritten). The last copy is what the project's .agents/tk/manifest.json
 // recorded. A block entry (AGENTS.md, GEMINI.md) is judged on the text between
 // its markers and merged into the project's own file: appended when the file
-// has no block, replaced in place when it has one. `stale` names files the
-// last copy wrote that this layout no longer carries; `unchosen`, files for a
-// tool no longer chosen that the last copy wrote. Both are left in place.
+// has no block, replaced in place when it has one. `staleGone` names files the
+// last copy wrote that this layout no longer carries, still as the toolkit
+// wrote them, which are deleted; `stale`, such files edited here (or not
+// readable as a file), which are left in place; `unchosen`, files for a tool
+// no longer chosen that the last copy wrote, also left in place.
 function planAgentsLayout(project, pluginRoot, agents, anyVersion, leaving) {
-  const plan = { layout: false, version: null, newer: null, manifest: null, files: [], stale: [], rulesGone: [], linked: [], manifestLinked: null, unchosen: [], problems: [], sideCopy: [], ignoreAdd: [], ignoreDrop: [], oldProfile: null, warnings: [],
+  const plan = { layout: false, version: null, newer: null, manifest: null, files: [], stale: [], staleGone: [], rulesGone: [], linked: [], manifestLinked: null, unchosen: [], problems: [], sideCopy: [], ignoreAdd: [], ignoreDrop: [], oldProfile: null, warnings: [],
     ownFound: 0, ownSkipped: [], ownGone: [], ownStale: [], ownLeft: [], ownRecord: null };
   // Codex no longer chosen (another tool, or none): a rule an earlier run wrote
   // here would still let a script out of its sandbox (issue #325).
@@ -714,12 +733,32 @@ function planAgentsLayout(project, pluginRoot, agents, anyVersion, leaving) {
   // steps, so a rule an earlier run wrote here for it goes, whatever it names.
   if (isJsonObject(manifest.routes)) {
     const withheld = Object.keys(manifest.routes).sort().filter(name => manifest.routes[name] === 'withheld' && /^[a-z][a-z0-9-]*$/.test(name));
-    dropMachineRules(project, plan, 'rules for steps this toolkit no longer lets past Codex\'s sandbox, so Codex asks before each of them', withheld.map(name => '.codex/rules/tk-' + name + '.rules'));
+    dropMachineRules(project, plan, ASKS_AGAIN, withheld.map(name => '.codex/rules/tk-' + name + '.rules'));
   }
+  dropMachineRules(project, plan, ASKS_AGAIN, RETIRED_RULES);
+  // A file the last copy wrote that this layout no longer carries goes when it
+  // is still as the toolkit wrote it: its fingerprint is the one the last
+  // copy's manifest records. One edited here is kept and named. The manifest is
+  // a file of the project, so a cloned project could name any path in it: only
+  // a file inside a folder this layout itself writes into (`.agents/`,
+  // `.codex/`, `.gemini/`) is ever deleted, and never through a link.
+  const layoutFolders = new Set(Object.values(manifest.files).filter(e => isJsonObject(e) && safeLayoutPath(e.path) && e.path.includes('/')).map(e => e.path.split('/')[0]));
+  const carried = new Set(Object.values(manifest.files).filter(isJsonObject).map(e => e.path));
+  const mayDelete = (dest) => layoutFolders.has(dest.split('/')[0]) && !linkedPart(project, dest, true);
+  const leftover = (dest, fingerprints) => {
+    const current = readIfFile(path.join(project, dest));
+    if (current === null) { if (fs.existsSync(path.join(project, dest))) plan.stale.push(dest); return; }
+    (fingerprints.includes(sha256Lf(current)) && mayDelete(dest) ? plan.staleGone : plan.stale).push(dest);
+  };
   for (const rel of Object.keys(oldFiles).sort()) {
     const last = oldEntry(rel);
     if (manifest.files[rel] !== undefined || last === null || last.block || !safeLayoutPath(last.path) || plan.rulesGone.some(g => g.dest === last.path)) continue;
-    if (fs.existsSync(path.join(project, last.path))) plan.stale.push(last.path);
+    leftover(last.path, [last.sha256]);
+  }
+  // A file only v8.1.0's copy wrote, which a later manifest no longer lists.
+  for (const dest of Object.keys(RETIRED_FILES).sort()) {
+    if (carried.has(dest) || plan.stale.includes(dest) || plan.staleGone.includes(dest)) continue;
+    leftover(dest, RETIRED_FILES[dest]);
   }
   // This project's own commands, skills and helpers: a pointer for each (the
   // note above OWN_POINTERS has the rules). `leaving` names the files this run
@@ -839,6 +878,13 @@ function applyAgentsLayout(project, plan) {
     fs.writeFileSync(path.join(project, f.dest), f.next);
     written.push(f.dest);
   }
+  // Each leftover the last copy wrote, still as the toolkit wrote it. Checked
+  // again at the delete: a link put in its way since the plan is never followed.
+  for (const dest of plan.staleGone || []) {
+    if (linkedPart(project, dest, true)) continue;
+    fs.rmSync(path.join(project, dest), { force: true });
+    written.push(dest);
+  }
   for (const dest of plan.ownGone) {
     fs.rmSync(path.join(project, dest), { force: true });
     // The entry's own folder goes with it, when nothing else is left inside.
@@ -924,6 +970,7 @@ function agentsLayoutReport(plan, agents, recorded, done) {
   if (by('same').length) lines.push('    already current: ' + by('same').length);
   if (by('kept').length) lines.push('    kept as they are, edited here or not the toolkit\'s (its copy is not written): ' + by('kept').map(f => f.dest).join(', '));
   lines.push(...rulesGoneLines(plan, done));
+  if ((plan.staleGone || []).length) lines.push('    ' + (done ? 'deleted' : 'to delete') + ' (no longer in the toolkit, and still as the toolkit wrote them): ' + plan.staleGone.join(', '));
   if (plan.stale.length) lines.push('    no longer in the toolkit, left in place (remove them by hand when unwanted): ' + plan.stale.join(', '));
   if (plan.unchosen.length) lines.push('    for a tool no longer chosen, left in place (remove them by hand when unwanted): ' + plan.unchosen.join(', '));
   const own = plan.files.filter(f => f.own);
@@ -2185,5 +2232,5 @@ if (require.main === module) main();
 module.exports = {
   shellQuote, undoLine, classifyUndo, copyInstallMarkers, versionFileOwner, deadPermission,
   permissionRowKey, offeredRowsPath, readOfferedRows, writeOfferedRows, jsonFormat, formatJson, namedRows, createBackupDir,
-  parseAgents, recordedAgents, planAgentsLayout, applyAgentsLayout, agentsLayoutReport, unsafeRuleProgram, unsafePluginFolder, PRE_PUSH_HOOK, PRE_PUSH_HOOK_BEFORE_325,
+  parseAgents, recordedAgents, planAgentsLayout, applyAgentsLayout, agentsLayoutReport, RETIRED_FILES, unsafeRuleProgram, unsafePluginFolder, PRE_PUSH_HOOK, PRE_PUSH_HOOK_BEFORE_325,
 };
