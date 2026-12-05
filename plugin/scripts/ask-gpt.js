@@ -43,7 +43,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { loadEnvLocal, describeLookup } = require('./env-local.js');
+const { loadEnvLocal, describeLookup, senderFileRefusal } = require('./env-local.js');
 
 // Node floor (issue #197). `openai` 7.17.0 declares engines.node >=22.0.0, and on
 // an older Node the SDK fails later with an error that never mentions Node. Say
@@ -420,6 +420,9 @@ Examples:
  * Checks file size before reading to prevent oversized payloads.
  */
 function readFile(filePath) {
+  // Checked again here, so no path reaches the model unchecked (issue #325).
+  const why = senderFileRefusal(filePath);
+  if (why) throw new Error('refused: ' + why);
   const absolutePath = path.isAbsolute(filePath)
     ? filePath
     : path.join(process.cwd(), filePath);
@@ -672,6 +675,13 @@ async function main() {
   console.error(`Using GPT model: ${CONFIG.model}`);
 
   try {
+    // Each file named on the command line is checked before any key is looked
+    // for (issue #325, its close-out): only the project's files and the temp
+    // folder's go off this machine, and never a secret file.
+    for (const file of [args.contextFile, args.debateFile]) {
+      const why = file ? senderFileRefusal(file) : null;
+      if (why) throw new Error('refused: ' + why);
+    }
     const client = initOpenAI();
 
     switch (args.command) {

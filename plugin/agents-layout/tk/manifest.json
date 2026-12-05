@@ -620,12 +620,12 @@
     "tk/scripts/ask-gemini.js": {
       "path": ".agents/tk/scripts/ask-gemini.js",
       "tool": "all",
-      "sha256": "b42b16fc6643d40e24e5c4c745b2a918d1b746426d51d9c8db9c788d69160445"
+      "sha256": "3f90d03b20221e676489b08c7e5694a6534f1317102bfd7679eeee4856307d99"
     },
     "tk/scripts/ask-gpt.js": {
       "path": ".agents/tk/scripts/ask-gpt.js",
       "tool": "all",
-      "sha256": "d8e4e066d0374f937d8f9ee9295c8f2075786692f0710cab4270e3baeb235022"
+      "sha256": "628316732e130a78a29d85ac43fab417956e8b5b05c88be883f7815f323b51c6"
     },
     "tk/scripts/browse.js": {
       "path": ".agents/tk/scripts/browse.js",
@@ -645,12 +645,12 @@
     "tk/scripts/env-local.js": {
       "path": ".agents/tk/scripts/env-local.js",
       "tool": "all",
-      "sha256": "660a1c368e924d01b46ecb7b53f6c8907462078f997617452e212989fa40a2b4"
+      "sha256": "ef997357f25758a115ecafd65d15e0ccab4a821bbec3b2b34a5476a7eb21930d"
     },
     "tk/scripts/gen-media.js": {
       "path": ".agents/tk/scripts/gen-media.js",
       "tool": "all",
-      "sha256": "8ed1a2f59ed42a65fe86143936ea018daf502415f367e1b777c275783efe6383"
+      "sha256": "a6d00370cf876841e58c5dbd6e1785c35511addcfb63559628f3720dd97bb4c3"
     },
     "tk/scripts/generate-index.js": {
       "path": ".agents/tk/scripts/generate-index.js",

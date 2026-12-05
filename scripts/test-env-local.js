@@ -434,6 +434,43 @@ console.log('\n8. unreadable files');
   fs.chmodSync(projectFile, 0o600);
 }
 
+// Issue #325, its close-out: the senders' copy of the never-push names is held
+// to the push check's source text, read the way scripts/test-merge-findings.js
+// reads it (pre-push-check.js runs when it is required): each list from its own
+// `const NAME = [` to the next `];`, with // comments stripped first, and the
+// .env.<name> patterns by their source.
+console.log('\n9. what a sender may read');
+{
+  const tripwire = fs.readFileSync(path.resolve(__dirname, '..', '.claude', 'scripts', 'pre-push-check.js'), 'utf8');
+  const listIn = (name) => {
+    const m = new RegExp('const ' + name + ' = \\[([\\s\\S]*?)\\];').exec(tripwire);
+    if (!m) return null;
+    const code = m[1].split('\n').map((l) => l.replace(/\/\/.*$/, '')).join('\n');
+    return Array.from(code.matchAll(/"([^"]+)"/g), (x) => x[1]);
+  };
+  const patternIn = (name) => { const m = new RegExp('const ' + name + ' = (/.*/);').exec(tripwire); return m ? m[1] : null; };
+  const envSource = fs.readFileSync(MODULE, 'utf8');
+  const ownPattern = (name) => { const m = new RegExp('const ' + name + ' = (/.*/);').exec(envSource); return m ? m[1] : null; };
+  const tripPaths = listIn('NEVER_PUSH_PATHS');
+  const tripNames = listIn('NEVER_PUSH_BASENAMES');
+  check('325c: the senders\' copy of the never-push names matches the push check',
+    Array.isArray(tripNames) && tripNames.includes('.env.local') && tripNames.includes('_netrc')
+      && JSON.stringify(lib.NEVER_SEND_PATHS) === JSON.stringify(tripPaths) && JSON.stringify(lib.NEVER_SEND_BASENAMES) === JSON.stringify(tripNames)
+      && patternIn('ENV_VARIANT') !== null && patternIn('ENV_VARIANT') === ownPattern('ENV_VARIANT') && patternIn('ENV_SHARED') === ownPattern('ENV_SHARED'),
+    JSON.stringify({ tripPaths, tripNames, own: [lib.NEVER_SEND_PATHS, lib.NEVER_SEND_BASENAMES], variant: [patternIn('ENV_VARIANT'), ownPattern('ENV_VARIANT')] }).slice(0, 300));
+  // In process: inside the project, the temp folder, a secret name, an .env
+  // variant and a shared template, and a path that names no file.
+  const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'env-local-send-'));
+  temps.push(proj);
+  fs.mkdirSync(path.join(proj, '.git'));
+  for (const n of ['notes.md', '.env.production', '.env.example']) fs.writeFileSync(path.join(proj, n), 'x\n');
+  const why = (p) => lib.senderFileRefusal(p, { cwd: proj });
+  check('325c: the send rule passes project and temp files and refuses secret names',
+    why('notes.md') === null && why('.env.example') === null && /a secret file/.test(String(why('.env.production')))
+      && why('no-such-file.md') === null && /outside the project or the temp folder/.test(String(why(MODULE))),
+    JSON.stringify([why('notes.md'), why('.env.example'), why('.env.production'), why('no-such-file.md'), why(MODULE)]));
+}
+
 for (const d of temps) fs.rmSync(d, { recursive: true, force: true });
 console.log('');
 if (failures.length === 0) { console.log(passed + ' checks passed.\n'); process.exit(0); }

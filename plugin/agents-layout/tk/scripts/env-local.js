@@ -206,8 +206,68 @@ function describeLookup() {
   return `${PLACES[0]}, ${PLACES[1]}, or ${PLACES[2]}`;
 }
 
+// --- What a sender may read (issue #325, its close-out) ------------------------
+// ask-gpt.js, ask-gemini.js and gen-media.js send a file's contents off this
+// machine, and an agent chooses which file. A file goes only when, resolved
+// through links, it sits inside the project's folder or a temp folder, each
+// resolved through links too (on macOS /tmp is /private/tmp, and the OS's own
+// temp folder sits under /var/folders), and never when its name is one the
+// push check never pushes. The commands write their context and prompt files
+// to the temp folder, and the design step's images sit in the project.
+
+// The push check's never-push names (.claude/scripts/pre-push-check.js), copied
+// because that script runs when it is required and because the media script is
+// often run from a folder holding only itself and this file;
+// scripts/test-env-local.js holds this copy to the push check's source text.
+const NEVER_SEND_PATHS = ['.claude/settings.local.json'];
+const NEVER_SEND_BASENAMES = [
+  '.env', '.env.local',
+  'correction-ledger.jsonl', 'correction-heartbeat.jsonl',
+  'correction-rollup.json', 'correction-axial-map.json',
+  'correction-fixes.jsonl', 'correction-backfill.jsonl',
+  'correction-rows.json', 'correction-backfill-rows.json',
+  '.netrc', '_netrc',
+];
+// Every .env.<name> but one a project shares on purpose, as the push check reads it.
+const ENV_VARIANT = /^\.env\.[^/]+$/;
+const ENV_SHARED = /\.(?:example|sample|template|dist|defaults|vault)$/;
+
+function realOrNull(p) {
+  try { return fs.realpathSync(p); } catch (e) { return null; }
+}
+// The project's folder for a working directory: the nearest folder up that
+// holds .git, or the working directory itself when none does.
+function projectFolder(startDir) {
+  for (let dir = path.resolve(startDir); ; dir = path.dirname(dir)) {
+    if (fs.existsSync(path.join(dir, '.git'))) return dir;
+    if (path.dirname(dir) === dir) return path.resolve(startDir);
+  }
+}
+// Why `filePath` may not be sent, or null when it may. A path that names no
+// file is left to the caller's own not-found message. Options, there for
+// tests: cwd (default process.cwd()).
+function senderFileRefusal(filePath, options) {
+  const cwd = (options && options.cwd) || process.cwd();
+  const real = realOrNull(path.resolve(cwd, String(filePath)));
+  if (real === null) return null;
+  const project = realOrNull(projectFolder(cwd));
+  const inside = (dir) => dir !== null && (real === dir || real.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep));
+  if (![project, realOrNull('/tmp'), realOrNull(os.tmpdir())].some(inside)) {
+    return filePath + ' is outside the project or the temp folder, so it is not sent';
+  }
+  const name = path.basename(real);
+  const rel = inside(project) ? path.relative(project, real).split(path.sep).join('/') : null;
+  if (NEVER_SEND_BASENAMES.includes(name) || (rel !== null && NEVER_SEND_PATHS.includes(rel)) || (ENV_VARIANT.test(name) && !ENV_SHARED.test(name))) {
+    return filePath + ' is a secret file (' + name + '), which is never sent';
+  }
+  return null;
+}
+
 module.exports = {
   ALLOWED_KEYS,
+  NEVER_SEND_PATHS,
+  NEVER_SEND_BASENAMES,
+  senderFileRefusal,
   loadEnvLocal,
   parseEnvLocal,
   findProjectEnvLocal,

@@ -108,6 +108,34 @@ for (const file of ['ask-gpt.js', 'ask-gemini.js']) {
   check(file + ': control: review looks up the planted .env.local, then stops at the missing key', control.status === 1 && /^envfile /m.test(control.probe) && /_API_KEY not found/.test(control.stderr) && !/^sdk /m.test(control.probe), control.stderr.slice(0, 300) + ' | ' + control.probe);
 }
 
+// Issue #325, its close-out: what a sender may read. A file outside the project
+// and the temp folder, and a secret file inside the project, are refused before
+// any key is looked for, so no run here needs a key or reaches a model. A
+// context file in the temp folder, where the commands write theirs, still goes
+// on to the key check. Each case reads the refusal's own words, never only the
+// exit code, which the missing key would give anyway.
+{
+  console.log('\nwhat a sender may read');
+  const oneLine = (s) => String(s).replace(/\s+/g, ' ').trim().slice(0, 240);
+  const outside = path.join(__dirname, 'test-debate-session.js');
+  const secret = path.join(project, '.env.local');
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'debate-325c-'));
+  const inTemp = path.join(tempDir, 'ask-gpt-context-1-2.md');
+  fs.writeFileSync(inTemp, 'something to review\n');
+  const refusedOutside = (r) => r.status === 1 && /refused: [^\n]*outside the project or the temp folder/.test(r.stderr) && !/_API_KEY not found/.test(r.stderr);
+  const gpt = runScript('ask-gpt.js', ['review', '--context-file', outside]);
+  check('325c: the GPT sender refuses a file outside the project and the temp folder', refusedOutside(gpt), oneLine(gpt.stderr));
+  const gemini = runScript('ask-gemini.js', ['review', '--context-file', outside]);
+  check('325c: the Gemini sender refuses a file outside the project and the temp folder', refusedOutside(gemini), oneLine(gemini.stderr));
+  const secretRuns = ['ask-gpt.js', 'ask-gemini.js'].map(f => runScript(f, ['respond', '--context-file', path.join(project, 'context.md'), '--debate-file', secret]));
+  check('325c: the senders refuse a secret file inside the project',
+    secretRuns.every(r => r.status === 1 && /refused: [^\n]*a secret file/.test(r.stderr)), secretRuns.map(r => oneLine(r.stderr)).join(' | '));
+  const tempRuns = ['ask-gpt.js', 'ask-gemini.js'].map(f => runScript(f, ['review', '--context-file', inTemp]));
+  check('325c: the senders still read a context file in the temp folder',
+    tempRuns.every(r => r.status === 1 && /_API_KEY not found/.test(r.stderr) && !/refused/.test(r.stderr)), tempRuns.map(r => oneLine(r.stderr)).join(' | '));
+  fs.rmSync(tempDir, { recursive: true, force: true });
+}
+
 // Node floor guard (issue #197). Each script enforces its own package's floor:
 // openai 7.17.0 wants Node 22, @google/genai 2.23.0 wants Node 20. The guard sits
 // above `session`, so `session` drives it with no key and no SDK, and the message

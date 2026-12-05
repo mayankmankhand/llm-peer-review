@@ -45,7 +45,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { loadEnvLocal, describeLookup } = require('./env-local.js');
+const { loadEnvLocal, describeLookup, senderFileRefusal } = require('./env-local.js');
 
 // Node floor (issue #197). `@google/genai` 2.23.0 declares engines.node >=20.0.0
 // (lower than openai's 22, so each debate script enforces its own package's
@@ -423,6 +423,9 @@ Examples:
  * Checks file size before reading to prevent oversized payloads.
  */
 function readFile(filePath) {
+  // Checked again here, so no path reaches the model unchecked (issue #325).
+  const why = senderFileRefusal(filePath);
+  if (why) throw new Error('refused: ' + why);
   const absolutePath = path.isAbsolute(filePath)
     ? filePath
     : path.join(process.cwd(), filePath);
@@ -696,6 +699,13 @@ async function main() {
   console.error(`Using Gemini model: ${CONFIG.model}`);
 
   try {
+    // Each file named on the command line is checked before any key is looked
+    // for (issue #325, its close-out): only the project's files and the temp
+    // folder's go off this machine, and never a secret file.
+    for (const file of [args.contextFile, args.debateFile]) {
+      const why = file ? senderFileRefusal(file) : null;
+      if (why) throw new Error('refused: ' + why);
+    }
     const client = initGemini();
 
     switch (args.command) {

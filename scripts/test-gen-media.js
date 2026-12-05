@@ -354,6 +354,23 @@ console.log('gen-media.js');
   check(!logText.includes('sk-' + 'test-x'), 'fixture/headers: the token itself is never logged');
 }
 
+// ─── what it may send (issue #325, its close-out) ───────────────────────────
+// A prompt file or an image outside the project and the temp folder is refused
+// before anything is sent, with its own words, and so is a secret file; the
+// sandbox itself sits in the temp folder, so its own files still go.
+{
+  const NAME = '325c: the media script refuses a prompt file or image outside the project and the temp folder';
+  const sb = sandbox('send-rule', { OPENAI_API_KEY: FAKE.OPENAI_API_KEY, FAL_KEY: FAKE.FAL_KEY });
+  const outside = path.join(ROOT, 'scripts', 'test-gen-media.js');
+  const p = run(sb, ['--kind', 'image', '--prompt-file', outside, '--out', sb.out('hero.png')]);
+  const i = run(sb, ['--kind', 'matte', '--image', outside, '--out', sb.out('m.mp4')]);
+  const s = run(sb, ['--kind', 'image', '--prompt-file', sb.out('.env.local'), '--out', sb.out('hero.png')]);
+  const refused = (r, words) => r.status === 1 && r.json && new RegExp(words).test(String(r.json.error)) && r.requests.length === 0;
+  const pass = refused(p, 'outside the project or the temp folder') && refused(i, 'outside the project or the temp folder') && refused(s, 'a secret file');
+  if (pass) ok(NAME);
+  else bad(NAME + ' - ' + [p, i, s].map(r => r.status + ' ' + String(r.json && r.json.error).slice(0, 100) + ' requests ' + r.requests.length).join(' | '));
+}
+
 // ─── bad flags ───────────────────────────────────────────────────────────────
 {
   const sb = sandbox('flags', {});

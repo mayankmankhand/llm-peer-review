@@ -352,6 +352,10 @@ async function main() {
   // The file is read only when its prompt is used. A resume rerun that still carries a
   // --prompt-file whose temp file is gone must collect the paid job, not fail on it.
   if (needsPrompt && args['prompt-file'] !== undefined) {
+    // Only a file inside the project or the temp folder, and never a secret
+    // file, goes off this machine (issue #325, its close-out).
+    const why = envLocal().senderFileRefusal(args['prompt-file']);
+    if (why) return fail('refused: ' + why);
     try {
       // Node keeps a UTF-8 byte order mark as U+FEFF when it decodes, so strip one here or
       // the provider receives it as the prompt's first character.
@@ -364,6 +368,10 @@ async function main() {
   if (needsPrompt && !args.prompt) return fail('--prompt or --prompt-file is required for image and video');
   if (!resuming && kind === 'matte' && !args.image) return fail('--image (the input clip) is required for matte');
   if (args.image && !fs.existsSync(args.image)) return fail(`input file not found: ${args.image}`);
+  if (args.image) {
+    const why = envLocal().senderFileRefusal(args.image);
+    if (why) return fail('refused: ' + why);
+  }
   // The output directory is checked here, before any provider is called, so a missing
   // asset folder is found while it is still free to fix rather than after the bill.
   try {
