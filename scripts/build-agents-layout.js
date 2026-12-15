@@ -129,6 +129,16 @@ const CODEX_SKILL_POLICY = [
   '  allow_implicit_invocation: false',
   '',
 ].join('\n');
+// A command or skill marked `disable-model-invocation: true` runs only when
+// the user types it (issue #329): the same Codex setting, with its own reason.
+const CODEX_TYPED_ONLY_POLICY = [
+  '# The LLM Peer Review toolkit: this command runs only when the user types it.',
+  '# Codex never starts it by itself from a request; typing it still starts it.',
+  'policy:',
+  '  allow_implicit_invocation: false',
+  '',
+].join('\n');
+const typedOnly = (raw) => { const v = parseFrontmatter(raw).fields['disable-model-invocation']; return v !== undefined && yamlScalar(v) === 'true'; };
 // The upgrade's data: read only by the upgrade, which stays in Claude Code.
 const SHARED_NOT_EMITTED = ['conventions.md'];
 // A shared page the copy carries in a version of its own, written for these
@@ -198,8 +208,11 @@ function routeRules(title, script, why, what, does) {
 // The two helpers that take a tool's cheap tier; every other helper runs on
 // the session's model, as in Claude Code.
 const CHEAP_HELPERS = ['index-mapper', 'correction-extractor'];
-// The judges, which must never see the parent conversation (the canary rule).
-const JUDGES = ['audit-skeptic', 'fix-verifier', 'plan-critic', 'design-critic', 'design-comparer', 'decision-checker'];
+// The judges, which must never see the parent conversation (the canary rule),
+// are the agents whose file says `model: inherit`: the roles that must stay on
+// the session's model (issue #329). Read from the agent files, so a new judge
+// needs no list edit here.
+const isJudge = (fm) => fm.fields.model !== undefined && yamlScalar(fm.fields.model) === 'inherit';
 // The cheap tier by tool. Antigravity takes a tier name (inherit, flash or pro,
 // its subagents page, read 2026-10-30); Gemini CLI takes a model id, this one
 // from its subagents page's own example (read 2026-10-30). Codex documents no
@@ -455,13 +468,24 @@ function parseFrontmatter(raw) {
   const fields = {};
   const lists = {};
   let listKey = null;
+  let lastKey = null;
   for (const line of m[1].split(/\r?\n/)) {
     const item = /^\s+-\s+(.*)$/.exec(line);
     if (item && listKey) { lists[listKey].push(yamlScalar(item[1])); continue; }
+    // An indented line that is not a list item continues the value above it,
+    // as YAML folds a plain or quoted scalar (issue #329: a description on two
+    // lines was cut to its first). One whose value starts on the next line
+    // becomes that key's value.
+    const more = /^\s+(\S.*)$/.exec(line);
+    if (more && !item) {
+      if (listKey && lists[listKey].length === 0) { delete lists[listKey]; fields[listKey] = more[1].trimEnd(); lastKey = listKey; listKey = null; continue; }
+      if (lastKey) { fields[lastKey] += ' ' + more[1].trimEnd(); continue; }
+    }
     const kv = /^([A-Za-z_-]+):[ \t]*(.*)$/.exec(line);
     listKey = null;
+    lastKey = null;
     if (!kv) continue;
-    if (kv[2] === '') { listKey = kv[1]; lists[listKey] = []; } else fields[kv[1]] = kv[2];
+    if (kv[2] === '') { listKey = kv[1]; lists[listKey] = []; } else { fields[kv[1]] = kv[2]; lastKey = kv[1]; }
   }
   return { fields, lists, body: raw.slice(m[0].length) };
 }
@@ -571,7 +595,14 @@ function rewrite(text, fileRel, ctx, opts) {
     if (CLAUDE_CODE_ONLY.includes(name)) { ctx.unresolved.push(fileRel + ': Skill load of a Claude Code only skill: ' + m); return m; }
     return '`.agents/skills/' + emittedName(name) + '/SKILL.md`';
   });
-  text = text.replace(/`subagent_type\s*=\s*([a-z0-9][a-z0-9-]*)`/g, (m, name) => (name === 'general-purpose' ? m : 'the helper `' + name + '`'));
+  text = text.replace(/`subagent_type\s*[=:]\s*(["']?)([a-z0-9][a-z0-9-]*)\1`/g, (m, q, name) => (name === 'general-purpose' ? m : 'the helper `' + name + '`'));
+  // The colon and quoted forms outside backticks, for a known helper's name
+  // (issue #329), as the plugin build rewrites them; the survivor check in
+  // buildLayout reports any form left.
+  if (ctx.agentNames && ctx.agentNames.length) {
+    const re = new RegExp('subagent_type\\s*[=:]\\s*(["\']?)(' + ctx.agentNames.join('|') + ')\\1(?![\\w-])', 'g');
+    text = text.replace(re, (m, q, name) => 'the helper `' + name + '`');
+  }
   text = text.replace(PATH_TOKEN, (tok) => {
     const mapped = mapLayoutPath(tok);
     if (mapped === null) { ctx.unresolved.push(fileRel + ': ' + tok); return tok; }
@@ -634,7 +665,7 @@ function helperFiles(agent, ctx) {
   for (const s of preload) if (CLAUDE_CODE_ONLY.includes(s) || !ctx.skillNames.includes(s)) ctx.unresolved.push(fileRel + ': preloads a skill the layout does not carry: ' + s);
   const first = [];
   if (preload.length) first.push('Before anything else, read these skill files in full and follow them as part of these instructions: ' + preload.map(s => '`.agents/skills/' + emittedName(s) + '/SKILL.md`').join(', ') + '.');
-  if (JUDGES.includes(name)) first.push(CANARY_RULE);
+  if (isJudge(fm)) first.push(CANARY_RULE);
   const instructions = first.concat([rewrite(fm.body, fileRel, ctx).trim()]).join('\n\n') + '\n';
   const codexInstructions = (tools.includes('Bash') ? '' : CODEX_READ_NOTE + '\n\n') + instructions + (CODEX_HELPER_NOTES[name] ? '\n' + CODEX_HELPER_NOTES[name] + '\n' : '');
   if (codexInstructions.includes("'''") || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(codexInstructions)) ctx.unresolved.push(fileRel + ': the body cannot be a TOML literal string');
@@ -720,12 +751,13 @@ function buildLayout(opts) {
   const overrides = Object.assign({}, LAYOUT_OVERRIDES);
   overrides['rules/toolkit.md'] = [{ phrase: RULES_STAMP_TAIL, replace: LAYOUT_STAMP_TAIL }, { phrase: RULES_PUSH_LINE, replace: LAYOUT_PUSH_LINE }];
   if (opts.seedInstallModes) overrides['rules/toolkit.md'].push({ phrase: opts.seedInstallModes, replace: LAYOUT_INSTALL_PARAGRAPH });
-  const ctx = { src, unresolved: [], overrides, siteOverrides: opts.siteOverrides || {}, skillNames: inv.skillNames };
+  const ctx = { src, unresolved: [], overrides, siteOverrides: opts.siteOverrides || {}, skillNames: inv.skillNames, agentNames: inv.agents.map(a => a.name) };
 
   for (const c of inv.commands) {
     if (CLAUDE_CODE_ONLY.includes(c.name)) continue;
     const raw = fs.readFileSync(c.abs, 'utf8');
     put('skills/' + emittedName(c.name) + '/SKILL.md', skillFile(raw, c.name, 'commands/' + c.rel, firstHeading(raw) || c.name, ctx));
+    if (typedOnly(raw)) put('skills/' + emittedName(c.name) + '/agents/openai.yaml', CODEX_TYPED_ONLY_POLICY);
   }
   for (const f of inv.skillFiles) {
     const top = f.rel.split('/')[0];
@@ -746,6 +778,7 @@ function buildLayout(opts) {
       put(at, skillFile(raw, top, 'skills/' + f.rel, '', ctx));
       const invocable = parseFrontmatter(raw).fields['user-invocable'];
       if ((invocable !== undefined && yamlScalar(invocable) === 'false') || OPENED_BY_PATH.includes(top)) put('skills/' + emittedName(top) + '/agents/openai.yaml', CODEX_SKILL_POLICY);
+      else if (typedOnly(raw)) put('skills/' + emittedName(top) + '/agents/openai.yaml', CODEX_TYPED_ONLY_POLICY);
     }
     else if (rest.endsWith('.md')) put(at, rewrite(fs.readFileSync(f.abs, 'utf8'), 'skills/' + f.rel, ctx));
     else put(at, fs.readFileSync(f.abs));
@@ -802,7 +835,10 @@ function buildLayout(opts) {
   for (const [rel, content] of files) {
     if (typeof content !== 'string' || rel.startsWith('tk/scripts/')) continue;
     const bare = content.split(MARK_BEGIN).join('').split(MARK_END).join('');
-    for (const [label, re] of [['an include line', /^[ \t]*!`[^`\n]*`[ \t]*$/m], ['Skill(', /Skill\(/], ['the plugin root', /CLAUDE_PLUGIN_ROOT/], ['a tk: name', /tk:/], ['a plugin reload', /reload-plugins/]]) {
+    // A helper reference by a known helper's name in any form (issue #329):
+    // every form the build knows is translated, so one left is a form it does not.
+    const helperRef = new RegExp('subagent_type["\'`]?\\s*[=:]\\s*["\'`]?(?:' + (ctx.agentNames.length ? ctx.agentNames.join('|') : '(?!)') + ')(?![\\w-])');
+    for (const [label, re] of [['an include line', /^[ \t]*!`[^`\n]*`[ \t]*$/m], ['Skill(', /Skill\(/], ['the plugin root', /CLAUDE_PLUGIN_ROOT/], ['a tk: name', /tk:/], ['a plugin reload', /reload-plugins/], ['a helper reference', helperRef]]) {
       const m = re.exec(bare);
       if (m) ctx.unresolved.push(rel + ': ' + label + ' survives: ' + bare.slice(Math.max(0, m.index - 40), m.index + 40).replace(/\s+/g, ' '));
     }

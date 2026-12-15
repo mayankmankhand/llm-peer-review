@@ -63,7 +63,16 @@ const PORTABLE_SCRIPTS = ['ask-gemini.js', 'ask-gpt.js', 'browse.js', 'checkpoin
 // browse.js and pre-push-check.js name them in usage text and comments only.
 const NAMES_PLUGIN_PATHS = ['ask-gemini.js', 'ask-gpt.js', 'browse.js', 'env-local.js', 'gen-media.js', 'pre-push-check.js', 'run-checks.js'];
 const CHEAP = { 'index-mapper': true, 'correction-extractor': true };
-const JUDGES = ['audit-skeptic', 'fix-verifier', 'plan-critic', 'design-critic', 'design-comparer', 'decision-checker'];
+// The judges are the agents whose file says `model: inherit` (issue #329): they
+// must stay on the session's model and never see the parent conversation, so a
+// new judge needs no list edit here or in the build. Read from the agent files.
+const JUDGES = (() => {
+  try {
+    return fs.readdirSync(path.join(SRC, 'agents')).filter(n => n.endsWith('.md'))
+      .filter(n => /^model:[ \t]*inherit[ \t]*$/m.test((/^---\n([\s\S]*?)\n---/.exec(fs.readFileSync(path.join(SRC, 'agents', n), 'utf8')) || [])[1] || ''))
+      .map(n => n.slice(0, -3));
+  } catch (e) { return []; }
+})();
 
 let plugin = null;
 let layoutLib = null;
@@ -136,8 +145,22 @@ function makeFixture() {
   write(src, 'skills/shared/small.md', '# Small fragment\n\nSMALL-MARKER pasted in place.\n');
   write(src, 'skills/shared/big.md', '# Big fragment\n\nBIG-MARKER\n' + 'A line of padding text for the big fragment.\n'.repeat(80));
   write(src, 'skills/shared/html-viewing.md', '# HTML Viewing Rules\n\nIntro.\n\n## Viewing the Artifact\n\nThe gate.\n\n## Publishing the Artifact (the primary viewport)\n\nPublish it.\n');
-  write(src, 'skills/demo/SKILL.md', '---\nname: demo\ndescription: A demo skill.\nallowed-tools: Bash(node *)\n---\n\nBEFORE-LINE\n!`cat .claude/skills/shared/small.md`\nMIDDLE-LINE\n!`cat .claude/skills/shared/big.md`\nAFTER-LINE\n');
+  write(src, 'skills/demo/SKILL.md', '---\nname: demo\ndescription: A demo skill.\nallowed-tools: Bash(node *)\n---\n\nBEFORE-LINE\n!`cat .claude/skills/shared/small.md`\nMIDDLE-LINE\n!`cat .claude/skills/shared/big.md`\nAFTER-LINE\n'
+    // #329: the other two forms of a helper reference, beside the backticked one.
+    + 'REF-COLON subagent_type: plain-finder here.\nREF-QUOTED subagent_type="plain-finder" there.\nREF-TICKED `subagent_type=plain-finder` too.\n');
   for (const s of ['explore', 'create-plan', 'execute', 'review', 'document']) write(src, 'commands/' + s + '.md', '# The ' + s + ' stage\n\nWork.\n');
+  // #329: a description written on two lines, in a skill and in a helper.
+  write(src, 'skills/twoline/SKILL.md', '---\nname: twoline\ndescription: First half of the description\n  and its second half.\n---\n\nBody.\n');
+  // #329: a command and a skill only the user starts.
+  write(src, 'commands/typed.md', '---\ndescription: A command only the user types.\ndisable-model-invocation: true\n---\n\n# Typed\n\nWork.\n');
+  write(src, 'skills/typedskill/SKILL.md', '---\nname: typedskill\ndescription: A skill only the user types.\ndisable-model-invocation: true\n---\n\nBody.\n');
+  // #329: a form of a helper reference the build does not translate, which the
+  // survivor check must report instead of shipping.
+  write(src, 'skills/leftover/SKILL.md', '---\nname: leftover\ndescription: A leftover reference.\n---\n\nA JSON dispatch: {"subagent_type": "plain-finder"}.\n');
+  // #329: a judge the build has never seen (its file says model: inherit) and
+  // a plain helper on a named model.
+  write(src, 'agents/trial-judge.md', '---\nname: trial-judge\ndescription: A judge the build has never seen,\n  written on two lines.\ntools: Read\nmodel: inherit\neffort: high\n---\n\nJudge it.\n');
+  write(src, 'agents/plain-finder.md', '---\nname: plain-finder\ndescription: A plain finder.\ntools: Read\nmodel: sonnet\neffort: medium\n---\n\nFind it.\n');
   return src;
 }
 let fixture = null;
@@ -162,6 +185,54 @@ const demo = fixture ? text(fixture.files.get('skills/demo/SKILL.md')) : '';
   const idText = fs.existsSync(path.join(SRC, 'skills/shared/finding-id-system.md')) ? fs.readFileSync(path.join(SRC, 'skills/shared/finding-id-system.md'), 'utf8').split('\n')[0] : '\0';
   check('287: a fragment under 3 KB is inlined in place', inPlace && L('skills/review-code-criteria/SKILL.md').includes(idText),
     why('fixture in place ' + inPlace + '; ' + JSON.stringify(demo.slice(0, 160))));
+}
+
+// 4b. Four things the build lost (issue #329), on the fixture.
+const F = (rel) => (fixture ? text(fixture.files.get(rel)) : '');
+{
+  const skill = frontmatter(F('skills/twoline/SKILL.md')) || '';
+  const helper = F('codex/agents/trial-judge.toml');
+  check('329: a description on two lines is joined in the copy',
+    skill.includes('description: "First half of the description and its second half."')
+      && helper.includes('description = "A judge the build has never seen, written on two lines."')
+      && /description: "A judge the build has never seen, written on two lines\."/.test(F('gemini/agents/trial-judge.md')),
+    why(JSON.stringify(skill) + ' | ' + JSON.stringify((/^description = .*$/m.exec(helper) || [''])[0])));
+}
+{
+  const typed = F('skills/typed/agents/openai.yaml');
+  const typedSkill = F('skills/typedskill/agents/openai.yaml');
+  const off = (t) => /^policy:\n  allow_implicit_invocation: false$/m.test(t);
+  check('329: a typed-only command and skill get the no-implicit-start file',
+    off(typed) && off(typedSkill) && !(fixture && fixture.files.has('skills/demo/agents/openai.yaml')) && !(fixture && fixture.files.has('skills/twoline/agents/openai.yaml')),
+    why(JSON.stringify(typed) + ' | ' + JSON.stringify(typedSkill)));
+}
+{
+  const unresolved = fixture ? fixture.unresolved : [];
+  check('329: the colon and quoted helper references are translated',
+    demo.includes('REF-COLON the helper `plain-finder` here.') && demo.includes('REF-QUOTED the helper `plain-finder` there.')
+      && demo.includes('REF-TICKED the helper `plain-finder` too.') && !/subagent_type/.test(demo)
+      && unresolved.some(u => /^skills\/leftover\/SKILL\.md: a helper reference survives/.test(u))
+      && !unresolved.some(u => /^skills\/demo\/SKILL\.md: a helper reference survives/.test(u)),
+    why(JSON.stringify(demo.split('\n').filter(l => /^REF-/.test(l))) + ' | ' + JSON.stringify(unresolved.filter(u => /helper reference/.test(u)))));
+}
+{
+  const judged = ['codex/agents/trial-judge.toml', 'antigravity/agents/trial-judge.md', 'gemini/agents/trial-judge.md'].map(F);
+  const plain = ['codex/agents/plain-finder.toml', 'antigravity/agents/plain-finder.md', 'gemini/agents/plain-finder.md'].map(F);
+  check('329: a new judge gets the canary line with no list edit',
+    judged.every(t => /CANARY/.test(t)) && plain.every(t => t !== '' && !/CANARY/.test(t)) && JUDGES.length === 6 && JUDGES.includes('audit-skeptic'),
+    why(judged.map(t => /CANARY/.test(t)).join(',') + ' / ' + plain.map(t => /CANARY/.test(t)).join(',') + ' / judges ' + JUDGES.join(',')));
+}
+{
+  // Three hand-written entries no other case guards: the manual's two section
+  // cuts and the write-up command's seed path. Each line below fails when its
+  // entry is deleted from the build script (checked by deleting each once).
+  const ref = L('tk/skills/shared/toolkit-reference.md');
+  const doc = L('skills/document/SKILL.md');
+  check('329: the two manual section cuts and the seed path override are pinned',
+    ref.includes('## Versions and Updates\n\nClaude Code only. This copy\'s version is in `.agents/tk/version.json`')
+      && ref.includes('## Permissions\n\nClaude Code only. The agents that read this copy run under their own permission modes.')
+      && doc.includes('`.agents/tk/seed/LESSONS-detail.md`') && !/(^|[^/])`seed\/LESSONS-detail\.md`/m.test(doc),
+    why('versions ' + ref.includes('## Versions and Updates\n\nClaude Code only.') + ', permissions ' + ref.includes('## Permissions\n\nClaude Code only.') + ', seed ' + doc.includes('`.agents/tk/seed/LESSONS-detail.md`')));
 }
 
 // 5. Each stage ends by naming the next stage and its command, and the last
