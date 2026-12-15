@@ -580,6 +580,36 @@ const undoneRoot = (repo) => path.join(repo, 'reports', 'receipts', 'write-guard
       && fs.readFileSync(path.join(undoneRoot(repo), 'kept-finder', 'a.txt'), 'utf8') === 'a changed by the helper\n',
     show(end));
 }
+// #329: end deleted a changed file and wrote the old text in its place, so a
+// program that still held the file open (a helper's process that outlived its
+// answer) went on writing to a file nobody could see. When a restore follows,
+// the changed file is moved into the kept-text folder, so what the program
+// writes later lands in the kept copy. Windows does not let a file held open
+// be moved this way, so the case runs on Linux and macOS only.
+if (process.platform === 'win32') {
+  console.log('  skip  the held-open case of issue 329: Windows does not move a file held open');
+} else {
+  const repo = makeRepo();
+  write(repo, 'b.txt', 'b edited before begin\n');
+  guard(repo, 'begin', 'held-open');
+  const fdA = fs.openSync(path.join(repo, 'a.txt'), 'a');
+  const fdB = fs.openSync(path.join(repo, 'b.txt'), 'a');
+  fs.writeSync(fdA, 'helper wrote\n');
+  fs.writeSync(fdB, 'helper wrote\n');
+  const end = guard(repo, 'end', 'held-open');
+  fs.writeSync(fdA, 'LATER\n');
+  fs.writeSync(fdB, 'LATER\n');
+  fs.closeSync(fdA);
+  fs.closeSync(fdB);
+  const keptA = path.join(undoneRoot(repo), 'held-open', 'a.txt');
+  const keptB = path.join(undoneRoot(repo), 'held-open', 'b.txt');
+  const keptText = (p) => (fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : '');
+  check('329: a file held open across end keeps later writes in the kept copy',
+    end.status === 0 && /^INVALID: reverted 2 change\(s\)/.test(end.stdout)
+      && keptText(keptA) === 'a committed\nhelper wrote\nLATER\n' && read(repo, 'a.txt') === 'a committed\n'
+      && keptText(keptB) === 'b edited before begin\nhelper wrote\nLATER\n' && read(repo, 'b.txt') === 'b edited before begin\n',
+    show(end) + ' | kept a ' + JSON.stringify(keptText(keptA)) + ' kept b ' + JSON.stringify(keptText(keptB)) + ' | a ' + JSON.stringify(read(repo, 'a.txt')));
+}
 {
   const repo = makeRepo();
   write(repo, 'b.txt', 'b edited before begin\n');

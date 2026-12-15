@@ -308,7 +308,12 @@ const stuck = [];
 // The text end is about to undo, kept first, in the label's kept-text folder.
 let undoneDir = null;
 const kept = [];
-function keepUndone(rel) {
+// `moving` (issue #329): a restore or a removal follows, so the file is moved
+// into the folder with a rename rather than copied. A program that still holds
+// it open then keeps writing to the kept copy, not to a file the restore
+// deletes. Where the rename fails (the folder on another drive, say), the file
+// is copied, as before.
+function keepUndone(rel, moving) {
   const abs = path.join(ROOT, rel);
   let st;
   try { st = fs.lstatSync(abs); } catch (e) { return; }
@@ -316,6 +321,9 @@ function keepUndone(rel) {
   if (undoneDir === null) undoneDir = freeUndoneDir();
   const dest = path.join(undoneDir, rel);
   fs.mkdirSync(path.dirname(dest), { recursive: true });
+  if (moving) {
+    try { fs.renameSync(abs, dest); kept.push(rel); return; } catch (e) { /* copied below */ }
+  }
   fs.copyFileSync(abs, dest);
   kept.push(rel);
 }
@@ -348,7 +356,7 @@ for (const rel of [...new Set([...Object.keys(now), ...Object.keys(snap.files)])
     // one of its commits: nothing here can rebuild its folder, and deleting it
     // would lose whatever in it was never pushed. It stays as it is, named.
     if (entry && entry.submodule) { left.push(rel); continue; }
-    keepUndone(rel);
+    keepUndone(rel, true);
     if (entry) restoreFromHead(rel, entry);
     else removePath(rel);
     if ((index.get(rel) || null) !== (entry ? entry.mode + ' ' + entry.object + ' 0' : null)) {
@@ -375,7 +383,8 @@ for (const rel of [...new Set([...Object.keys(now), ...Object.keys(snap.files)])
   }
   if (treeChanged) {
     const abs = path.join(ROOT, rel);
-    keepUndone(rel);
+    // A path in state 'other' is left where it is, so its text is copied.
+    keepUndone(rel, before.state !== 'other');
     if (before.state === 'absent') removePath(rel);
     else if (before.state.startsWith('link:')) {
       fs.rmSync(abs, { recursive: true, force: true });
