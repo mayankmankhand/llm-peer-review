@@ -58,6 +58,13 @@ function run(dir, args, extraEnv) {
   return { status: r.status, stdout: r.stdout, stderr: r.stderr, json };
 }
 const finalize = (dir) => run(dir, ['--finalize']);
+// Write a tree of files into a scratch repo, making each parent folder.
+function writeTree(repo, files) {
+  for (const [rel, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true });
+    fs.writeFileSync(path.join(repo, rel), text);
+  }
+}
 
 // A map in the shape /index step 4 writes.
 const GOOD_MAP = [
@@ -260,6 +267,83 @@ function initRepo(repo) {
   const expected = ['.agents/skills/our-own/SKILL.md', '.codex/agents/our-helper.toml', 'AGENTS.md', 'README.md', 'src/app.js'];
   check('287: the scan leaves out the toolkit\'s copy for other agents and keeps the project\'s own files',
     r.status === 0 && JSON.stringify(listed) === JSON.stringify(expected) && m.skipCounts && m.skipCounts.toolkit === 4,
+    JSON.stringify(listed) + ' ' + JSON.stringify(m.skipCounts) + ' ' + r.stderr.slice(0, 200));
+}
+{
+  // #329: the copy's manifest is a file in the project, so any path it names
+  // was hidden from the map: a manifest naming src/payments.js dropped it
+  // silently. Only a path under the copy's own folders (.agents/, .codex/,
+  // .gemini/) is taken; every shipped entry sits there.
+  const repo = fresh('scan-toolkit-manifest-outside');
+  initRepo(repo);
+  const files = {
+    'README.md': '# app\n',
+    'src/app.js': 'module.exports = 1;\n',
+    '.agents/skills/explore/SKILL.md': '---\nname: explore\n---\n',
+    '.agents/tk/scripts/run-checks.js': '// the copy\n',
+    '.codex/agents/audit-skeptic.toml': 'name = "audit-skeptic"\n',
+  };
+  const manifest = { version: '9.9.9', files: {
+    'skills/explore/SKILL.md': { path: '.agents/skills/explore/SKILL.md', tool: 'all', sha256: 'x' },
+    'tk/scripts/run-checks.js': { path: '.agents/tk/scripts/run-checks.js', tool: 'all', sha256: 'x' },
+    'codex/agents/audit-skeptic.toml': { path: '.codex/agents/audit-skeptic.toml', tool: 'codex', sha256: 'x' },
+    'stray/app.js': { path: 'src/app.js', tool: 'all', sha256: 'x' },
+  } };
+  files['.agents/tk/manifest.json'] = JSON.stringify(manifest, null, 2) + '\n';
+  writeTree(repo, files);
+  git(repo, ['add', '-A']);
+  git(repo, ['commit', '-qm', 'init']);
+  const r = run(repo, []);
+  const m = r.json || {};
+  const listed = (m.chunks || []).flatMap((c) => c.files.map((f) => f.path)).sort();
+  check('329: a manifest path outside the copy folders hides nothing',
+    r.status === 0 && JSON.stringify(listed) === JSON.stringify(['README.md', 'src/app.js']) && m.skipCounts && m.skipCounts.toolkit === 4,
+    JSON.stringify(listed) + ' ' + JSON.stringify(m.skipCounts) + ' ' + r.stderr.slice(0, 200));
+}
+{
+  // #329: a tracked link was listed as an ordinary file, so a mapper helper
+  // read whatever it pointed at, a file outside the project included, under a
+  // name the secret patterns pass. A link to a file outside, a link to a file
+  // inside and a link to a folder are each skipped under the reason link.
+  const repo = fresh('scan-links');
+  initRepo(repo);
+  const outsideFile = path.join(sandbox, 'outside-secret-' + counter + '.txt');
+  fs.writeFileSync(outsideFile, 'TOP SECRET\n');
+  writeTree(repo, { 'README.md': '# app\n', 'inside.md': '# inside\n', 'src/app.js': 'module.exports = 1;\n' });
+  fs.symlinkSync(outsideFile, path.join(repo, 'notes-outside.md'));
+  fs.symlinkSync('inside.md', path.join(repo, 'notes-inside.md'));
+  fs.symlinkSync('src', path.join(repo, 'folder-link'));
+  git(repo, ['add', '-A']);
+  git(repo, ['commit', '-qm', 'init']);
+  const r = run(repo, []);
+  const m = r.json || {};
+  const listed = (m.chunks || []).flatMap((c) => c.files.map((f) => f.path)).sort();
+  const tree = (m.directoryTree || []).join('\n');
+  check('329: a linked file is skipped as a link',
+    r.status === 0 && JSON.stringify(listed) === JSON.stringify(['README.md', 'inside.md', 'src/app.js'])
+      && !/notes-outside|notes-inside|folder-link/.test(tree) && m.skipCounts && m.skipCounts.link === 3,
+    JSON.stringify(listed) + ' ' + JSON.stringify(m.skipCounts) + ' ' + tree.slice(0, 200) + r.stderr.slice(0, 200));
+}
+{
+  // #329: four more names that carry secrets in common setups: direnv's
+  // .envrc, npm's .npmrc (a registry token), a Google OAuth client file and a
+  // Terraform variables file. Each is skipped as a secret.
+  const repo = fresh('scan-more-secrets');
+  initRepo(repo);
+  writeTree(repo, {
+    'README.md': '# app\n',
+    '.envrc': 'export API_TOKEN=dummy\n',
+    '.npmrc': '//registry.example.invalid/:_authToken=dummy\n',
+    'config/client_secret_1234.apps.json': '{"installed":{"client_secret":"dummy"}}\n',
+    'infra/prod.tfvars': 'db_password = "dummy"\n',
+  });
+  git(repo, ['add', '-A']);
+  git(repo, ['commit', '-qm', 'init']);
+  const r = run(repo, []);
+  const m = r.json || {};
+  const listed = (m.chunks || []).flatMap((c) => c.files.map((f) => f.path)).sort();
+  check('329: the four more secret names are skipped',
+    r.status === 0 && JSON.stringify(listed) === JSON.stringify(['README.md']) && m.skipCounts && m.skipCounts.secret === 4,
     JSON.stringify(listed) + ' ' + JSON.stringify(m.skipCounts) + ' ' + r.stderr.slice(0, 200));
 }
 {
@@ -705,6 +789,18 @@ const SORTED_BLOCKS = [
   const r = merge(repo);
   const j = r.json || {};
   check('254 merge: the block a new file was sent with comes back as a replacement, every file covered', r.status === 0 && JSON.stringify(j.merge) === JSON.stringify({ kept: 4, replaced: ['lib/c.js'], added: [], dropped: [], notReturned: [], uncovered: 0 }), r.stdout.slice(0, 300) + ' ' + JSON.stringify(j.merge));
+}
+{
+  // #329: the merge reads the end commit's files from git, where a link is a
+  // 120000 entry; it is left out as the scan leaves it out, so a link added
+  // after the map is neither sent nor counted as uncovered.
+  const { repo } = deltaRepo('merge-link');
+  fs.symlinkSync('c.js', path.join(repo, 'lib', 'link.js'));
+  const b = commitAll(repo, 'B');
+  fs.writeFileSync(path.join(repo, 'CODEBASE_MAP.md.tmp'), tempMap(b, []));
+  const r = merge(repo);
+  const j = r.json || {};
+  check('329: the merge leaves a link out of the commit\'s files', r.status === 0 && JSON.stringify(j.merge) === JSON.stringify({ kept: 5, replaced: [], added: [], dropped: [], notReturned: [], uncovered: 0 }), r.stdout.slice(0, 300) + ' ' + JSON.stringify(j.merge));
 }
 {
   // A block sent out but not returned (its subagent renamed it, say) keeps its

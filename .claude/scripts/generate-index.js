@@ -73,6 +73,10 @@ const SKIP_SECRET_PATTERNS = [
   /(^|\/)\.aws\//i,               // ~/.aws/credentials checked in by mistake
   /(^|\/)\.ssh\//i,
   /\.htpasswd$/i,
+  /(^|\/)\.envrc$/i,              // direnv's exported variables (issue #329)
+  /(^|\/)\.npmrc$/i,              // npm registry tokens
+  /(^|\/)client_secret[^/]*\.json$/i, // Google OAuth client files
+  /\.tfvars(\.json)?$/i,          // Terraform variable values
 ];
 
 // Minified-file patterns - the extension-based check above does not catch
@@ -98,8 +102,11 @@ function toolkitCopyPaths() {
   toolkitCopy = new Set();
   try {
     const manifest = JSON.parse(fs.readFileSync(path.join(cwd, ".agents", "tk", "manifest.json"), "utf8"));
+    // Only a path under the copy's own folders (issue #329): the manifest is a
+    // file in the project, and any other path it named left that file out of
+    // the map without a word.
     for (const entry of Object.values(manifest.files || {})) {
-      if (entry && typeof entry.path === "string" && !entry.block) toolkitCopy.add(entry.path);
+      if (entry && typeof entry.path === "string" && !entry.block && /^\.(?:agents|codex|gemini)\//.test(entry.path)) toolkitCopy.add(entry.path);
     }
     toolkitCopy.add(".agents/tk/manifest.json");
   } catch (e) {
@@ -431,11 +438,20 @@ function git(args) {
 function inventory() {
   const allFiles = git(["ls-files", "-z"]).split("\0").filter(Boolean);
   const files = [];
-  const skipCounts = { binary: 0, lockfile: 0, secret: 0, minified: 0, oversized: 0, missing: 0, toolkit: 0 };
+  const skipCounts = { binary: 0, lockfile: 0, secret: 0, minified: 0, oversized: 0, missing: 0, toolkit: 0, link: 0 };
   for (const f of allFiles) {
     const reason = classifySkip(f);
     if (reason) {
       skipCounts[reason]++;
+      continue;
+    }
+    // A tracked link (issue #329): its size and text are whatever it points
+    // at, a file outside the project included, under a name the secret
+    // patterns pass. Skipped before anything follows it.
+    let linked = false;
+    try { linked = fs.lstatSync(path.join(cwd, f)).isSymbolicLink(); } catch { linked = false; }
+    if (linked) {
+      skipCounts.link++;
       continue;
     }
     const tokens = estimateTokens(path.join(cwd, f));
@@ -462,15 +478,16 @@ function inventory() {
 // with the scan's skip rules and size cap: the merge's view of the files the
 // refresh scan saw, so an edit or a deletion made while the subagents run
 // cannot change which blocks count as sent. Sizes come from the commit's
-// blobs; a submodule entry has none and is left out. Throws when git fails.
+// blobs; a submodule entry has none and is left out, and so is a link (mode
+// 120000, issue #329), as the scan leaves it out. Throws when git fails.
 function inventoryAt(commit) {
   const files = [];
   for (const entry of git(["ls-tree", "-r", "-l", "-z", commit]).split("\0")) {
-    const m = /^\S+ blob \S+ +(\d+)\t([\s\S]+)$/.exec(entry);
-    if (!m || classifySkip(m[2])) continue;
-    const tokens = Math.ceil(Number(m[1]) / 4);
+    const m = /^(\d+) blob \S+ +(\d+)\t([\s\S]+)$/.exec(entry);
+    if (!m || m[1] === "120000" || classifySkip(m[3])) continue;
+    const tokens = Math.ceil(Number(m[2]) / 4);
     if (tokens > MAX_FILE_TOKENS) continue;
-    files.push({ path: m[2], tokens });
+    files.push({ path: m[3], tokens });
   }
   return files;
 }

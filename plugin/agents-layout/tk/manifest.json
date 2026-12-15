@@ -655,7 +655,7 @@
     "tk/scripts/generate-index.js": {
       "path": ".agents/tk/scripts/generate-index.js",
       "tool": "all",
-      "sha256": "f13262b4f8e27c91201ecdc776ebf6a08d88f771155e6b14e32d5d3cf54afa76"
+      "sha256": "c459d8ecec977bdf2f5ab7c881100341f1126de396922e69b80d6bea6640cf41"
     },
     "tk/scripts/host-read.js": {
       "path": ".agents/tk/scripts/host-read.js",
