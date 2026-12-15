@@ -42,7 +42,8 @@
   Inline HTML (Claude-generated review text) is allowed in: looksGood
   items, a finding's "what", and every field "value". Those render via
   innerHTML after a cleaner that keeps code, strong, em, b, i, br, pre, a
-  (with a safe href) and img (with a data: or https src), and turns any other
+  (with a safe href) and img (with an https src, or a base64 png, jpeg,
+  gif, webp or svg data: src), and turns any other
   tag into text. Emoji in the JSON are literal (rendered directly).
 
   {

@@ -25,8 +25,8 @@
   missing or empty. Inline trusted HTML (Claude-generated cycle text) is
   allowed in: subtitle, whatShipped, each file's "note", each docDelta's
   "note", and the prNote. Those render via innerHTML after a cleaner that keeps
-  code, strong, em, b, i, br, pre, a (with a safe href) and img (with a data: or
-  https src), and turns any other tag into text. Emoji are literal.
+  code, strong, em, b, i, br, pre, a (with a safe href) and img (with an https src, or a base64 png, jpeg,
+  gif, webp or svg data: src), and turns any other tag into text. Emoji are literal.
 
   {
     "title":   "Cycle Summary",                  // h1 text (defaults to "Cycle Summary")

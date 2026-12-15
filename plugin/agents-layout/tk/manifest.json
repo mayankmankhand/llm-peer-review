@@ -355,7 +355,7 @@
     "skills/index/SKILL.md": {
       "path": ".agents/skills/index/SKILL.md",
       "tool": "all",
-      "sha256": "bdba105f9f67be1cf31e1dfba04e04bcd6ab0f6355d8027fe6adb7807105b5da"
+      "sha256": "dbc080d3a6b85056cc18baa8c1e2c6bcd06de843fe3e6757a2d7247bbbbef737"
     },
     "skills/learning-opportunity/SKILL.md": {
       "path": ".agents/skills/learning-opportunity/SKILL.md",
@@ -490,7 +490,7 @@
     "skills/review-full/SKILL.md": {
       "path": ".agents/skills/review-full/SKILL.md",
       "tool": "all",
-      "sha256": "06de4a83a5b9db6905d80a2dc9fd3213399372fc74108228e7644e6e839bbed9"
+      "sha256": "b33404745954c816c516c824e83f30878cfd4e1ecfd322b3d0ec69d5c248166f"
     },
     "skills/review-page/SKILL.md": {
       "path": ".agents/skills/review-page/SKILL.md",
@@ -550,7 +550,7 @@
     "skills/review/SKILL.md": {
       "path": ".agents/skills/review/SKILL.md",
       "tool": "all",
-      "sha256": "71ee330ad4b1dfe4fd16159c80c727c9a638d4fd34f20f96988c56ceb62d4816"
+      "sha256": "06ae2977731c9c06fc7cb9c2cb485708b569fb115cbc15066104a52179b1d95a"
     },
     "skills/security-audit/SKILL.md": {
       "path": ".agents/skills/security-audit/SKILL.md",
@@ -800,7 +800,7 @@
     "tk/skills/shared/hitl-loop.md": {
       "path": ".agents/tk/skills/shared/hitl-loop.md",
       "tool": "all",
-      "sha256": "4dd7efada619bd9a149952eff0e73264642bef36ab57c0d31bfb61a10cd2623a"
+      "sha256": "ffadff6124abb2d11292fada156285a9b2a311b50e4e5184366a7b970487c241"
     },
     "tk/skills/shared/hitl-stages.md": {
       "path": ".agents/tk/skills/shared/hitl-stages.md",
@@ -860,7 +860,7 @@
     "tk/skills/shared/report-format.md": {
       "path": ".agents/tk/skills/shared/report-format.md",
       "tool": "all",
-      "sha256": "fac056e01f5f57a14945e804ea586630bee517053267a1bd6cf5b1818b1b1dcb"
+      "sha256": "d24d65bcd32015699042a4396a5af094617b34c12074e8d840b3e8ec82263414"
     },
     "tk/skills/shared/severity-anchors.md": {
       "path": ".agents/tk/skills/shared/severity-anchors.md",
@@ -870,37 +870,37 @@
     "tk/skills/shared/shells/audit-shell.html": {
       "path": ".agents/tk/skills/shared/shells/audit-shell.html",
       "tool": "all",
-      "sha256": "e24eeb9469e24b44906d93d874301d3daaa42ec88531e8d03018d717f3e0cb05"
+      "sha256": "259f9a62bc98ac974a3b7e26656c765f1c6dd275ae3764ceb3b4d8c4e8dd2d41"
     },
     "tk/skills/shared/shells/debate-shell.html": {
       "path": ".agents/tk/skills/shared/shells/debate-shell.html",
       "tool": "all",
-      "sha256": "d13a2d07af6a660f9740db15492bfa4bab1ea88e649e2cfbff534b428d07796e"
+      "sha256": "1b2b13eca947554215784fb6c5045420ad7e08c65ec5696c8584a8fd607b7391"
     },
     "tk/skills/shared/shells/document-shell.html": {
       "path": ".agents/tk/skills/shared/shells/document-shell.html",
       "tool": "all",
-      "sha256": "d20c7f70f9a90877b979bc291c22d5d2c8904231f1b0853b4f37b711c7cc62b0"
+      "sha256": "552319bc1031fbda46ccf12ff8cd01b9db2eb763b38abf4a65e5637e0fdb625c"
     },
     "tk/skills/shared/shells/docview-shell.html": {
       "path": ".agents/tk/skills/shared/shells/docview-shell.html",
       "tool": "all",
-      "sha256": "b4ffaafaa400b15055acaa4d3d9a2ef50c2322355fdbe3e5c8a96f7e3313e1fd"
+      "sha256": "1f58372849cd9c6cf0b4ff9bff2ff6d40bbd739f37f7cba804815536ce286398"
     },
     "tk/skills/shared/shells/explore-shell.html": {
       "path": ".agents/tk/skills/shared/shells/explore-shell.html",
       "tool": "all",
-      "sha256": "022b35e08a9a39e3ca945ca7a6fa5df5fdc07fd9bfdfa0891262c507b2c97542"
+      "sha256": "9d76816f8e90dd29d26e32925d902a1974797012aea96e24de0c158c86418f92"
     },
     "tk/skills/shared/shells/plan-shell.html": {
       "path": ".agents/tk/skills/shared/shells/plan-shell.html",
       "tool": "all",
-      "sha256": "504d32833e5c6c6f55f211995852b790eaaf660d26f25462be1155d7c2717efa"
+      "sha256": "a0c6cb3ffb721c3e8293022b87e9285241550179352565d4618f11fb90905776"
     },
     "tk/skills/shared/shells/review-shell.html": {
       "path": ".agents/tk/skills/shared/shells/review-shell.html",
       "tool": "all",
-      "sha256": "f11f19a47dc6d0aa0bed665fe78d8eece450bb7b2ad7cfdd89afda05c8f10ea7"
+      "sha256": "fd1246abbb33c7b08b6c8d497b844481940f5388a638159a3f3f85479a53bd9b"
     },
     "tk/skills/shared/shells/tokens.css": {
       "path": ".agents/tk/skills/shared/shells/tokens.css",

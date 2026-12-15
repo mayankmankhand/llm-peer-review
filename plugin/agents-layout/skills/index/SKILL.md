@@ -21,7 +21,7 @@ description: "Codebase Map Generator (Index)"
 <procedure>
 
 ### Step 1: Scan the codebase
-Every helper in this command runs on the model this session uses, so there is no model mode to resolve. Where Steps 2 and 3 name `{mapperModel}`, read it as this session's model.
+Every helper in this command runs on the model this session uses, so there is no model mode to resolve.
 
 Then run the deterministic scanner and capture its JSON output. When the arguments carry the word `full`, run the full scan:
 
@@ -71,7 +71,7 @@ If `manifest.needsConfirm === true`, prompt before spending API tokens. The exac
 If `needsConfirm === false`, skip this step silently.
 
 ### Step 3: Spawn parallel analysis subagents
-For each chunk in `manifest.chunks`, spawn an Agent with the helper `index-mapper` with `model` set to its `models.perRole` value, where `session`, or a model above your own, means your own model family's alias. It is the mapper agent, whose effort comes from its agent frontmatter, per the roster in `.agents/tk/skills/shared/model-routing.md` (which also says why). Step 4 (synthesis) runs in the main session, on the session model. Fallback per that rule: if the `index-mapper` agent type is not found, use `subagent_type=general-purpose` carrying the same `model`. Use this prompt template, substituting the chunk's file list:
+For each chunk in `manifest.chunks`, spawn an Agent with the helper `index-mapper`, on the model this session uses. It is the mapper agent, whose effort comes from its agent frontmatter, per the roster in `.agents/tk/skills/shared/model-routing.md` (which also says why). Step 4 (synthesis) runs in the main session, on the session model. Fallback per that rule: if the `index-mapper` agent type is not found, use `subagent_type=general-purpose`. Use this prompt template, substituting the chunk's file list:
 
 <template>
 

@@ -66,8 +66,8 @@
   - "summary", "notes", pros/cons/considerations items, "scopeNote", "decisions"
     items, and every field "value" may contain trusted Claude-generated inline
     HTML (<code>, <strong>, <a>); rendered via innerHTML after a cleaner that
-    keeps code, strong, em, b, i, br, pre, a (with a safe href) and img (with a
-    data: or https src), and turns any other tag into text.
+    keeps code, strong, em, b, i, br, pre, a (with a safe href) and img (with an https src, or a base64 png, jpeg,
+    gif, webp or svg data: src), and turns any other tag into text.
   - File-reference rendering: <a class="file-link"
       href="vscode://file/<absPath>[:<line>]"><relPath>[:<line>]</a>.
     Visible text = relPath (+ :line if present). The href uses absPath; when absPath

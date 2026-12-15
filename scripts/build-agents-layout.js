@@ -242,8 +242,12 @@ const TOOLKIT_STAMP = /<!-- Toolkit version: [^|]+\|/;
 
 // The copy's model sentence for a helper a skill starts (issue #329, the
 // owner's approved wording, plan 1a part 4): no model mode here, and a helper
-// can change files, which is why the write-guard exists.
-const COPY_HELPER_MODEL = 'on the model this session uses, at the thinking level its helper file names, inside the write-guard as `AGENTS.md` says: here a helper can change files.';
+// can change files, which is why the write-guard exists. It names the roster,
+// as the sentence it replaces did, because the next sentence's fallback is
+// that roster's (the review of issues 329 and 330, the owner's yes). Text an
+// override puts in is not path-mapped, so the path is the copy's own.
+const COPY_ROSTER = '`.agents/tk/skills/shared/model-routing.md`';
+const COPY_HELPER_MODEL = 'on the model this session uses, at the thinking level its helper file names (the roster in ' + COPY_ROSTER + '), inside the write-guard as `AGENTS.md` says: here a helper can change files.';
 // Phrases the layout writes its own way, by source file.
 const LAYOUT_OVERRIDES = {
   // Issue #329, kinds b and c of the owner's approved wording (plan 1a, part 4).
@@ -262,15 +266,22 @@ const LAYOUT_OVERRIDES = {
     { phrase: 'first run `node .claude/scripts/session-init.js --models`, adding `--mode <m>` when the arguments carry a `mode:<m>` word, and say "Models: <models.mode>" in one line; then run five', replace: 'run five' },
     { phrase: 'four per-kind finders, each with `model` set to its `models.perRole` value, where `session`, or a model above your own, means your own model family\'s alias (the roster', replace: 'four per-kind finders, each on the model this session uses (the roster' },
     { phrase: '`general-purpose` carrying the same `model`, with the fragments', replace: '`general-purpose` with the fragments' },
+    // Here every helper can change files, so the reason given is dropped; the
+    // instruction to edit nothing stays (the review of issues 329 and 330).
+    { phrase: ', since a general worker holds the editing tools the typed finders lack', replace: '' },
   ],
   'commands/index.md': [
     { phrase: '({mapperModel} via the index-mapper agent)', replace: '(the index-mapper helper, on this session\'s model)' },
+    // The helper step and its fallback pick no model either (the review of
+    // issues 329 and 330, the owner's yes).
+    { phrase: ' with `model` set to its `models.perRole` value, where `session`, or a model above your own, means your own model family\'s alias.', replace: ', on the model this session uses.' },
+    { phrase: '`subagent_type=general-purpose` carrying the same `model`.', replace: '`subagent_type=general-purpose`.' },
   ],
   // Kind e: the double-check helper can change files here.
   'skills/shared/hitl-loop.md': [
     {
       phrase: '(`subagent_type=audit-skeptic`): no Edit, Write, or NotebookEdit, `effort: high`, session model, per the roster in `.claude/skills/shared/model-routing.md`.',
-      replace: '(the helper `audit-skeptic`), on the model this session uses, at the thinking level its helper file names, inside the write-guard as `AGENTS.md` says: here a helper can change files, and the guard puts back any change it makes.',
+      replace: '(the helper `audit-skeptic`), on the model this session uses, at the thinking level its helper file names, per the roster in ' + COPY_ROSTER + ', inside the write-guard as `AGENTS.md` says: here a helper can change files, and the guard puts back any change it makes.',
     },
   ],
   'commands/document.md': [
@@ -373,7 +384,7 @@ const LINE_CUTS = {
   ],
   // Issue #329, kind c: the copy asks no Models question and picks no model.
   'commands/index.md': [
-    { opens: 'First resolve the model mode: run', replace: 'Every helper in this command runs on the model this session uses, so there is no model mode to resolve. Where Steps 2 and 3 name `{mapperModel}`, read it as this session\'s model.' },
+    { opens: 'First resolve the model mode: run', replace: 'Every helper in this command runs on the model this session uses, so there is no model mode to resolve.' },
   ],
 };
 for (const kind of ['code', 'copy', 'commands', 'plan', 'ux']) {
