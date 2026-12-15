@@ -235,6 +235,77 @@ const F = (rel) => (fixture ? text(fixture.files.get(rel)) : '');
     why('versions ' + ref.includes('## Versions and Updates\n\nClaude Code only.') + ', permissions ' + ref.includes('## Permissions\n\nClaude Code only.') + ', seed ' + doc.includes('`.agents/tk/seed/LESSONS-detail.md`')));
 }
 
+// 4c. Six kinds of wording written for Claude Code that the copy's own rules
+// contradict (issue #329), rewritten in the build only, in the owner's
+// approved words (plan 1a, part 4). Each old wording must be gone from the
+// copy and each replacement present; the Claude Code plugin keeps its text.
+const codexWording = {
+  gone: [
+    ['a', null, 'A note that the command printed nothing'],
+    ['b1', 'skills/review/SKILL.md', 'because the harness expands the inline read when the command loads'],
+    ['b2', 'skills/review/SKILL.md', 'a project kind\'s own agent has no entry there and takes no model'],
+    ['b2', 'skills/review/SKILL.md', 'carrying the same `model` plus what'],
+    ['c', null, 'session-init.js --models'],
+    ['c', 'skills/index/SKILL.md', '{mapperModel} via the index-mapper agent'],
+    ['c', 'skills/review-full/SKILL.md', 'carrying the same `model`'],
+    ['d1', 'tk/skills/shared/hitl-stages.md', 'a pull request opened by `/document` at the end of a chained cycle - its plan was human-approved'],
+    ['d2', 'tk/skills/shared/hitl-stages.md', '`**Models:** best|fit|cheap`'],
+    ['e', 'tk/skills/shared/hitl-loop.md', 'no Edit, Write, or NotebookEdit, `effort: high`, session model'],
+  ],
+  present: [
+    ['a', null, 'A missing file means this project adds none.'],
+    ['a', null, 'A missing file means this project has no gate.'],
+    ['a', null, 'A missing file, or a file with no questions or labels in it, means the toolkit\'s lists apply.'],
+    ['b1', 'skills/review/SKILL.md', 'those rows come from `.claude/toolkit/review-kinds.md`: when Phase 1 has not read it in this run, read it now (when it does not exist, this project has no kinds of its own), and run nothing else.'],
+    ['b2', 'skills/review/SKILL.md', 'on the model this session uses, at the thinking level its helper file names, inside the write-guard as `AGENTS.md` says: here a helper can change files.'],
+    ['b2', 'skills/review/SKILL.md', 'dispatch `general-purpose` carrying what'],
+    ['c1', 'skills/review-code/SKILL.md', '**Model mode.** Not in this copy: every finder runs on the model this session uses, as `AGENTS.md` says.'],
+    ['c1', 'skills/review-copy/SKILL.md', '**Model mode.** Not in this copy: every finder runs on the model this session uses, as `AGENTS.md` says.'],
+    ['c1', 'skills/review-commands/SKILL.md', '**Model mode.** Not in this copy: every finder runs on the model this session uses, as `AGENTS.md` says.'],
+    ['c1', 'skills/review-plan/SKILL.md', '**Model mode.** Not in this copy: every finder runs on the model this session uses, as `AGENTS.md` says.'],
+    ['c1', 'skills/review-ux/SKILL.md', '**Model mode.** Not in this copy: every finder runs on the model this session uses, as `AGENTS.md` says.'],
+    ['c2', 'skills/review-full/SKILL.md', 'four per-kind finders, each on the model this session uses (the roster'],
+    ['c2', 'skills/review-full/SKILL.md', '`general-purpose` with the fragments'],
+    ['c3', 'skills/index/SKILL.md', 'Every helper in this command runs on the model this session uses, so there is no model mode to resolve. Where Steps 2 and 3 name `{mapperModel}`, read it as this session\'s model.'],
+    ['c4', 'skills/index/SKILL.md', '(the index-mapper helper, on this session\'s model)'],
+    ['d1', 'tk/skills/shared/hitl-stages.md', 'with no exception in this copy: a pull request opened by `/document` asks like any other send, and no page is published)'],
+    ['d2', 'tk/skills/shared/hitl-stages.md', '`**Models:** fit` (written as is: this copy has no model modes)'],
+    ['e', 'tk/skills/shared/hitl-loop.md', '(the helper `audit-skeptic`), on the model this session uses, at the thinking level its helper file names, inside the write-guard as `AGENTS.md` says: here a helper can change files, and the guard puts back any change it makes.'],
+    ['f', 'codex/agents/design-critic.toml', 'To see an image in Codex, open it with the image viewer tool, `view_image`, given the image\'s path, never with `cat`: where these instructions say to read an image with the Read tool, they mean that viewer.'],
+    ['f', 'codex/agents/design-comparer.toml', 'To see an image in Codex, open it with the image viewer tool, `view_image`, given the image\'s path, never with `cat`: where these instructions say to read an image with the Read tool, they mean that viewer.'],
+  ],
+};
+{
+  const bad = [];
+  for (const [kind, rel, phrase] of codexWording.gone) {
+    const hits = (rel ? [rel] : promptRels()).filter(r => L(r).includes(phrase));
+    if (hits.length) bad.push(kind + ' still in ' + hits.slice(0, 2).join(', ') + ': ' + phrase.slice(0, 50));
+  }
+  for (const [kind, rel, phrase] of codexWording.present) {
+    if (!(rel ? [rel] : promptRels()).some(r => L(r).includes(phrase))) bad.push(kind + ' missing' + (rel ? ' from ' + rel : '') + ': ' + phrase.slice(0, 50));
+  }
+  for (const rel of ['antigravity/agents/design-critic.md', 'gemini/agents/design-critic.md']) if (L(rel).includes('view_image')) bad.push('f reaches ' + rel);
+  check('329: the Codex copy holds none of the six leftover wordings', bad.length === 0, why(bad.length + ': ' + bad.slice(0, 4).join(' | ')));
+}
+{
+  // The Claude Code plugin's own files (outside agents-layout/) keep the old
+  // wording and gain none of the copy's.
+  const P = (rel) => text(liveAll.get(rel));
+  const pluginPrompts = [...liveAll.keys()].filter(r => !r.startsWith(LAYOUT) && /^(commands|skills|agents)\/.*\.md$/.test(r));
+  const bad = [];
+  if (!P('commands/review.md').includes('because the harness expands the inline read when the command loads')) bad.push('review lost b1');
+  if (!P('skills/review-code/SKILL.md').includes('**Model mode.** When this skill runs directly and fans out')) bad.push('review-code lost c1');
+  if (!P('skills/shared/hitl-stages.md').includes('`**Models:** best|fit|cheap`')) bad.push('hitl-stages lost d2');
+  if (!P('skills/shared/hitl-loop.md').includes('no Edit, Write, or NotebookEdit, `effort: high`, session model')) bad.push('hitl-loop lost e');
+  if (!pluginPrompts.some(r => P(r).includes('A note that the command printed nothing'))) bad.push('the empty-read note is gone from the plugin');
+  for (const r of pluginPrompts) {
+    for (const phrase of ['A missing file means this project', 'Not in this copy: every finder', 'with no exception in this copy', 'view_image', 'written as is: this copy has no model modes']) {
+      if (P(r).includes(phrase)) bad.push(r + ' gained: ' + phrase);
+    }
+  }
+  check('329: the Codex rewrites leave the Claude Code plugin text as it was', pluginPrompts.length > 40 && bad.length === 0, why(bad.slice(0, 4).join(' | ')));
+}
+
 // 5. Each stage ends by naming the next stage and its command, and the last
 //    stage names none. The plan stage names the next stage only: it waits for
 //    the user's go (issue #314; case 22 pins the lines word for word).

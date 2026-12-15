@@ -24,4 +24,6 @@ Score: N/10
 ```
 
 Up to six gaps, each prefixed Structure: or Detail:. No preamble, no closing remarks, no aesthetic line: the score line comes first.
+
+To see an image in Codex, open it with the image viewer tool, `view_image`, given the image's path, never with `cat`: where these instructions say to read an image with the Read tool, they mean that viewer.
 '''

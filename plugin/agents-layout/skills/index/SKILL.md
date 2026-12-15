@@ -21,7 +21,7 @@ description: "Codebase Map Generator (Index)"
 <procedure>
 
 ### Step 1: Scan the codebase
-First resolve the model mode: run `node .agents/tk/scripts/session-init.js --models`, adding `--mode <m>` when the arguments carry a `mode:<m>` word, and say "Models: <models.mode>" as your first line. `models.perRole["index-mapper"]` is the mapper's model for Steps 2 and 3; call it `{mapperModel}`, reading `session` as your own model.
+Every helper in this command runs on the model this session uses, so there is no model mode to resolve. Where Steps 2 and 3 name `{mapperModel}`, read it as this session's model.
 
 Then run the deterministic scanner and capture its JSON output. When the arguments carry the word `full`, run the full scan:
 
@@ -63,7 +63,7 @@ If the JSON has an `error` field, show the message to the user and stop.
 If `manifest.needsConfirm === true`, prompt before spending API tokens. The exact message depends on why confirmation is needed:
 
 **If `readTokens > 500_000` (a large read):**
-> "This {mode} map run reads ~{readTokens} tokens of your {totalFiles}-file project. It will spawn {chunks.length} parallel subagents ({mapperModel} via the index-mapper agent). Estimated one-time cost: a few dollars. Proceed?"
+> "This {mode} map run reads ~{readTokens} tokens of your {totalFiles}-file project. It will spawn {chunks.length} parallel subagents (the index-mapper helper, on this session's model). Estimated one-time cost: a few dollars. Proceed?"
 
 **If `anyChunkOverflows === true` (a chunk is oversized despite chunking):**
 > "Your largest chunk is ~{largestChunkTokens} tokens, which exceeds the per-chunk target of {chunkTargetTokens}. This usually means one or more files slipped past the size filter. The oversized subagent may truncate or fail. You can proceed (risky), or stop and add the offending files to the skip list. Proceed?"

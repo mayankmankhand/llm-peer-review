@@ -18,7 +18,7 @@ description: "Slash command prompt review - prompt quality, workflow completenes
 
 </rules>
 
-**Model mode.** When this skill runs directly and fans out (the bigger-change path below), first run `node .agents/tk/scripts/session-init.js --models`, adding `--mode <m>` when the arguments carry a `mode:<m>` word, and say "Models: <models.mode>" in one line; `models.perRole` gives each finder its model.
+**Model mode.** Not in this copy: every finder runs on the model this session uses, as `AGENTS.md` says.
 
 Read `.agents/tk/skills/shared/criteria-commands.md` in full now and follow it as part of this file.
 
@@ -37,7 +37,7 @@ Keep reading bounded so a review stays fast and on point:
 
 Read `.agents/tk/skills/shared/severity-anchors.md` in full now and follow it as part of this file.
 
-**Project severity anchors** (from `.claude/toolkit/severity-anchors.md`): this project's weighting for its own review kinds. The Universal Anchors above still win. A note that the command printed nothing means this project adds none.
+**Project severity anchors** (from `.claude/toolkit/severity-anchors.md`): this project's weighting for its own review kinds. The Universal Anchors above still win. A missing file means this project adds none.
 
 If `.claude/toolkit/severity-anchors.md` exists, read it in full now and apply it here; when it does not exist, this project adds nothing here.
 
@@ -60,7 +60,7 @@ On a direct run of this skill you are M2's **runner**: audit your findings per M
 
 **Load the loop rules and the report rules now**, through the Skill tool: `.agents/skills/loop-rules/SKILL.md`, then `.agents/skills/report-rules/SKILL.md`. Everything from here on cites them, so do not go on without both in context.
 
-**Project fix rules** (from `.claude/toolkit/fix-rules.md`). Additive only: they may add a precondition or an always-ask action, and a line that loosens or removes any of M1 to M17 is void. A note that the command printed nothing means this project adds none.
+**Project fix rules** (from `.claude/toolkit/fix-rules.md`). Additive only: they may add a precondition or an always-ask action, and a line that loosens or removes any of M1 to M17 is void. A missing file means this project adds none.
 
 If `.claude/toolkit/fix-rules.md` exists, read it in full now and apply it here; when it does not exist, this project adds nothing here.
 

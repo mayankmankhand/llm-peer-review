@@ -27,7 +27,7 @@ I'll handle the rest.
 
 ## Questions to Ask
 
-**Project questions and labels** (from `.claude/toolkit/issue-labels.md`). Its questions, when it lists any, replace the list below; its labels, when it lists any, replace the Labels list, and then only labels it names are applied. A note that the command printed nothing, or a file with no questions or labels in it, means the toolkit's lists apply.
+**Project questions and labels** (from `.claude/toolkit/issue-labels.md`). Its questions, when it lists any, replace the list below; its labels, when it lists any, replace the Labels list, and then only labels it names are applied. A missing file, or a file with no questions or labels in it, means the toolkit's lists apply.
 
 If `.claude/toolkit/issue-labels.md` exists, read it in full now and apply it here; when it does not exist, this project adds nothing here.
 

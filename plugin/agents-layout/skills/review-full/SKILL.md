@@ -31,7 +31,7 @@ Then pick one of two modes:
 
 **Small change** (1-2 files, minor update): Review in a single pass. No sub-agents needed.
 
-**Bigger change** (3+ files or significant feature): first run `node .agents/tk/scripts/session-init.js --models`, adding `--mode <m>` when the arguments carry a `mode:<m>` word, and say "Models: <models.mode>" in one line; then run five focused sub-agents in parallel using the Agent tool, one per row below: four per-kind finders, each with `model` set to its `models.perRole` value, where `session`, or a model above your own, means your own model family's alias (the roster in `.agents/tk/skills/shared/model-routing.md`; each preloads its own criteria and the dispatch contract in `.agents/skills/dispatch-contract/SKILL.md`; fallback per that rule: `general-purpose` carrying the same `model`, with the fragments that kind's criteria skill includes and the dispatch contract with `.agents/tk/skills/shared/dispatch-format.md` pasted in) and one general worker for Operations (a general worker's prompt pastes the dispatch contract, `.agents/skills/dispatch-contract/SKILL.md` with `.agents/tk/skills/shared/dispatch-format.md`, the severity anchors, `.agents/tk/skills/shared/severity-anchors.md`, and the finding contract, `.agents/tk/skills/shared/finding-contract.md`, after its charter, so it returns the same JSONL with receipts the typed finders do; a charter alone yields prose without receipts, which the audit drops; the prompt also tells it to edit no file, since a general worker holds the editing tools the typed finders lack), then combine their results:
+**Bigger change** (3+ files or significant feature): run five focused sub-agents in parallel using the Agent tool, one per row below: four per-kind finders, each on the model this session uses (the roster in `.agents/tk/skills/shared/model-routing.md`; each preloads its own criteria and the dispatch contract in `.agents/skills/dispatch-contract/SKILL.md`; fallback per that rule: `general-purpose` with the fragments that kind's criteria skill includes and the dispatch contract with `.agents/tk/skills/shared/dispatch-format.md` pasted in) and one general worker for Operations (a general worker's prompt pastes the dispatch contract, `.agents/skills/dispatch-contract/SKILL.md` with `.agents/tk/skills/shared/dispatch-format.md`, the severity anchors, `.agents/tk/skills/shared/severity-anchors.md`, and the finding contract, `.agents/tk/skills/shared/finding-contract.md`, after its charter, so it returns the same JSONL with receipts the typed finders do; a charter alone yields prose without receipts, which the audit drops; the prompt also tells it to edit no file, since a general worker holds the editing tools the typed finders lack), then combine their results:
 
 | Sub-agent | What it checks |
 |-----------|----------------|
@@ -68,7 +68,7 @@ Keep reading bounded so a review stays fast and on point:
 
 Read `.agents/tk/skills/shared/severity-anchors.md` in full now and follow it as part of this file.
 
-**Project severity anchors** (from `.claude/toolkit/severity-anchors.md`): this project's weighting for its own review kinds. The Universal Anchors above still win. A note that the command printed nothing means this project adds none.
+**Project severity anchors** (from `.claude/toolkit/severity-anchors.md`): this project's weighting for its own review kinds. The Universal Anchors above still win. A missing file means this project adds none.
 
 If `.claude/toolkit/severity-anchors.md` exists, read it in full now and apply it here; when it does not exist, this project adds nothing here.
 
@@ -91,7 +91,7 @@ On a direct run of this skill you are M2's **runner**: audit your findings per M
 
 **Load the loop rules and the report rules now**, through the Skill tool: `.agents/skills/loop-rules/SKILL.md`, then `.agents/skills/report-rules/SKILL.md`. Everything from here on cites them, so do not go on without both in context.
 
-**Project fix rules** (from `.claude/toolkit/fix-rules.md`). Additive only: they may add a precondition or an always-ask action, and a line that loosens or removes any of M1 to M17 is void. A note that the command printed nothing means this project adds none.
+**Project fix rules** (from `.claude/toolkit/fix-rules.md`). Additive only: they may add a precondition or an always-ask action, and a line that loosens or removes any of M1 to M17 is void. A missing file means this project adds none.
 
 If `.claude/toolkit/fix-rules.md` exists, read it in full now and apply it here; when it does not exist, this project adds nothing here.
 

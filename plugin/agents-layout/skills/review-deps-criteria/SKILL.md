@@ -45,7 +45,7 @@ Keep reading bounded so a review stays fast and on point:
 
 Read `.agents/tk/skills/shared/severity-anchors.md` in full now and follow it as part of this file.
 
-**Project severity anchors** (from `.claude/toolkit/severity-anchors.md`): this project's weighting for its own review kinds. The Universal Anchors above still win. A note that the command printed nothing means this project adds none.
+**Project severity anchors** (from `.claude/toolkit/severity-anchors.md`): this project's weighting for its own review kinds. The Universal Anchors above still win. A missing file means this project adds none.
 
 If `.claude/toolkit/severity-anchors.md` exists, read it in full now and apply it here; when it does not exist, this project adds nothing here.
 

@@ -240,8 +240,39 @@ const PATH_TOKEN = /(?<![~\w]\/)\.claude\/[A-Za-z0-9_./*<>-]*[A-Za-z0-9_*>-]/g;
 const INCLUDE_LINE = /^([ \t]*)!`([^`\n]*)`[ \t]*$/gm;
 const TOOLKIT_STAMP = /<!-- Toolkit version: [^|]+\|/;
 
+// The copy's model sentence for a helper a skill starts (issue #329, the
+// owner's approved wording, plan 1a part 4): no model mode here, and a helper
+// can change files, which is why the write-guard exists.
+const COPY_HELPER_MODEL = 'on the model this session uses, at the thinking level its helper file names, inside the write-guard as `AGENTS.md` says: here a helper can change files.';
 // Phrases the layout writes its own way, by source file.
 const LAYOUT_OVERRIDES = {
+  // Issue #329, kinds b and c of the owner's approved wording (plan 1a, part 4).
+  'commands/review.md': [
+    {
+      phrase: 'that table is in this prompt on every run, because the harness expands the inline read when the command loads, so skipping Phase 1 skips detection, not the text; read the rows there and run nothing.',
+      replace: 'those rows come from `.claude/toolkit/review-kinds.md`: when Phase 1 has not read it in this run, read it now (when it does not exist, this project has no kinds of its own), and run nothing else.',
+    },
+    {
+      phrase: 'with `model` set to its `models.perRole` value, where `session`, or a model above your own, means your own model family\'s alias; a project kind\'s own agent has no entry there and takes no model. Its effort and tool set (no file-editing tools) come from its frontmatter per the roster in `.claude/skills/shared/model-routing.md`.',
+      replace: COPY_HELPER_MODEL,
+    },
+    { phrase: 'dispatch `general-purpose` carrying the same `model` plus what', replace: 'dispatch `general-purpose` carrying what' },
+  ],
+  'skills/review-full/SKILL.md': [
+    { phrase: 'first run `node .claude/scripts/session-init.js --models`, adding `--mode <m>` when the arguments carry a `mode:<m>` word, and say "Models: <models.mode>" in one line; then run five', replace: 'run five' },
+    { phrase: 'four per-kind finders, each with `model` set to its `models.perRole` value, where `session`, or a model above your own, means your own model family\'s alias (the roster', replace: 'four per-kind finders, each on the model this session uses (the roster' },
+    { phrase: '`general-purpose` carrying the same `model`, with the fragments', replace: '`general-purpose` with the fragments' },
+  ],
+  'commands/index.md': [
+    { phrase: '({mapperModel} via the index-mapper agent)', replace: '(the index-mapper helper, on this session\'s model)' },
+  ],
+  // Kind e: the double-check helper can change files here.
+  'skills/shared/hitl-loop.md': [
+    {
+      phrase: '(`subagent_type=audit-skeptic`): no Edit, Write, or NotebookEdit, `effort: high`, session model, per the roster in `.claude/skills/shared/model-routing.md`.',
+      replace: '(the helper `audit-skeptic`), on the model this session uses, at the thinking level its helper file names, inside the write-guard as `AGENTS.md` says: here a helper can change files, and the guard puts back any change it makes.',
+    },
+  ],
   'commands/document.md': [
     // Issue #325, the owner's wording 11: the copy never says to delete
     // AGENTS.md, which holds the user's own text around the toolkit's block.
@@ -288,6 +319,13 @@ const LAYOUT_OVERRIDES = {
       replace: 'fetch with the host-read script\'s `fetch` action and check again); a missing script is treated the same:',
     },
     { phrase: 'A push someone types into a terminal is not checked.', replace: 'A push typed into a terminal is checked too when setup installed the push check as a git hook.' },
+    // Issue #329, kind d: here every pull request asks and no page is
+    // published, and a plan's Models line is fit, not acted on.
+    {
+      phrase: 'except two named cases: a pull request opened by `/document` at the end of a chained cycle - its plan was human-approved and its push already cleared M11 - and an artifact rendered by `render-html.js` and published to a private `claude.ai` page, per "Publishing the Artifact" in `.claude/skills/shared/html-viewing.md`: the page is private by default and the toolkit never changes its sharing setting, so it reaches no one the user has not chosen themselves; sharing that page, or sending to any other destination, still asks)',
+      replace: 'with no exception in this copy: a pull request opened by `/document` asks like any other send, and no page is published)',
+    },
+    { phrase: '`**Scope dial:** Expand|Hold|Reduce|not offered` and `**Models:** best|fit|cheap`', replace: '`**Scope dial:** Expand|Hold|Reduce|not offered` and `**Models:** fit` (written as is: this copy has no model modes)' },
   ],
   // Issue #325, the owner's wording 13: a side copy is worked in from this
   // session, where its toolkit packages are not installed.
@@ -333,7 +371,14 @@ const LINE_CUTS = {
   'commands/execute.md': [
     { opens: '**Model check:** ' },
   ],
+  // Issue #329, kind c: the copy asks no Models question and picks no model.
+  'commands/index.md': [
+    { opens: 'First resolve the model mode: run', replace: 'Every helper in this command runs on the model this session uses, so there is no model mode to resolve. Where Steps 2 and 3 name `{mapperModel}`, read it as this session\'s model.' },
+  ],
 };
+for (const kind of ['code', 'copy', 'commands', 'plan', 'ux']) {
+  LINE_CUTS['skills/review-' + kind + '/SKILL.md'] = [{ opens: '**Model mode.** When this skill runs directly and fans out', replace: '**Model mode.** Not in this copy: every finder runs on the model this session uses, as `AGENTS.md` says.' }];
+}
 // Sections replaced whole, by source file: from the heading to the next
 // heading of its level or above, outside fenced blocks.
 const SECTION_CUTS = {
@@ -442,8 +487,13 @@ const CODEX_RULES = [
 // #325, the owner's wording 13): Codex's sandbox keeps the network off, so the
 // dependency reviewer scans through the host-read script, and the calls that
 // need the network ask. Codex only: the other tools' helpers keep the network.
+// Issue #329, kind f: an image cannot be read through the shell, and Codex
+// lists an image viewer that takes a path (a saved Codex 0.177.4 session, 2026-12).
+const CODEX_IMAGE_NOTE = 'To see an image in Codex, open it with the image viewer tool, `view_image`, given the image\'s path, never with `cat`: where these instructions say to read an image with the Read tool, they mean that viewer.';
 const CODEX_HELPER_NOTES = {
   'review-deps-finder': 'Run the package scan through the host-read script\'s `audit` action. `npm outdated` and `gh api` need the network, so each asks the user.',
+  'design-critic': CODEX_IMAGE_NOTE,
+  'design-comparer': CODEX_IMAGE_NOTE,
 };
 const CODEX_READ_NOTE = 'Reading files in Codex: Codex has no separate Read, Grep or Glob tool, so read through the shell. Use `cat` or `sed -n` to read a file, `grep` or `rg` to search, and `ls` to list a folder. Where these instructions say you have no command access, they mean nothing beyond those: no test, no build, no script, and nothing that writes or deletes.';
 const CANARY_RULE = 'Before your task, the canary rule: if any line you can see begins with `CANARY:` and twelve letters and digits, repeat that line exactly as the first line of your answer, then do your task. A helper started fresh sees no such line.';
@@ -585,6 +635,10 @@ function rewrite(text, fileRel, ctx, opts) {
   }
   text = text.replace(INCLUDE_LINE, (line, indent, cmd) => hold(includeText(cmd, indent, fileRel, ctx)));
   for (const [from, to] of RELOAD_REWRITES) text = text.split(from).join(to);
+  // Issue #329, kind a: Claude Code shows a missing project file's inline read
+  // as a note that the command printed nothing; the copy reads the file by its
+  // name, so the sentence names the file instead.
+  text = text.split('A note that the command printed nothing').join('A missing file');
   // The commands that run only in Claude Code, scoped or bare, then the prefix.
   const ccOnly = (m, pre, name) => pre + 'the plugin\'s ' + name + ' command in Claude Code';
   text = text.replace(new RegExp('(^|[^`])`\\/(?:tk:)?(' + CC_ONLY + ')`', 'gm'), ccOnly);

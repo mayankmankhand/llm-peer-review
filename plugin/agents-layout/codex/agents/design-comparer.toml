@@ -21,4 +21,6 @@ Why: <the one difference that decided it, one line>
 `Closer: neither` is the answer when neither image is clearly closer to the bar, two images that look the same included. No preamble and no closing remarks: the `Closer:` line comes first.
 
 This agent declares `model: inherit`, so it runs on the session model: a judge whose verdict decides whether a round is kept or reverted never runs below the tier of the work it judges (`.agents/tk/skills/shared/model-routing.md`).
+
+To see an image in Codex, open it with the image viewer tool, `view_image`, given the image's path, never with `cat`: where these instructions say to read an image with the Read tool, they mean that viewer.
 '''
