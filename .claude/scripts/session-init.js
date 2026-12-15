@@ -247,10 +247,11 @@ const { spawnSync } = require("child_process");
 // The full path of program `name` on the search path of `env`, or null.
 // Skipped: empty and relative entries, and a folder that is the project of
 // `cwd` or lies inside it (the project is the nearest folder at or above `cwd`
-// holding a .git entry, else `cwd` itself), each compared by its written and
-// its real path, without letter case on Windows. On Windows an entry may carry
-// one pair of quotes, and name.com is tried before name.exe, as Node does. The
-// answer is kept for the rest of the process, per name, `cwd` and search path.
+// holding a .git entry, else `cwd` itself, but never the home folder or a
+// file-system root), each compared by its written and its real path, without
+// letter case on Windows. On Windows an entry may carry one pair of quotes, and
+// name.com is tried before name.exe, as Node does. The answer is kept for the
+// rest of the process, per name, `cwd` and search path.
 function programPath(name, cwd, env) {
   const fs = require('fs');
   const win = process.platform === 'win32';
@@ -264,12 +265,17 @@ function programPath(name, cwd, env) {
   if (kept.has(id)) return kept.get(id);
   const real = (f) => { try { return fs.realpathSync(f); } catch (e) { return null; } };
   const fold = (f) => (win ? f.toLowerCase() : f);
-  let top = from;
-  for (let d = from; ; d = p.dirname(d)) {
+  // The home folder and a file-system root are never the project: a cloned
+  // project always sits below them, and counting either would skip every
+  // program installed under it (issue #329's review).
+  const homes = [require('os').homedir()];
+  homes.push(real(homes[0]));
+  const never = (d) => p.dirname(d) === d || homes.some((h) => h !== null && fold(p.resolve(h)) === fold(d));
+  let top = never(from) ? null : from;
+  for (let d = from; !never(d); d = p.dirname(d)) {
     if (fs.existsSync(p.join(d, '.git'))) { top = d; break; }
-    if (p.dirname(d) === d) break;
   }
-  const tops = [top, real(top)].filter(Boolean).map((t) => fold(p.resolve(t)));
+  const tops = top === null ? [] : [top, real(top)].filter(Boolean).map((t) => fold(p.resolve(t)));
   const inside = (f) => f !== null && tops.some((t) => {
     const x = fold(p.resolve(f));
     return x === t || x.startsWith(t.endsWith(p.sep) ? t : t + p.sep);

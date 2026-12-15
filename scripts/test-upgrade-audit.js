@@ -3985,6 +3985,19 @@ console.log('\n11c. a default run whose stable link leads elsewhere writes no ca
   check('--stamp is not stopped: it writes no receipt', stamped.status === 0 && JSON.parse(read(path.join(stampDir, '.claude', '.toolkit-state.json'))).auditedVersion === '7.1.0', stamped.stderr);
   const gone = runAs(noLink, ['--receipt', '0123456789abcdef']);
   check('--receipt is not stopped either: an ID no finding carries means the finding no longer stands (one stderr line, exit 1)', gone.status === 1 && gone.stdout === '' && /no longer stands/.test(gone.stderr) && gone.stderr.trim().split('\n').length === 1, gone.status + ' ' + gone.stderr);
+  // Issue #329: the call-back starts bash by its full path; with none to find it
+  // says so in its own words and exits 1, as a bash that would not start always did.
+  {
+    const f = parseFindings(explicitRun.stdout)[0];
+    const id = f ? crypto.createHash('sha256').update(String(f.key)).digest('hex').slice(0, 16) : '';
+    const gitOnly = path.join(TMP, 'git-only-329');
+    fs.mkdirSync(gitOnly, { recursive: true });
+    const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+    if (realGit && !fs.existsSync(path.join(gitOnly, 'git'))) fs.symlinkSync(realGit, path.join(gitOnly, 'git'));
+    const r = spawnSync(process.execPath, [built, '--receipt', id], { cwd: SMALL, env: Object.assign(homeEnv(noLink), { PATH: gitOnly }), encoding: 'utf8' });
+    check('329: with no bash to find, --receipt says bash could not be started and exits 1',
+      !!f && r.status === 1 && /^upgrade-audit: bash could not be started: spawnSync bash ENOENT$/m.test(r.stderr), (f ? '' : 'no finding; ') + r.status + ' ' + r.stderr.slice(0, 300));
+  }
 }
 }
 if (OWN('11d')) {

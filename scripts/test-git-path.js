@@ -168,6 +168,30 @@ if (POSIX) guarded('329: the lookup skips a linked folder whose real path is ins
   return { ok: viaLink === want && fromLinkedProject === want && bothLinked === want, detail: JSON.stringify({ viaLink, fromLinkedProject, bothLinked }) };
 });
 
+// The home folder and a file-system root are never a project, so a git installed
+// under either is found from anywhere: a home folder kept in git (a dotfiles
+// setup), a home folder with no git, and the root. A real project below the
+// home folder still counts. The block sees a stand-in home folder.
+if (POSIX) guarded('329: the home folder and a file-system root never count as the project', () => {
+  const H = path.join(T, 'home');
+  fs.mkdirSync(path.join(H, '.git'), { recursive: true });
+  fs.mkdirSync(path.join(H, 'work'), { recursive: true });
+  fs.mkdirSync(path.join(H, 'proj', '.git'), { recursive: true });
+  program(path.join(H, 'bin', 'git'));
+  program(path.join(H, 'proj', 'bin', 'git'));
+  const os2 = Object.assign({}, os, { homedir: () => H });
+  const { programPath } = evalBlock((m) => (m === 'os' ? os2 : require(m)), process);
+  const homeGit = path.join(H, 'bin', 'git');
+  const underHome = programPath('git', path.join(H, 'work'), { PATH: path.join(H, 'bin') });
+  const inHome = programPath('git', H, { PATH: path.join(H, 'bin') });
+  const fromRoot = programPath('git', '/', { PATH: O });
+  const project = programPath('git', path.join(H, 'proj'), { PATH: [path.join(H, 'proj', 'bin'), O].join(':') });
+  return {
+    ok: underHome === homeGit && inHome === homeGit && fromRoot === path.join(O, 'git') && project === path.join(O, 'git'),
+    detail: JSON.stringify({ underHome, inHome, fromRoot, project }),
+  };
+});
+
 if (POSIX) guarded('329: the lookup caches its answer per name, project and search path', () => {
   let calls = 0;
   const counted = {};
@@ -326,6 +350,34 @@ for (const name of CARRIERS) {
   check('329: browse.js starts taskkill by its Windows system path', text !== null && bare.length === 0 && system,
     text === null ? 'no such script' : 'bare starts: ' + (bare.join(', ') || 'none') + '; system path: ' + system);
 }
+
+// --- a program the lookup cannot find ---------------------------------------
+console.log('a program the lookup cannot find');
+
+// With neither gh nor glab to find, merge-check.js says neither is installed, as
+// it did when none was on the search path, even with a gh planted inside the
+// project on the search path. (The checks runner's and the upgrade's answers
+// with no bash to find are cases in their own suites.)
+if (POSIX) guarded('329: merge-check.js says neither gh nor glab is installed when the lookup finds neither', () => {
+  const repo = tmpDir('git-path-merge-');
+  const init = spawnSync('git', ['init', '-q'], { cwd: repo, encoding: 'utf8' });
+  if (init.status !== 0) return { ok: false, detail: 'git init failed: ' + init.stderr };
+  spawnSync('git', ['remote', 'add', 'origin', 'https://example.com/x/y.git'], { cwd: repo });
+  const marker = path.join(T, 'planted-gh-ran');
+  program(path.join(repo, 'tools', 'gh'), '#!/bin/sh\necho ran >> \'' + marker + '\'\nexit 0\n');
+  const realGit = realBlock().programPath('git', T, process.env);
+  if (realGit === null) return { ok: false, detail: 'no git on this machine' };
+  const gitOnly = path.join(T, 'git-only');
+  fs.mkdirSync(gitOnly, { recursive: true });
+  if (!fs.existsSync(path.join(gitOnly, 'git'))) fs.symlinkSync(realGit, path.join(gitOnly, 'git'));
+  const env = Object.assign({}, process.env, { PATH: [path.join(repo, 'tools'), gitOnly].join(':') });
+  const r = spawnSync(process.execPath, [path.join(SCRIPTS_DIR, 'merge-check.js'), '--pr', '7'], { cwd: repo, env, encoding: 'utf8', timeout: 20000 });
+  const said = /neither gh nor glab is installed/.test(String(r.stdout) + String(r.stderr));
+  return {
+    ok: r.status === 2 && said && !fs.existsSync(marker),
+    detail: 'exit ' + r.status + '; ' + String(r.stderr).trim().slice(0, 200) + (fs.existsSync(marker) ? '; the planted gh ran' : ''),
+  };
+});
 
 // --- the whole folder --------------------------------------------------------
 console.log('the whole folder');

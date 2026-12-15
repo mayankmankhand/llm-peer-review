@@ -2998,6 +2998,17 @@ section('325 review. the test runners refuse the other spellings of their writin
   check('325 review: tsc reads single-dash option names too', tscOne.length === 0, tscOne.join(' | '));
 });
 
+section('329. a check row with no bash to find fails in its old words and starts nothing', function () {
+  // bash is found by its full path (issue #329); with none on the search path the
+  // row reads as a bash that could not start always has.
+  const empty = path.join(sandbox, 'no-bash-329');
+  fs.mkdirSync(empty, { recursive: true });
+  const r = runChecks([{ id: 'nobash', check: 'grep -c x README.md', expect: { exit: 0 } }], 'no-bash-329', null, Object.assign({}, ENV, { PATH: empty }));
+  const row = r.byId.nobash || {};
+  check('329: with no bash on the search path the row reads bash could not be started',
+    row.verdict === 'error' && /^bash could not be started: spawnSync bash ENOENT$/.test(String(row.detail)), JSON.stringify(row) + ' ' + r.stderr.slice(0, 200));
+});
+
 console.log('');
 if (failures.length === 0) { console.log(passed + ' checks passed.\n'); process.exit(0); }
 console.log(failures.length + ' FAILED, ' + passed + ' passed:');

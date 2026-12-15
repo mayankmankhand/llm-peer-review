@@ -640,12 +640,12 @@
     "tk/scripts/doc-check.js": {
       "path": ".agents/tk/scripts/doc-check.js",
       "tool": "all",
-      "sha256": "60d5052e6a28eb0be7a733aac6b81d9ac3d17faf2b963cf87cb60e9eeb2bf488"
+      "sha256": "40ade5ad3c897a7d1abe58aca53f920e0f90d0e8acfa06fd3ca493c0e6b10afb"
     },
     "tk/scripts/env-local.js": {
       "path": ".agents/tk/scripts/env-local.js",
       "tool": "all",
-      "sha256": "5f7d1102ec659db22b7e0e3165fa378f1caaa916535077aed65ab47f44498ec8"
+      "sha256": "020209127b280a05ee76aa880b1acb0c7f691ed95335cd2acdbe94ddf59da223"
     },
     "tk/scripts/gen-media.js": {
       "path": ".agents/tk/scripts/gen-media.js",
@@ -655,7 +655,7 @@
     "tk/scripts/generate-index.js": {
       "path": ".agents/tk/scripts/generate-index.js",
       "tool": "all",
-      "sha256": "5b46bf6a4dba852b97b1e7536f442997e39b86e9c4143d02101d94d9f03e1877"
+      "sha256": "f4e8c560854fb8bef23d82aac4955f263b6e88a00e2c85b9068e792db9695669"
     },
     "tk/scripts/host-read.js": {
       "path": ".agents/tk/scripts/host-read.js",
@@ -665,12 +665,12 @@
     "tk/scripts/merge-check.js": {
       "path": ".agents/tk/scripts/merge-check.js",
       "tool": "all",
-      "sha256": "d444dcb6386db8e26ce23abe510400a60955a403b820f5aa0f3312781a15447c"
+      "sha256": "e7e4d0f3a3d6653c406752c7dc2b5db99728909635599cee62d6ce023052bdf7"
     },
     "tk/scripts/merge-findings.js": {
       "path": ".agents/tk/scripts/merge-findings.js",
       "tool": "all",
-      "sha256": "ce852c4a98a5791fbdab250d4478229db5584fefbe55baaae028b5b544102ef4"
+      "sha256": "258f1ccd88d2d32599047ea3dba30d7781bc2b4e1b9fe39351b14dd5b053f9b2"
     },
     "tk/scripts/open-artifact.sh": {
       "path": ".agents/tk/scripts/open-artifact.sh",
@@ -695,27 +695,27 @@
     "tk/scripts/pre-push-check.js": {
       "path": ".agents/tk/scripts/pre-push-check.js",
       "tool": "all",
-      "sha256": "7fd78770b6d196439e2003ec334c27c26895f5ebaac015fa5e369864ffa9529a"
+      "sha256": "333e4392d1b5e25d6a15764f90932960f84da1b3903aa6cde1c1102dde9a0ff8"
     },
     "tk/scripts/render-html.js": {
       "path": ".agents/tk/scripts/render-html.js",
       "tool": "all",
-      "sha256": "1b37e329de3d1a76417b18741732433aa608b324eaeebb80a81ab030aed72f20"
+      "sha256": "a7ddbd9e7f334f1f950592e4b4ee5c5e2b198269e0198f5301f8bd16502d7420"
     },
     "tk/scripts/run-checks.js": {
       "path": ".agents/tk/scripts/run-checks.js",
       "tool": "all",
-      "sha256": "e09371b709209675a738e866038fcb44be8409eb4d7e181dfa11678aa30898fc"
+      "sha256": "3fc1a5bebbd8ed2c6d4669dc35cbe8237d10baac5fb72df2e4b60ded7fe1043f"
     },
     "tk/scripts/session-init.js": {
       "path": ".agents/tk/scripts/session-init.js",
       "tool": "all",
-      "sha256": "cdd9463383dbe5d6273f9cde5e176b256d1f12edcf735476d8b7a0990bea5752"
+      "sha256": "6ebb60f3689e423c446cf84fe7d32316394ec805713f80d85658c16b17eab5b4"
     },
     "tk/scripts/write-guard.js": {
       "path": ".agents/tk/scripts/write-guard.js",
       "tool": "all",
-      "sha256": "d27174406c9e1e0a1ebbc9321c990b8224b5364d46db1c42bb6c99923dac5836"
+      "sha256": "77154b18024207e19094461ce6597ecae536fc8b266f06b3d66768fc95cb6f0f"
     },
     "tk/seed/LESSONS-detail.md": {
       "path": ".agents/tk/seed/LESSONS-detail.md",
