@@ -348,13 +348,23 @@ function sessionStart() {
 
     // commits-behind: how many commits HEAD has moved past the map's commit.
     // Null when either hash is missing or the range query fails (rebased history,
-    // shallow clone) - the command treats null as "can't tell, don't warn".
+    // shallow clone).
     let commitsBehind = null;
     if (mapCommit && headCommit) {
       const countStr = git(["rev-list", "--count", `${mapCommit}..HEAD`]);
       if (countStr !== null && /^\d+$/.test(countStr)) {
         commitsBehind = parseInt(countStr, 10);
       }
+    }
+    // commitFound (issue #329): whether git knows the commit the map names.
+    // Null only in a repository with no commit, where there is nothing to ask.
+    // Once HEAD exists, a map naming no commit (one written before the first
+    // commit says "(no commits yet)") or a commit git does not know (rewritten
+    // history) is stale: it used to read as "can't tell, don't warn", so such a
+    // map was never refreshed.
+    let commitFound = null;
+    if (headCommit) {
+      commitFound = mapCommit !== null && git(["rev-parse", "--verify", "--quiet", `${mapCommit}^{commit}`]) !== null;
     }
 
     // Lightweight summary: the System Overview paragraph, if the map has one.
@@ -390,8 +400,10 @@ function sessionStart() {
       commit: mapCommit,
       headCommit,
       commitsBehind,
-      // Commands warn only at >=10 commits behind; single-commit drift is noise.
-      stale: commitsBehind !== null && commitsBehind >= 10,
+      commitFound,
+      // Commands warn only at >=10 commits behind, or when the map's commit is
+      // not found; single-commit drift is noise.
+      stale: (commitsBehind !== null && commitsBehind >= 10) || commitFound === false,
       generatedWhileDirty,
       malformed,
       overview,

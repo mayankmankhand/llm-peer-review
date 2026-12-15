@@ -1142,6 +1142,29 @@ section('16. map.malformed: the three finalize byte tests on the live map (#221)
   const crlf = runScript([], repo);
   check('a CRLF map with trailing spaces after the title still passes',
     dig(crlf.json, 'map.malformed') === false, JSON.stringify(crlf.json.map));
+
+  // #329: a map whose commit cannot be found was never stale, because the
+  // count came back null and null read as "can't tell, don't warn". The
+  // likeliest case is a project mapped before its first commit, whose map was
+  // then never refreshed. Now commitFound says whether the commit is known,
+  // and a map naming an unknown commit is stale.
+  write(repo, MAP, valid.replace(head, 'deadbeef' + head.slice(8)));
+  const unknown = runScript([], repo);
+  check('329: a map naming an unknown commit is stale',
+    dig(unknown.json, 'map.commitFound') === false && dig(unknown.json, 'map.commitsBehind') === null && dig(unknown.json, 'map.stale') === true
+      && dig(ok.json, 'map.commitFound') === true,
+    JSON.stringify(unknown.json.map) + ' | ' + JSON.stringify(ok.json.map));
+  write(repo, MAP, valid.replace(head, '(no commits yet)'));
+  const early = runScript([], repo);
+  check('329: a map written before the first commit is stale once a commit exists',
+    dig(early.json, 'map.commit') === null && dig(early.json, 'map.commitFound') === false && dig(early.json, 'map.stale') === true,
+    JSON.stringify(early.json.map));
+  const bare = newRepo('map-no-commit');
+  write(bare, MAP, valid.replace(head, '(no commits yet)'));
+  const empty = runScript([], bare);
+  check('329: a map in a repository with no commit is not stale',
+    dig(empty.json, 'map.exists') === true && dig(empty.json, 'map.commitFound') === null && dig(empty.json, 'map.stale') === false,
+    JSON.stringify(empty.json.map));
 });
 
 section('17. worktree.isWorktree from a subfolder (#226)', function () {
