@@ -4,9 +4,11 @@
 
 ## Unreleased
 
-**This release closes issue #330 and settles 23 of the 24 lines of issue #329.** A practice run is no longer voided when the folder guard stops a move into a subfolder, so three earlier runs that caught all nine planted bugs now count. The rest is a set of smaller fixes from the v8.1.0 audit: the codebase map, the page opener, the browser driver, setup and the upgrade, the write-guard, and the copy for Codex, Antigravity and Gemini CLI. The last line of #329, starting git by its bare name on Windows, gets its own plan.
+**This release closes issue #330 and settles all 24 lines of issue #329.** A practice run is no longer voided when the folder guard stops a move into a subfolder, so three earlier runs that caught all nine planted bugs now count. The helper scripts find git, gh, glab and bash by their full path, so on Windows a program planted in your project can no longer run in their place. The rest is a set of smaller fixes from the v8.1.0 audit: the codebase map, the page opener, the browser driver, setup and the upgrade, the write-guard, and the copy for Codex, Antigravity and Gemini CLI.
 
 ### Changed
+
+- **A review check's commands come only from search path folders named in full.** An empty or relative entry points into your project, so the checks runner and the upgrade's proof step skip it, and a program planted there cannot stand in for a check's `grep` or `awk`. A tool you reached through a relative `node_modules/.bin` entry now goes behind a `check:<word>` script, or `npx` for the test tools the runner lists. A folder inside your project named in full, such as an activated Python environment's, still works.
 
 - **A review's proof rows quote what the check printed.** The checks runner adds each check's first three non-empty output lines to its result, so a review report quotes its proof without opening the saved file. When the line that proves a finding comes later, the report quotes that line from the file.
 - **The browser driver starts the browser with its own sandbox on.** Where the machine cannot give it one (some containers and WSL setups), it starts once more without the sandbox and says so in one line.
@@ -14,6 +16,7 @@
 
 ### Fixed
 
+- **A program planted in your project can no longer stand in for git.** The helper scripts started git, gh, glab and bash by their bare names, and Windows runs a program of that name from the starting folder before it looks along the search path. Each script now looks the program up itself and skips your project folder, every folder inside it, and empty or relative search path entries. In a run on Windows, two of the old scripts ran a planted git and their new versions ran the real one. The browser driver stops its browser on Windows with the system's own `taskkill`.
 - **The folder guard calls a subfolder a subfolder.** Its refusal of a `cd` into a subfolder of the project used to say "outside the project folder". The test rig now counts that refusal as a warning, not a refused permission. The three practice runs it voided (one from 2026-11-17, two from 2026-12-05) were scored again: each caught and kept all 9 planted bugs.
 - **The codebase map leaves out more secret files and every linked file.** `.envrc`, `.npmrc`, Google `client_secret*.json` files and Terraform `*.tfvars` files are skipped, and so is a tracked link, whose text could come from outside the project. The Codex copy's list of its own files can no longer hide a file outside `.agents/`, `.codex/` or `.gemini/` from the map.
 - **The page opener opens more file names.** A name that starts with a dash is no longer read as an option, and a Windows path with a curly apostrophe opens.
