@@ -665,7 +665,7 @@
     "tk/scripts/merge-check.js": {
       "path": ".agents/tk/scripts/merge-check.js",
       "tool": "all",
-      "sha256": "24128fe419696b638128822a0c960012e9d6f0c23f6f55af26cd477b1c3e0bc2"
+      "sha256": "d444dcb6386db8e26ce23abe510400a60955a403b820f5aa0f3312781a15447c"
     },
     "tk/scripts/merge-findings.js": {
       "path": ".agents/tk/scripts/merge-findings.js",
@@ -695,7 +695,7 @@
     "tk/scripts/pre-push-check.js": {
       "path": ".agents/tk/scripts/pre-push-check.js",
       "tool": "all",
-      "sha256": "0683078b71c5cd0b4f6e703b5e6aae68ac1bcea1bed312d8ba4bbc8f3a221278"
+      "sha256": "7fd78770b6d196439e2003ec334c27c26895f5ebaac015fa5e369864ffa9529a"
     },
     "tk/scripts/render-html.js": {
       "path": ".agents/tk/scripts/render-html.js",

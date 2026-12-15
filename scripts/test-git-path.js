@@ -41,6 +41,7 @@ const CLOSE = '// <<< program lookup <<<';
 const CARRIERS = [
   'folder-guard.js', 'push-guard.js', 'session-start.js', 'write-guard.js',
   'correction-ledger.js', 'doc-check.js', 'generate-index.js', 'render-html.js', 'session-init.js', 'env-local.js',
+  'pre-push-check.js', 'merge-check.js',
 ];
 
 const tempPaths = [];
@@ -299,6 +300,17 @@ for (const name of CARRIERS) {
     : block !== reference ? 'its block differs from the one in ' + REFERENCE
     : starts.length ? 'starts by a bare name at ' + starts.join(', ') : '';
   check('329: ' + name + ' finds its programs through the lookup block', why === '', why);
+}
+
+// merge-check.js picks the host program by whether gh or glab is installed.
+// Its old test joined the bare name to each search path folder, which never
+// finds gh.exe on Windows and reads folders inside the project.
+{
+  const text = read('merge-check.js');
+  const onPath = text !== null && /function onPath\b/.test(text);
+  const lookup = text !== null && /\['gh', 'glab'\]\.filter\([^\n]*\bprogramPath\(/.test(text);
+  check('329: merge-check.js looks for gh and glab through the lookup, not by bare file name', !onPath && lookup,
+    text === null ? 'no such script' : 'its own onPath: ' + onPath + '; gh and glab through programPath: ' + lookup);
 }
 
 console.log('');

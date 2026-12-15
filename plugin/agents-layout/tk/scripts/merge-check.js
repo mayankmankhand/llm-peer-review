@@ -98,7 +98,93 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+// >>> program lookup (issue #329) >>>
+// Byte-identical in 16 scripts, from this marker to the closing one. Each
+// script runs on its own (there is no shared module), so the block is copied;
+// scripts/test-git-path.js fails when the copies drift, and when a script here
+// starts a program by a bare name.
+//
+// Windows looks for a bare program name in the folder a program is started in
+// before it looks along PATH, so a project could ship its own git.exe and a
+// script started there would run it (tested 2026-12-14). macOS and Linux do the
+// same through a PATH entry that is empty, relative or inside the project. So
+// git, gh, glab and bash are started only by the full path programPath finds,
+// never by name, and a program it cannot find fails the way a missing program
+// does (ENOENT), with nothing started.
+//
+// Function declarations only, with every require inside a body: some scripts
+// start git while they load, before the lines of this block have run.
+
+// The full path of program `name` on the search path of `env`, or null.
+// Skipped: empty and relative entries, and a folder that is the project of
+// `cwd` or lies inside it (the project is the nearest folder at or above `cwd`
+// holding a .git entry, else `cwd` itself), each compared by its written and
+// its real path, without letter case on Windows. On Windows an entry may carry
+// one pair of quotes, and name.com is tried before name.exe, as Node does. The
+// answer is kept for the rest of the process, per name, `cwd` and search path.
+function programPath(name, cwd, env) {
+  const fs = require('fs');
+  const win = process.platform === 'win32';
+  const p = win ? require('path').win32 : require('path').posix;
+  const vars = env || process.env;
+  const key = Object.keys(vars).find((k) => k.toUpperCase() === 'PATH') || 'PATH';
+  const search = String(vars[key] || '');
+  const from = p.resolve(cwd || process.cwd());
+  const kept = programPath.kept || (programPath.kept = new Map());
+  const id = name + '\0' + from + '\0' + search;
+  if (kept.has(id)) return kept.get(id);
+  const real = (f) => { try { return fs.realpathSync(f); } catch (e) { return null; } };
+  const fold = (f) => (win ? f.toLowerCase() : f);
+  let top = from;
+  for (let d = from; ; d = p.dirname(d)) {
+    if (fs.existsSync(p.join(d, '.git'))) { top = d; break; }
+    if (p.dirname(d) === d) break;
+  }
+  const tops = [top, real(top)].filter(Boolean).map((t) => fold(p.resolve(t)));
+  const inside = (f) => f !== null && tops.some((t) => {
+    const x = fold(p.resolve(f));
+    return x === t || x.startsWith(t.endsWith(p.sep) ? t : t + p.sep);
+  });
+  let found = null;
+  for (let dir of search.split(p.delimiter)) {
+    if (win && dir.length > 1 && dir[0] === '"' && dir[dir.length - 1] === '"') dir = dir.slice(1, -1);
+    if (dir === '' || !p.isAbsolute(dir) || inside(dir) || inside(real(dir))) continue;
+    for (const n of win ? [name + '.com', name + '.exe'] : [name]) {
+      const file = p.join(dir, n);
+      try {
+        if (fs.statSync(file).isFile()) { fs.accessSync(file, fs.constants.X_OK); found = file; }
+      } catch (e) { /* not here, or not a program this process may run */ }
+      if (found !== null) break;
+    }
+    if (found !== null) break;
+  }
+  kept.set(id, found);
+  return found;
+}
+// spawnSync and execFileSync for a program programPath finds from the call's
+// own folder and environment. When it finds none they answer exactly as Node
+// does for a program that is not there: spawnProgram returns the ENOENT
+// result, execProgram throws it.
+function spawnProgram(name, args, opts) {
+  const o = opts || {};
+  const file = programPath(name, o.cwd, o.env);
+  return file === null ? missingProgram(name, args) : require('child_process').spawnSync(file, args, o);
+}
+function execProgram(name, args, opts) {
+  const o = opts || {};
+  const file = programPath(name, o.cwd, o.env);
+  if (file !== null) return require('child_process').execFileSync(file, args, o);
+  const r = missingProgram(name, args);
+  throw Object.assign(r.error, r);
+}
+function missingProgram(name, args) {
+  const error = Object.assign(new Error('spawnSync ' + name + ' ENOENT'), {
+    errno: process.platform === 'win32' ? -4058 : -require('os').constants.errno.ENOENT,
+    code: 'ENOENT', syscall: 'spawnSync ' + name, path: name, spawnargs: args,
+  });
+  return { error, status: null, signal: null, output: null, pid: 0, stdout: undefined, stderr: undefined };
+}
+// <<< program lookup <<<
 
 const MAX_BUFFER = 64 * 1024 * 1024;
 const CUT_LINE_RE = /^Cut from:[ \t]*([0-9a-f]{7,40})\b/m;
@@ -116,7 +202,7 @@ let TOP = null;   // the repository's top level; every git call runs there
 function run(cmd, args) {
   // stdin is named, never left a pipe: a sandbox that blocks socket pairs
   // (Codex's, measured 2026-11-29) refuses a synchronous start whose stdin is one.
-  return spawnSync(cmd, args, { cwd: TOP || process.cwd(), encoding: 'utf8', maxBuffer: MAX_BUFFER, stdio: ['ignore', 'pipe', 'pipe'] });
+  return spawnProgram(cmd, args, { cwd: TOP || process.cwd(), encoding: 'utf8', maxBuffer: MAX_BUFFER, stdio: ['ignore', 'pipe', 'pipe'] });
 }
 function git(args) {
   const r = run('git', args);
@@ -230,7 +316,7 @@ function ignoredAt(commit, files) {
         fd = fs.openSync(path.join(tmp, 'stdin'), 'r');
       }
       try {
-        return spawnSync('git', ['-c', 'core.excludesFile=' + empty].concat(args), { cwd: repo, encoding: 'utf8', env, maxBuffer: MAX_BUFFER, stdio: [fd === null ? 'ignore' : fd, 'pipe', 'pipe'] });
+        return spawnProgram('git', ['-c', 'core.excludesFile=' + empty].concat(args), { cwd: repo, encoding: 'utf8', env, maxBuffer: MAX_BUFFER, stdio: [fd === null ? 'ignore' : fd, 'pipe', 'pipe'] });
       } finally {
         if (fd !== null) fs.closeSync(fd);
       }
@@ -669,11 +755,6 @@ function readBodyArg(arg) {
   } catch (e) { /* not JSON: a raw body */ }
   return raw;
 }
-function onPath(cmd) {
-  return String(process.env.PATH || '').split(path.delimiter).some((d) => {
-    try { fs.accessSync(path.join(d, cmd), fs.constants.X_OK); return true; } catch (e) { return false; }
-  });
-}
 // The host CLI, chosen the way .claude/skills/shared/host-cli.md says: the
 // origin remote's host by substring, else the one CLI that is installed, else
 // the answer the person gave, which /merge passes as --host.
@@ -682,7 +763,9 @@ function hostCli() {
   const url = String(gitTry(['config', '--get', 'remote.origin.url']) || '');
   if (url.includes('github.com')) return 'gh';
   if (url.includes('gitlab.com')) return 'glab';
-  const have = ['gh', 'glab'].filter(onPath);
+  // Installed means found by programPath (issue #329): by its full path and
+  // never in the project, so gh.exe counts on Windows too.
+  const have = ['gh', 'glab'].filter((cli) => programPath(cli, TOP || process.cwd(), process.env) !== null);
   if (have.length === 1) return have[0];
   if (have.length && HOST_ANSWER) return HOST_ANSWER;
   throw new UsageError(have.length ? 'both gh and glab are installed and the remote names neither host: pass --host gh or --host glab' : 'neither gh nor glab is installed: pass --pr-body');
@@ -935,7 +1018,7 @@ function isRecord(rel) {
   return rel.startsWith('plans/') || rel.startsWith('reports/');
 }
 function gitAt(dir, args) {
-  const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', maxBuffer: MAX_BUFFER, stdio: ['ignore', 'pipe', 'pipe'] });
+  const r = spawnProgram('git', args, { cwd: dir, encoding: 'utf8', maxBuffer: MAX_BUFFER, stdio: ['ignore', 'pipe', 'pipe'] });
   if (r.error) throw r.error;
   if (r.status !== 0) throw new Error('git ' + args[0] + ' failed in ' + dir + ': ' + String(r.stderr || '').trim().split('\n')[0]);
   return r.stdout;
