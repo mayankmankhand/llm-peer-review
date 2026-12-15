@@ -390,6 +390,27 @@ section('validity', () => {
   const guardedPlus = analyze(makeReviewRun({ mainToolResults: [guardStop], result: { permission_denials: [guardDenial, { tool_name: 'Bash', tool_use_id: 'toolu_other', tool_input: { command: 'npm audit --json' } }] } }));
   check('282: a folder-guard stop beside another denial still voids the run',
     !guardedPlus.valid && guardedPlus.reasons.includes('denied:1') && guardedPlus.warnings.includes('folder-guard:1'), guardShow(guardedPlus));
+  // #330: the folder check's cd refusal (#307) is the same kind of stop: the
+  // session names the folder in its paths and runs again. Three Pocket runs were
+  // voided by it. The refusal text comes from the folder check's own decide, so
+  // a later change to its wording breaks this case instead of the rig.
+  {
+    let cdText = '';
+    try {
+      const guardMod = require(path.join(__dirname, '..', '.claude', 'scripts', 'folder-guard.js'));
+      const deps = { platform: 'linux', isWorkingCopyTop: () => false, realpath: (p) => p, waitingApply: () => null };
+      const d = guardMod.decide({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: '/tmp/qc-run.TEST/project',
+        tool_input: { command: 'cd /tmp/qc-run.TEST/project/reports/receipts/2026-12-05-012324 && head -3 code-1.txt' } },
+        { CLAUDE_PROJECT_DIR: '/tmp/qc-run.TEST/project' }, deps);
+      cdText = d && d.decision === 'deny' ? 'PreToolUse:Bash hook error: ' + d.reason : '';
+    } catch (e) { cdText = ''; }
+    const cdStop = { type: 'tool_result', tool_use_id: 'toolu_guard_cd', is_error: true, content: cdText };
+    const cdDenial = { tool_name: 'Bash', tool_use_id: 'toolu_guard_cd', tool_input: { command: 'cd /tmp/qc-run.TEST/project/reports/receipts/2026-12-05-012324 && head -3 code-1.txt' } };
+    const cdRun = analyze(makeReviewRun({ mainToolResults: [cdStop], result: { permission_denials: [cdDenial] } }));
+    check('330: the rig counts the folder check cd refusal as a warning',
+      cdText !== '' && cdRun.valid && cdRun.warnings.includes('folder-guard:1') && !cdRun.reasons.some(r => /^denied/.test(r)),
+      'refusal [' + cdText.slice(0, 120) + '] ' + guardShow(cdRun));
+  }
 
   // #253: a read-only judge's denied scratch experiment is a warning, not an invalid
   // run. The three shapes below are the real denied calls from the 2026-10-13

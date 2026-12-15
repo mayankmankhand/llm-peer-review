@@ -168,7 +168,8 @@
 // (non-zero exit, an error result, a turn or budget stop), it hit a usage limit,
 // any session or helper answered on a model other than the one it should have,
 // any call was denied (except a read-only judge's scratch experiment, which is the
-// warning denied-experiment:<n>; scratchExperiment says exactly which), a review
+// warning denied-experiment:<n>; scratchExperiment says exactly which; and a
+// folder-guard stop or cd refusal, the warning folder-guard:<n>), a review
 // lens was not dispatched, a finder or the mapper
 // returned nothing, the review wrote no report, the mapper dispatch did not carry
 // the expected prompt, a skeptic replay made no skeptic dispatch, or a tool read
@@ -312,11 +313,13 @@ const SYSTEM_NOTE = 'This is an unattended test session: no human is present, an
 
 const LIMIT_RE = /usage limit|rate limit|limit reached|hit your (usage |weekly |session )?limit|weekly limit|5-hour limit|out of (extra )?usage|credit balance is too low/i;
 const DENIED_RE = /permission to use|was denied|has been denied|requires approval|blocked by (a |the )?(hook|permission|policy)|not allowed to/i;
-// The plugin's folder guard (#282) stopping a call while the session's shell sits
-// in a subfolder. The session steps back and runs the call again, so the stop is
-// the build doing its job, not a refused permission: two v8.0.16 Pocket runs were
-// voided by it, each with all nine bugs caught (2026-10-28).
-const GUARD_STOP_RE = /\bfolder-guard: Claude's shell is (?:still )?in /;
+// The plugin's folder guard stopping a call: while the session's shell sits in a
+// subfolder (#282), or on a cd that would move the shell away from the project
+// folder (#307). The session steps back, or names the folder in its paths, and
+// runs the call again, so the stop is the build doing its job, not a refused
+// permission. Two v8.0.16 Pocket runs were voided by the first, each with all
+// nine bugs caught (2026-10-28), and three later runs by the second (#330).
+const GUARD_STOP_RE = /\bfolder-guard: (?:Claude's shell is (?:still )?in |this command moves Claude's shell to )/;
 
 // ---------------------------------------------------------------------------
 // Pure helpers (exported for scripts/test-quality-check.js)

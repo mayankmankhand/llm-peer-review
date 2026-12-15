@@ -320,10 +320,20 @@ function denyReason(here, root, what) {
   return 'folder-guard: Claude\'s shell is in ' + here + ', not the project folder ' + root + ', so this ' + what + ' would run in the wrong place. Step back with `cd ' + shellWord(root) +
     '` as a Bash command of its own, then run it again. A command that needs another folder names it in its own paths instead of moving into it.';
 }
-function cdReason(target, root) {
+// A folder strictly below the root, case-blind on Windows (issue #330: the
+// refusal called a subfolder "outside the project folder").
+function isBelow(folder, root, platform) {
+  const p = pathApi(platform);
+  const fold = (x) => (platform === 'win32' ? p.resolve(x).toLowerCase() : p.resolve(x));
+  const rel = p.relative(fold(root), fold(folder));
+  return rel !== '' && rel !== '..' && !rel.startsWith('..' + p.sep) && !p.isAbsolute(rel);
+}
+// The opening words, "this command moves Claude's shell to", stay word for
+// word: the test rig (scripts/quality-check.js, GUARD_STOP_RE) matches them.
+function cdReason(target, root, below) {
   const where = target === null
     ? 'a folder the guard cannot see (`cd -`, or a folder held in a variable, a backtick or a wildcard), so it cannot tell whether that is the project folder ' + root
-    : target + ', outside the project folder ' + root;
+    : target + (below ? ', a subfolder of the project folder ' : ', outside the project folder ') + root;
   return 'folder-guard: this command moves Claude\'s shell to ' + where +
     ', and the move would stay in force for the next command. Name that folder in the command\'s own paths instead of moving into it (for example `ls <folder>/` or `grep -n x <folder>/<file>`). A cd to the project folder, or to the top folder of a git working copy such as a worktree, still runs.';
 }
@@ -359,7 +369,7 @@ function decide(input, env, deps) {
     if (!helper) {
       let targets;
       try { targets = cdTargets(command, here, env, d.platform); } catch (e) { return null; }
-      for (const t of targets) if (t === null || !allowed(t)) return { decision: 'deny', reason: cdReason(t, root) };
+      for (const t of targets) if (t === null || !allowed(t)) return { decision: 'deny', reason: cdReason(t, root, t !== null && isBelow(d.realpath(t), root, d.platform)) };
     }
     // A commit over files a Codex step left waiting (issue #325), wherever the
     // shell sits and whoever types it.

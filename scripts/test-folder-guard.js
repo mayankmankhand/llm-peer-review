@@ -214,6 +214,31 @@ const namesPaths = (r) => denied(r) && /paths/.test(r.result.reason) && !/lets t
   check('307: a cd into a project subfolder, by full or relative path, is refused', namesPaths(a) && namesPaths(b), shown(a) + ' | ' + shown(b));
 }
 {
+  // #330: the refusal named a subfolder "outside the project folder", which is
+  // false and sent a practice session looking for the wrong fix. A subfolder is
+  // called a subfolder; a folder outside keeps "outside". The opening words stay
+  // word for word, because the test rig (scripts/quality-check.js) matches them.
+  const sub = (r) => denied(r) && r.result.reason.includes('a subfolder of the project folder') && !/outside the project folder/.test(r.result.reason);
+  const moves = (r) => denied(r) && r.result.reason.startsWith('folder-guard: this command moves Claude\'s shell to ');
+  const a = judge(bash('cd ' + SUB + ' && node x.js', PROJECT), ENV);
+  const b = judge(bash('cd sub && ls', PROJECT), ENV);
+  const c = judge(bash('cd ' + OUTSIDE, PROJECT), ENV);
+  check('330: a cd into a subfolder of the project is called a subfolder',
+    sub(a) && sub(b) && moves(a) && moves(c) && c.result.reason.includes(OUTSIDE + ', outside the project folder'),
+    [a, b, c].map(shown).join(' | '));
+}
+{
+  // The same on Windows, where folder names compare whatever the letter case;
+  // a sibling whose name starts with the project's name is still outside.
+  const win = { platform: 'win32', isWorkingCopyTop: () => false, realpath: (p) => p };
+  const env = { CLAUDE_PROJECT_DIR: 'C:\\Users\\Me\\Proj' };
+  const a = judge(bash("cd 'c:\\users\\me\\proj\\Sub'", 'C:\\Users\\Me\\Proj'), env, win);
+  const b = judge(bash("cd 'C:\\Users\\Me\\Proj2'", 'C:\\Users\\Me\\Proj'), env, win);
+  check('330: a subfolder is recognized on Windows whatever the letter case',
+    denied(a) && a.result.reason.includes('a subfolder of the project folder') &&
+    denied(b) && b.result.reason.includes('outside the project folder'), [a, b].map(shown).join(' | '));
+}
+{
   const got = ['ls; cd ' + OUTSIDE, 'ls || cd ' + OUTSIDE, 'ls\ncd ' + OUTSIDE, 'true && cd ' + OUTSIDE, 'ls 2>/dev/null; cd ' + OUTSIDE]
     .map((c) => judge(bash(c, PROJECT), ENV));
   check('307: a cd after ;, ||, a new line or && is refused', got.every(namesPaths), got.map(shown).join(' | '));
