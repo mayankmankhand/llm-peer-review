@@ -1165,6 +1165,20 @@ section('16. map.malformed: the three finalize byte tests on the live map (#221)
   check('329: a map in a repository with no commit is not stale',
     dig(empty.json, 'map.exists') === true && dig(empty.json, 'map.commitFound') === null && dig(empty.json, 'map.stale') === false,
     JSON.stringify(empty.json.map));
+  // A shallow clone holds only recent history, so a commit it lacks may still
+  // exist: a map committed after it was made named a missing parent, and every
+  // fresh shallow clone read it as stale and rebuilt it (review of issue #329).
+  const deep = newRepo('map-deep');
+  write(deep, 'README.md', 'x\n');
+  const first = commitAll(deep, 'first');
+  write(deep, MAP, valid.replace(head, first));
+  commitAll(deep, 'map');
+  const shallow = path.join(TMP, 'map-shallow');
+  git(TMP, ['clone', '-q', '--depth', '1', require('url').pathToFileURL(deep).href, shallow]);
+  const sh = runScript([], shallow);
+  check('329: a shallow clone that lacks the map\'s commit does not call the map stale',
+    dig(sh.json, 'map.commit') === first && dig(sh.json, 'map.commitFound') === null && dig(sh.json, 'map.stale') === false,
+    JSON.stringify(sh.json.map));
 });
 
 section('17. worktree.isWorktree from a subfolder (#226)', function () {

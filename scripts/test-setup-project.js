@@ -2986,7 +2986,26 @@ const layoutSha = (text) => crypto.createHash('sha256').update(Buffer.from(Strin
   check('329: a block below a mention is refreshed',
     br.status === 0 && below.includes('Marker text two.') && !below.includes('Marker text one.') && below.includes('Never edit between `<!-- tk:begin -->` and `<!-- tk:end -->`.'),
     'status ' + br.status + ' | ' + JSON.stringify(below.slice(0, 400)) + ' | ' + br.out.slice(-300));
-  for (const d of [markerPlugin, proseRepo, belowRepo]) fs.rmSync(d, { recursive: true, force: true });
+  // A fence in the project's own text that never closes, or a long fence that
+  // holds a shorter one, hid the block below it, so every run added another
+  // copy (review of issue #329). Each run must refresh the one block.
+  const oddRepos = [];
+  for (const [label, odd] of [['an unclosed fence', '```\nleft open\n'], ['a long fence holding a short one', '````\n```\ninside\n````\n']]) {
+    const oddRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-marker-odd-'));
+    oddRepos.push(oddRepo);
+    initRepo(oddRepo);
+    write(oddRepo, 'AGENTS.md', '# Our notes\n\n' + odd);
+    commitAll(oddRepo, 'init');
+    writeLayout(markerPlugin, '7.5.0', 'Marker text one.');
+    run(oddRepo, markerPlugin, ['--agents', 'codex']);
+    writeLayout(markerPlugin, '7.6.0', 'Marker text two.');
+    const or = run(oddRepo, markerPlugin, ['--agents', 'codex']);
+    const oddAfter = readOr(oddRepo, 'AGENTS.md') || '';
+    check('329: a block below ' + label + ' is refreshed, not added again',
+      or.status === 0 && alone(oddAfter, '<!-- tk:begin -->') === 1 && alone(oddAfter, '<!-- tk:end -->') === 1 && oddAfter.includes('Marker text two.') && !oddAfter.includes('Marker text one.') && oddAfter.startsWith('# Our notes\n\n' + odd),
+      'status ' + or.status + ' | ' + JSON.stringify(oddAfter.slice(0, 400)));
+  }
+  for (const d of [markerPlugin, proseRepo, belowRepo, ...oddRepos]) fs.rmSync(d, { recursive: true, force: true });
 }
 {
   // #329: a submodule's .git is a file too, so the report called it a side

@@ -538,25 +538,35 @@ function linkedPart(project, rel, self) {
 // end of its end marker, or null when the text holds no whole block. A marker
 // counts only on a line of its own, outside fenced code (issue #329): one named
 // in the project's own prose or in a code sample is text, and splicing the
-// block over the words between two such mentions broke the file.
+// block over the words between two such mentions broke the file. Fences pair
+// as markdown pairs them: a fence closes only on a bare fence of its own
+// character at least as long. One that never closes is read as text, since
+// the toolkit's block (which holds no fence) is written after the project's
+// own text: otherwise the block below it hid, and every run added a copy.
 function toolkitBlockSpan(text) {
-  let fence = null;
-  let start = -1;
-  let at = 0;
-  for (const raw of text.split('\n')) {
-    const line = raw.replace(/\r$/, '');
-    const open = /^[ \t]{0,3}(`{3,}|~{3,})/.exec(line);
-    if (open) {
-      if (fence === null) fence = open[1][0];
-      else if (open[1][0] === fence) fence = null;
-    } else if (fence === null && line.trim() === BLOCK_BEGIN && start === -1) {
-      start = at + line.indexOf(BLOCK_BEGIN);
-    } else if (fence === null && line.trim() === BLOCK_END && start !== -1) {
-      return [start, at + line.indexOf(BLOCK_END) + BLOCK_END.length];
+  const lines = text.split('\n');
+  const asText = new Set();
+  for (;;) {
+    let fence = null;
+    let start = -1;
+    let at = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].replace(/\r$/, '');
+      const run = asText.has(i) ? null : /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+      if (run && fence === null && !(run[1][0] === '`' && run[2].includes('`'))) {
+        fence = { ch: run[1][0], len: run[1].length, line: i };
+      } else if (run && fence !== null && run[1][0] === fence.ch && run[1].length >= fence.len && run[2].trim() === '') {
+        fence = null;
+      } else if (fence === null && line.trim() === BLOCK_BEGIN && start === -1) {
+        start = at + line.indexOf(BLOCK_BEGIN);
+      } else if (fence === null && line.trim() === BLOCK_END && start !== -1) {
+        return [start, at + line.indexOf(BLOCK_END) + BLOCK_END.length];
+      }
+      at += lines[i].length + 1;
     }
-    at += raw.length + 1;
+    if (fence === null) return null;
+    asText.add(fence.line);
   }
-  return null;
 }
 // Whether `inner` is `outer` or lies inside it, as the disk resolves both.
 function insideFolder(outer, inner) {

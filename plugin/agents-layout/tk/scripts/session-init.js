@@ -361,10 +361,14 @@ function sessionStart() {
     // Once HEAD exists, a map naming no commit (one written before the first
     // commit says "(no commits yet)") or a commit git does not know (rewritten
     // history) is stale: it used to read as "can't tell, don't warn", so such a
-    // map was never refreshed.
+    // map was never refreshed. A shallow clone holds only recent history, so a
+    // commit it lacks may still exist: there the answer is null, can't tell,
+    // or every fresh shallow clone would rebuild a map that is current.
     let commitFound = null;
     if (headCommit) {
-      commitFound = mapCommit !== null && git(["rev-parse", "--verify", "--quiet", `${mapCommit}^{commit}`]) !== null;
+      if (mapCommit === null) commitFound = false;
+      else if (git(["rev-parse", "--verify", "--quiet", `${mapCommit}^{commit}`]) !== null) commitFound = true;
+      else commitFound = git(["rev-parse", "--is-shallow-repository"]) === "true" ? null : false;
     }
 
     // Lightweight summary: the System Overview paragraph, if the map has one.
