@@ -43,6 +43,7 @@ const CARRIERS = [
   'correction-ledger.js', 'doc-check.js', 'generate-index.js', 'render-html.js', 'session-init.js', 'env-local.js',
   'pre-push-check.js', 'merge-check.js',
   'setup-project.js', 'upgrade-audit.js',
+  'run-checks.js', 'merge-findings.js',
 ];
 
 const tempPaths = [];
@@ -86,14 +87,15 @@ function blockOf(text) {
 }
 // Each start of a program by a quoted bare name, as "line:name": a
 // child_process start whose first argument is a quoted name with no folder in
-// it, or the `file: 'name'` shape run-checks.js hands to spawnSync. A regular
-// expression's .exec is not a start. Comment lines are skipped.
+// it, or a quoted `file:` name followed by `args:`, the program-and-arguments
+// shape run-checks.js hands to spawnSync. A regular expression's .exec is not
+// a start. Comment lines are skipped.
 function bareStarts(text) {
   const out = [];
   String(text).split('\n').forEach((line, i) => {
     const t = line.trim();
     if (t.startsWith('//') || t.startsWith('*')) return;
-    const re = /(?:^|[^\w$])(?:spawn|spawnSync|execFile|execFileSync|execSync)\(\s*(['"`])([^'"`/\\]+)\1|(?:^|[^\w$.])exec\(\s*(['"`])([^'"`/\\]+)\3|\bfile:\s*(['"])([A-Za-z][\w-]*)\5/g;
+    const re = /(?:^|[^\w$])(?:spawn|spawnSync|execFile|execFileSync|execSync)\(\s*(['"`])([^'"`/\\]+)\1|(?:^|[^\w$.])exec\(\s*(['"`])([^'"`/\\]+)\3|\bfile:\s*(['"])([A-Za-z][\w-]*)\5\s*,\s*args:/g;
     let m;
     while ((m = re.exec(line)) !== null) out.push((i + 1) + ':' + (m[2] || m[4] || m[6]));
   });
@@ -323,6 +325,29 @@ for (const name of CARRIERS) {
   const system = text !== null && /\.join\(process\.env\.SystemRoot[^\n]*'System32', 'taskkill\.exe'\)/.test(text);
   check('329: browse.js starts taskkill by its Windows system path', text !== null && bare.length === 0 && system,
     text === null ? 'no such script' : 'bare starts: ' + (bare.join(', ') || 'none') + '; system path: ' + system);
+}
+
+// --- the whole folder --------------------------------------------------------
+console.log('the whole folder');
+
+// No script in the folder starts a program by a quoted bare name, the block's
+// carriers and every other script alike, with no exceptions list.
+{
+  const found = [];
+  for (const name of fs.readdirSync(SCRIPTS_DIR).filter((n) => n.endsWith('.js')).sort()) {
+    for (const s of bareStarts(read(name))) found.push(name + ':' + s);
+  }
+  check('329: no script starts a program by a bare name', found.length === 0, found.join(', '));
+}
+
+// The block sits in exactly the 16 scripts named above, each copy the same.
+{
+  const carriers = fs.readdirSync(SCRIPTS_DIR).filter((n) => n.endsWith('.js') && blockOf(read(n)) !== null).sort();
+  const differ = carriers.filter((n) => blockOf(read(n)) !== reference);
+  const named = CARRIERS.slice().sort();
+  check('329: the lookup block is byte-identical in all 16 scripts',
+    CARRIERS.length === 16 && JSON.stringify(carriers) === JSON.stringify(named) && reference !== null && differ.length === 0,
+    'named ' + CARRIERS.length + ', carrying ' + carriers.length + ' (' + carriers.join(', ') + '), differing: ' + (differ.join(', ') || 'none'));
 }
 
 console.log('');

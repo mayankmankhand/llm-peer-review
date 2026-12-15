@@ -670,7 +670,7 @@
     "tk/scripts/merge-findings.js": {
       "path": ".agents/tk/scripts/merge-findings.js",
       "tool": "all",
-      "sha256": "443ad83472b02b2b9434a64cb3f29a31413fbc46cd972e5e2b0289c8fc8197db"
+      "sha256": "ce852c4a98a5791fbdab250d4478229db5584fefbe55baaae028b5b544102ef4"
     },
     "tk/scripts/open-artifact.sh": {
       "path": ".agents/tk/scripts/open-artifact.sh",
@@ -705,7 +705,7 @@
     "tk/scripts/run-checks.js": {
       "path": ".agents/tk/scripts/run-checks.js",
       "tool": "all",
-      "sha256": "4bfa5e9ab0398e65446f7d75b2bfa38d5ee50f9b070ad35bf4711c84c06a8d9e"
+      "sha256": "e09371b709209675a738e866038fcb44be8409eb4d7e181dfa11678aa30898fc"
     },
     "tk/scripts/session-init.js": {
       "path": ".agents/tk/scripts/session-init.js",

@@ -315,6 +315,94 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
+// >>> program lookup (issue #329) >>>
+// Byte-identical in 16 scripts, from this marker to the closing one. Each
+// script runs on its own (there is no shared module), so the block is copied;
+// scripts/test-git-path.js fails when the copies drift, and when a script here
+// starts a program by a bare name.
+//
+// Windows looks for a bare program name in the folder a program is started in
+// before it looks along PATH, so a project could ship its own git.exe and a
+// script started there would run it (tested 2026-12-14). macOS and Linux do the
+// same through a PATH entry that is empty, relative or inside the project. So
+// git, gh, glab and bash are started only by the full path programPath finds,
+// never by name, and a program it cannot find fails the way a missing program
+// does (ENOENT), with nothing started.
+//
+// Function declarations only, with every require inside a body: some scripts
+// start git while they load, before the lines of this block have run.
+
+// The full path of program `name` on the search path of `env`, or null.
+// Skipped: empty and relative entries, and a folder that is the project of
+// `cwd` or lies inside it (the project is the nearest folder at or above `cwd`
+// holding a .git entry, else `cwd` itself), each compared by its written and
+// its real path, without letter case on Windows. On Windows an entry may carry
+// one pair of quotes, and name.com is tried before name.exe, as Node does. The
+// answer is kept for the rest of the process, per name, `cwd` and search path.
+function programPath(name, cwd, env) {
+  const fs = require('fs');
+  const win = process.platform === 'win32';
+  const p = win ? require('path').win32 : require('path').posix;
+  const vars = env || process.env;
+  const key = Object.keys(vars).find((k) => k.toUpperCase() === 'PATH') || 'PATH';
+  const search = String(vars[key] || '');
+  const from = p.resolve(cwd || process.cwd());
+  const kept = programPath.kept || (programPath.kept = new Map());
+  const id = name + '\0' + from + '\0' + search;
+  if (kept.has(id)) return kept.get(id);
+  const real = (f) => { try { return fs.realpathSync(f); } catch (e) { return null; } };
+  const fold = (f) => (win ? f.toLowerCase() : f);
+  let top = from;
+  for (let d = from; ; d = p.dirname(d)) {
+    if (fs.existsSync(p.join(d, '.git'))) { top = d; break; }
+    if (p.dirname(d) === d) break;
+  }
+  const tops = [top, real(top)].filter(Boolean).map((t) => fold(p.resolve(t)));
+  const inside = (f) => f !== null && tops.some((t) => {
+    const x = fold(p.resolve(f));
+    return x === t || x.startsWith(t.endsWith(p.sep) ? t : t + p.sep);
+  });
+  let found = null;
+  for (let dir of search.split(p.delimiter)) {
+    if (win && dir.length > 1 && dir[0] === '"' && dir[dir.length - 1] === '"') dir = dir.slice(1, -1);
+    if (dir === '' || !p.isAbsolute(dir) || inside(dir) || inside(real(dir))) continue;
+    for (const n of win ? [name + '.com', name + '.exe'] : [name]) {
+      const file = p.join(dir, n);
+      try {
+        if (fs.statSync(file).isFile()) { fs.accessSync(file, fs.constants.X_OK); found = file; }
+      } catch (e) { /* not here, or not a program this process may run */ }
+      if (found !== null) break;
+    }
+    if (found !== null) break;
+  }
+  kept.set(id, found);
+  return found;
+}
+// spawnSync and execFileSync for a program programPath finds from the call's
+// own folder and environment. When it finds none they answer exactly as Node
+// does for a program that is not there: spawnProgram returns the ENOENT
+// result, execProgram throws it.
+function spawnProgram(name, args, opts) {
+  const o = opts || {};
+  const file = programPath(name, o.cwd, o.env);
+  return file === null ? missingProgram(name, args) : require('child_process').spawnSync(file, args, o);
+}
+function execProgram(name, args, opts) {
+  const o = opts || {};
+  const file = programPath(name, o.cwd, o.env);
+  if (file !== null) return require('child_process').execFileSync(file, args, o);
+  const r = missingProgram(name, args);
+  throw Object.assign(r.error, r);
+}
+function missingProgram(name, args) {
+  const error = Object.assign(new Error('spawnSync ' + name + ' ENOENT'), {
+    errno: process.platform === 'win32' ? -4058 : -require('os').constants.errno.ENOENT,
+    code: 'ENOENT', syscall: 'spawnSync ' + name, path: name, spawnargs: args,
+  });
+  return { error, status: null, signal: null, output: null, pid: 0, stdout: undefined, stderr: undefined };
+}
+// <<< program lookup <<<
+
 const DEFAULT_TIMEOUT_MS = 120000;
 const OUTPUT_CAP_BYTES = 60000;        // render-html.js refuses a receipt over 64 KB
 const DETAIL_LINES = 10;
@@ -1567,7 +1655,7 @@ function missingPathspec(words, cwd, env) {
   for (const p of words.slice(dash + 1)) {
     if (p === '' || p === '.' || PATHSPEC_SPECIAL.test(p)) continue;
     if (fs.existsSync(path.resolve(cwd, p))) continue;
-    const r = spawnSync('git', ['log', '-1', '--all', '--format=%H', '--', p], { cwd, env: env || checkEnv(), encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'] });
+    const r = spawnProgram('git', ['log', '-1', '--all', '--format=%H', '--', p], { cwd, env: env || checkEnv(), encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'] });
     if (r.status === 0 && (r.stdout || '').trim() !== '') continue;
     return p;
   }
@@ -1681,8 +1769,9 @@ const CAPTURE_LIMIT_BLOCKS = 1024 * 1024;
 // The group wrapper (issue #325, its close-out; ledger D10). Node's spawnSync
 // time limit stops only the bash it started, so a pipeline's other programs ran
 // on after a timeout. Each check runs under this small Node program instead,
-// which spawnSync starts with the time limit, a marker file's path and the check
-// line as separate arguments, never pasted into its text. It starts bash in a
+// which spawnSync starts with the time limit, a marker file's path, bash's full
+// path (found by programPath, never by name: issue #329) and the check line as
+// separate arguments, never pasted into its text. It starts bash in a
 // process group of its own with the output passed straight through, and stops
 // the whole group when the limit is reached (writing the marker file first, so
 // the runner knows the check timed out) or when it is told to stop itself: the
@@ -1695,8 +1784,8 @@ const GROUP_WRAPPER = [
   "const { spawn } = require('child_process');",
   "const fs = require('fs');",
   "const os = require('os');",
-  "const [ms, marker, line] = process.argv.slice(1);",
-  "const child = spawn('bash', ['-o', 'pipefail', '-c', line], { stdio: ['ignore', 'inherit', 'inherit'], detached: true });",
+  "const [ms, marker, bash, line] = process.argv.slice(1);",
+  "const child = spawn(bash, ['-o', 'pipefail', '-c', line], { stdio: ['ignore', 'inherit', 'inherit'], detached: true });",
   "const stopAll = () => { try { process.kill(-child.pid, 'SIGKILL'); } catch (e) { /* already gone */ } };",
   "const timer = setTimeout(() => { try { fs.writeFileSync(marker, 'timeout'); } catch (e) { /* the outer limit still reports it */ } stopAll(); }, Number(ms));",
   "for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, () => { stopAll(); process.exit(128 + os.constants.signals[s]); });",
@@ -1708,11 +1797,11 @@ const GROUP_WRAPPER = [
 const GROUP_GRACE_MS = 5000;
 const useGroup = () => process.platform !== 'win32';
 // The program and arguments that run one check line, and the marker file a
-// timeout writes (null where no wrapper runs).
-function checkCommand(line, timeout) {
-  if (!useGroup()) return { file: 'bash', args: ['-o', 'pipefail', '-c', line], marker: null, limit: timeout };
+// timeout writes (null where no wrapper runs). `bash` is its full path.
+function checkCommand(line, timeout, bash) {
+  if (!useGroup()) return { file: bash, args: ['-o', 'pipefail', '-c', line], marker: null, limit: timeout };
   const marker = path.join(os.tmpdir(), 'run-checks-timeout-' + process.pid + '-' + crypto.randomBytes(6).toString('hex'));
-  return { file: process.execPath, args: ['-e', GROUP_WRAPPER, String(timeout), marker, line], marker, limit: timeout + GROUP_GRACE_MS };
+  return { file: process.execPath, args: ['-e', GROUP_WRAPPER, String(timeout), marker, bash, line], marker, limit: timeout + GROUP_GRACE_MS };
 }
 // Whether the wrapper reported a timeout; the marker file is removed either way.
 function markedTimeout(marker) {
@@ -1759,9 +1848,13 @@ function runCheckViaFiles(line, cwd, timeout, env, cmd) {
 }
 
 function runCheck(line, cwd, timeout, env) {
+  // bash by its full path, never by name (issue #329). With none to find, the
+  // row fails the way a bash that could not start always has, and nothing runs.
+  const bash = programPath('bash', cwd, env || checkEnv());
+  if (bash === null) return { failed: 'bash could not be started: ' + missingProgram('bash', []).error.message };
   const pipes = nodeOutputArrives();
   // The file path caps the output by the shell's own file size limit.
-  const cmd = checkCommand(pipes ? line : 'ulimit -f ' + CAPTURE_LIMIT_BLOCKS + ' 2>/dev/null; ' + line, timeout);
+  const cmd = checkCommand(pipes ? line : 'ulimit -f ' + CAPTURE_LIMIT_BLOCKS + ' 2>/dev/null; ' + line, timeout, bash);
   const r = pipes
     ? spawnSync(cmd.file, cmd.args, {
       cwd, timeout: cmd.limit, env: env || checkEnv(), encoding: 'utf8', maxBuffer: MAX_BUFFER, stdio: ['ignore', 'pipe', 'pipe'],
@@ -2099,7 +2192,7 @@ function runOne(c, opts, cwd, outDir, root, env, moved) {
 
 // The commit the run saw, for results.json; null outside a repository.
 function headCommit(cwd) {
-  const r = spawnSync('git', ['rev-parse', '--verify', '-q', 'HEAD'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  const r = spawnProgram('git', ['rev-parse', '--verify', '-q', 'HEAD'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
   const sha = (r.stdout || '').trim();
   return r.status === 0 && /^[0-9a-f]{40,64}$/.test(sha) ? sha : null;
 }
@@ -2259,7 +2352,7 @@ const HISTORY_REL = path.join('reports', 'checks', 'history.jsonl');
 // no .git folder to anchor on, it is the folder the run started in. Git older
 // than 2.31 prints the flag back first, so the path is the last line.
 function mainCopyRoot(cwd) {
-  const r = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  const r = spawnProgram('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
   const lines = (r.stdout || '').trim().split('\n');
   const common = lines[lines.length - 1];
   if (r.status !== 0 || !common || path.basename(common) !== '.git') return cwd;
@@ -2345,7 +2438,7 @@ function lastPassFor(rows, key) {
 // when git cannot list the tree, and a null fingerprint never skips.
 function fingerprint(cwd) {
   const ls = (args) => {
-    const r = spawnSync('git', ['--no-optional-locks', 'ls-files', '-z'].concat(args), { cwd, encoding: 'utf8', maxBuffer: MAX_BUFFER, stdio: ['ignore', 'pipe', 'ignore'] });
+    const r = spawnProgram('git', ['--no-optional-locks', 'ls-files', '-z'].concat(args), { cwd, encoding: 'utf8', maxBuffer: MAX_BUFFER, stdio: ['ignore', 'pipe', 'ignore'] });
     return r.status === 0 ? r.stdout.split('\0').filter(Boolean) : null;
   };
   const staged = ls(['-s']);
