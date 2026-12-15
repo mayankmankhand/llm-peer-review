@@ -376,6 +376,29 @@ function walk(dir, rel, out) {
   return out;
 }
 
+// What a skill folder ships (issue #329): its SKILL.md and each file that
+// SKILL.md names by its path below the folder; shared/ ships its .md fragments
+// and its page shells. Any other file is a stray: it ships nowhere (not the
+// plugin, the Codex copy or the managed-paths list), and build() reports it. A
+// dot-named file (.DS_Store, an editor's swap file) is skipped without a word.
+function shippedSkillFiles(files) {
+  const kept = [];
+  const strays = [];
+  const skillText = new Map();
+  for (const f of files) if (/^[^/.][^/]*\/SKILL\.md$/.test(f.rel)) skillText.set(f.rel.split('/')[0], fs.readFileSync(f.abs, 'utf8'));
+  for (const f of files) {
+    if (f.rel.split('/').some(seg => seg.startsWith('.'))) continue;
+    const top = f.rel.split('/')[0];
+    const rest = f.rel.slice(top.length + 1);
+    const named = (text) => new RegExp('(^|[\\s`\'"(/])' + escapeRe(rest) + '(?![\\w.-])', 'm').test(text);
+    const ships = top === 'shared'
+      ? (!rest.includes('/') && rest.endsWith('.md')) || rest.startsWith('shells/')
+      : rest === 'SKILL.md' || (skillText.has(top) && named(skillText.get(top)));
+    (ships ? kept : strays).push(f);
+  }
+  return { kept, strays };
+}
+
 function frontmatterName(text, fallback) {
   const m = /^---\n([\s\S]*?)\n---/.exec(text);
   if (m) { const n = /^name:\s*(.+)$/m.exec(m[1]); if (n) return n[1].trim(); }
@@ -388,7 +411,7 @@ function inventory(src) {
     .map(f => ({ ...f, name: path.basename(f.rel, '.md') }));
   const agents = walk(path.join(src, 'agents'), '', []).filter(f => f.rel.endsWith('.md'))
     .map(f => ({ ...f, name: frontmatterName(fs.readFileSync(f.abs, 'utf8'), path.basename(f.rel, '.md')) }));
-  const skillFiles = walk(path.join(src, 'skills'), '', []);
+  const { kept: skillFiles, strays } = shippedSkillFiles(walk(path.join(src, 'skills'), '', []));
   const skillNames = new Set();
   for (const f of skillFiles) {
     const top = f.rel.split('/')[0];
@@ -398,7 +421,7 @@ function inventory(src) {
   }
   const scripts = walk(path.join(src, 'scripts'), '', []).filter(f =>
     !f.rel.includes('/') && (RUNTIME_SCRIPT_EXT.has(path.extname(f.rel)) || PACKAGE_FILES.includes(f.rel)));
-  return { commands, agents, skillFiles, skillNames: [...skillNames], scripts };
+  return { commands, agents, skillFiles, skillNames: [...skillNames], scripts, strays };
 }
 
 function escapeRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
@@ -756,6 +779,7 @@ function build(src, version, opts) {
   const files = new Map(); // rel -> string | Buffer
   const unresolved = [];
   const put = (rel, content) => files.set(rel, content);
+  for (const f of inv.strays) unresolved.push('skills/' + f.rel + ': a stray file under a skill folder is not shipped; name it in its SKILL.md to ship it');
 
   for (const c of inv.commands) {
     let text = rewriteText(fs.readFileSync(c.abs, 'utf8'), inv, src, unresolved, 'commands/' + c.rel);

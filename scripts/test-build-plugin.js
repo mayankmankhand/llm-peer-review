@@ -1010,6 +1010,40 @@ function withPlant(rel, edit, fn) {
   fs.writeFileSync(abs, edit(original));
   try { fn(); } finally { fs.writeFileSync(abs, original); }
 }
+// #329: any file under a skill folder used to ship, a stray note or scratch
+// file included, into the plugin, the Codex copy and the managed-paths list.
+// Now a skill folder ships only its SKILL.md and the files its SKILL.md names,
+// and shared/ only its fragments and page shells; any other file is reported,
+// and a dot-named file is skipped without a word.
+{
+  const strayAbs = path.join(cp.src, 'skills', 'review-code', 'notes.txt');
+  const dotAbs = path.join(cp.src, 'skills', 'review-code', '.DS_Store');
+  const sharedStray = path.join(cp.src, 'skills', 'shared', 'scratch.json');
+  fs.writeFileSync(strayAbs, 'a note left behind\n');
+  fs.writeFileSync(dotAbs, 'finder data\n');
+  fs.writeFileSync(sharedStray, '{}\n');
+  let built = { files: new Map(), unresolved: [] };
+  try { built = lib.build(cp.src, '9.9.9'); } finally { fs.rmSync(strayAbs, { force: true }); fs.rmSync(dotAbs, { force: true }); fs.rmSync(sharedStray, { force: true }); }
+  const shipped = [...built.files.keys()].filter(r => /notes\.txt$|\.DS_Store$|scratch\.json$/.test(r));
+  const named = built.unresolved.filter(u => /stray file/.test(u));
+  check('329: a stray file under a skill folder is reported and not shipped',
+    shipped.length === 0 && named.length === 2 && named.some(u => u.startsWith('skills/review-code/notes.txt: ')) && named.some(u => u.startsWith('skills/shared/scratch.json: ')),
+    'shipped ' + shipped.join(', ') + ' | reported ' + named.join('; '));
+}
+{
+  // Pinned as literals: every file beside a SKILL.md, or in shared/ beside the
+  // fragments, that ships today.
+  const EXTRA = ['skills/cloud/research-brief.md', 'skills/cloud/review-brief.md', 'skills/cloud/unpack.js',
+    'skills/writing/issues-prs-releases.md', 'skills/writing/messages.md', 'skills/writing/owner-chat.md', 'skills/writing/owner-pages.md',
+    'skills/writing/prd.md', 'skills/writing/readme-docs.md', 'skills/writing/spec.md', 'skills/writing/web-copy.md',
+    'skills/shared/shells/audit-shell.html', 'skills/shared/shells/debate-shell.html', 'skills/shared/shells/document-shell.html',
+    'skills/shared/shells/docview-shell.html', 'skills/shared/shells/explore-shell.html', 'skills/shared/shells/plan-shell.html',
+    'skills/shared/shells/review-shell.html', 'skills/shared/shells/tokens.css'];
+  const LAYOUT_EXTRA = ['agents-layout/skills/writing/owner-chat.md', 'agents-layout/skills/writing/web-copy.md', 'agents-layout/tk/skills/shared/shells/plan-shell.html', 'agents-layout/tk/skills/shared/shells/tokens.css'];
+  const built = lib.build(cp.src, '9.9.9');
+  const missing = EXTRA.concat(LAYOUT_EXTRA).filter(r => !built.files.has(r));
+  check('329: every extra file the skills ship today still ships', missing.length === 0 && built.unresolved.length === 0, 'missing ' + missing.join(', ') + ' | ' + built.unresolved.join('; '));
+}
 const reviewSite = lib.SITE_OVERRIDES['commands/review.md'][0].phrase;
 withPlant('.claude/commands/review.md', t => t.split(reviewSite).join('`.claude/prompts/` files changed'), () => {
   const u = unresolvedOf();
