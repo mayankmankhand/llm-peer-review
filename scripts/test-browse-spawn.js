@@ -171,7 +171,8 @@ function runBrowse(opts) {
 }
 const spawns = (run) => run.calls.filter((c) => c.call === 'spawn');
 const kills = (run) => run.calls.filter((c) => c.call === 'kill');
-const taskkills = (run) => run.calls.filter((c) => c.call === 'spawnSync' && c.command === 'taskkill');
+// taskkill is started by its full path in the Windows system folder (issue #329).
+const taskkills = (run) => run.calls.filter((c) => c.call === 'spawnSync' && /^[A-Za-z]:\\[^\\]+\\System32\\taskkill\.exe$/i.test(String(c.command)));
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // --- 1. win32: the dev server starts through a shell, and stops as a tree ---------

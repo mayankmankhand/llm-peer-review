@@ -212,7 +212,10 @@ function killProcess(pid) {
     // stops only the shell, leaving npm and the server running. taskkill /T
     // ends the whole tree and /F forces it. spawnSync, because this also runs
     // in the 'exit' handler, where nothing asynchronous gets to finish.
-    const r = spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 10000 });
+    // Started by its full path in the system folder, never by name: Windows
+    // looks for a bare name in the project folder first (issue #329).
+    const taskkill = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe');
+    const r = spawnSync(taskkill, ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 10000 });
     if (r.error) {
       try { process.kill(pid); } catch (_) { /* already gone */ }
     }

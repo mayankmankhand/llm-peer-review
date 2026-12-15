@@ -42,6 +42,7 @@ const CARRIERS = [
   'folder-guard.js', 'push-guard.js', 'session-start.js', 'write-guard.js',
   'correction-ledger.js', 'doc-check.js', 'generate-index.js', 'render-html.js', 'session-init.js', 'env-local.js',
   'pre-push-check.js', 'merge-check.js',
+  'setup-project.js', 'upgrade-audit.js',
 ];
 
 const tempPaths = [];
@@ -311,6 +312,17 @@ for (const name of CARRIERS) {
   const lookup = text !== null && /\['gh', 'glab'\]\.filter\([^\n]*\bprogramPath\(/.test(text);
   check('329: merge-check.js looks for gh and glab through the lookup, not by bare file name', !onPath && lookup,
     text === null ? 'no such script' : 'its own onPath: ' + onPath + '; gh and glab through programPath: ' + lookup);
+}
+
+// browse.js stops a dev server on Windows with taskkill, a Windows program that
+// always sits in the system folder, so it is started by that full path rather
+// than through a copy of the block.
+{
+  const text = read('browse.js');
+  const bare = text === null ? [] : bareStarts(text);
+  const system = text !== null && /\.join\(process\.env\.SystemRoot[^\n]*'System32', 'taskkill\.exe'\)/.test(text);
+  check('329: browse.js starts taskkill by its Windows system path', text !== null && bare.length === 0 && system,
+    text === null ? 'no such script' : 'bare starts: ' + (bare.join(', ') || 'none') + '; system path: ' + system);
 }
 
 console.log('');
