@@ -411,6 +411,9 @@ const OWN_POINTERS_NOTE = 'Written by the LLM Peer Review toolkit\'s setup and u
 const OWN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const OWN_DEST = /^(?:\.agents\/skills\/[^/]+\/(?:SKILL\.md|agents\/openai\.yaml)|\.codex\/agents\/[^/]+\.toml)$/;
 const OWN_TOOLKIT_NAME = 'named like a toolkit entry (the toolkit\'s own entry is the one these tools list)';
+// The same, when the file in the toolkit entry's place stays (issue #329): it
+// was edited here or not written by setup, so the toolkit's entry is not written.
+const OWN_TOOLKIT_KEPT = 'named like a toolkit entry, whose place holds a file edited here or not written by setup, so that file stays and the toolkit\'s entry is not written (move that file away, then run this again)';
 const OWN_ENTRY_TEXT = (source) => 'This is one of this project\'s own commands. Its text is `' + source + '`. Read that file in full now and follow it as your instructions for this task. It was written for Claude Code: `AGENTS.md`, under "Words written for Claude Code", says how to read its terms here. Where it says `$ARGUMENTS`, it means what the user typed after the command\'s name.';
 const OWN_HELPER_TEXT = (source) => 'This is one of this project\'s own helpers. Your instructions are the file `' + source + '`: read it in full first, through the shell, and follow it. It was written for Claude Code: where it names the Read, Grep or Glob tool, read and search through the shell. Answer in the form that file asks for.';
 // Codex's policy file for an own entry that is not started from a plain
@@ -455,7 +458,7 @@ function ownEntries(project, manifest, agents, going) {
     if (buf === null) return;
     out.count++;
     if (!OWN_NAME.test(name)) { out.skipped.push({ source, why: 'a name these tools cannot list' }); return; }
-    if (toolkit('skills/' + name + '/SKILL.md')) { out.skipped.push({ source, why: OWN_TOOLKIT_NAME }); return; }
+    if (toolkit('skills/' + name + '/SKILL.md')) { out.skipped.push({ source, why: OWN_TOOLKIT_NAME, dest: '.agents/skills/' + name + '/SKILL.md' }); return; }
     const head = ownHeader(buf);
     if (!put(source, '.agents/skills/' + name + '/SKILL.md', '---\nname: ' + name + '\ndescription: ' + JSON.stringify(described(buf, head, name)) + '\n---\n\n' + OWN_ENTRY_TEXT(source) + '\n')) return;
     if (agents.includes('codex') && (head.fields['user-invocable'] === 'false' || head.fields['disable-model-invocation'] === 'true')) put(source, '.agents/skills/' + name + '/agents/openai.yaml', OWN_POLICY);
@@ -484,7 +487,7 @@ function ownEntries(project, manifest, agents, going) {
       const head = ownHeader(buf);
       const name = head.fields.name || d.name.slice(0, -3);
       if (!OWN_NAME.test(name) || !OWN_NAME.test(d.name.slice(0, -3))) { out.skipped.push({ source, why: 'a name these tools cannot list' }); continue; }
-      if (toolkit('codex/agents/' + name + '.toml')) { out.skipped.push({ source, why: OWN_TOOLKIT_NAME }); continue; }
+      if (toolkit('codex/agents/' + name + '.toml')) { out.skipped.push({ source, why: OWN_TOOLKIT_NAME, dest: '.codex/agents/' + name + '.toml' }); continue; }
       put(source, '.codex/agents/' + name + '.toml', '# One of this project\'s own helpers: a pointer to ' + source + ', written by the LLM Peer Review toolkit\'s setup command in Claude Code; its upgrade command rewrites it.\n'
         + 'name = ' + JSON.stringify(name) + '\ndescription = ' + JSON.stringify(described(buf, head, name)) + '\ndeveloper_instructions = \'\'\'\n' + OWN_HELPER_TEXT(source) + '\n\'\'\'\n');
     }
@@ -532,12 +535,28 @@ function linkedPart(project, rel, self) {
   return null;
 }
 // The toolkit block in a file's text, [start, end) from its begin marker to the
-// end of its end marker, or null when the text holds no whole block.
+// end of its end marker, or null when the text holds no whole block. A marker
+// counts only on a line of its own, outside fenced code (issue #329): one named
+// in the project's own prose or in a code sample is text, and splicing the
+// block over the words between two such mentions broke the file.
 function toolkitBlockSpan(text) {
-  const start = text.indexOf(BLOCK_BEGIN);
-  if (start === -1) return null;
-  const end = text.indexOf(BLOCK_END, start);
-  return end === -1 ? null : [start, end + BLOCK_END.length];
+  let fence = null;
+  let start = -1;
+  let at = 0;
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(/\r$/, '');
+    const open = /^[ \t]{0,3}(`{3,}|~{3,})/.exec(line);
+    if (open) {
+      if (fence === null) fence = open[1][0];
+      else if (open[1][0] === fence) fence = null;
+    } else if (fence === null && line.trim() === BLOCK_BEGIN && start === -1) {
+      start = at + line.indexOf(BLOCK_BEGIN);
+    } else if (fence === null && line.trim() === BLOCK_END && start !== -1) {
+      return [start, at + line.indexOf(BLOCK_END) + BLOCK_END.length];
+    }
+    at += raw.length + 1;
+  }
+  return null;
 }
 // Whether `inner` is `outer` or lies inside it, as the disk resolves both.
 function insideFolder(outer, inner) {
@@ -694,6 +713,14 @@ function planAgentsLayout(project, pluginRoot, agents, anyVersion, leaving) {
   try { dotGit = fs.statSync(path.join(project, '.git')); } catch (e) { dotGit = null; }
   // The sandbox self-test's answer, once it has run for a rule (see below).
   let selfTest;
+  // The project's own pointers an earlier run wrote (issue #329): one still as
+  // it was written, in the place a new toolkit entry now takes, is replaced by
+  // that entry; the record drops it below, where every toolkit place is left out.
+  const ownRecord = readJson(path.join(project, OWN_POINTERS), null);
+  const ownWritten = (dest, current) => {
+    const r = isJsonObject(ownRecord) && isJsonObject(ownRecord.pointers) ? ownRecord.pointers[dest] : null;
+    return isJsonObject(r) && typeof r.sha256 === 'string' && sha256Lf(current) === r.sha256;
+  };
   for (const rel of Object.keys(manifest.files).sort()) {
     const entry = manifest.files[rel];
     if (!isJsonObject(entry)) continue;
@@ -751,6 +778,7 @@ function planAgentsLayout(project, pluginRoot, agents, anyVersion, leaving) {
     } else if (current !== null && sha256Lf(current) === sha256Lf(source)) status = 'same';
     else if (current === null) status = 'new';
     else if (last !== null && sha256Lf(current) === last.sha256) status = 'update';
+    else if (last === null && !anyVersion && ownWritten(dest, current)) status = 'update';
     else status = 'kept';
     plan.files.push({ rel, dest, next, status, block: entry.block === true, local: entry.local === true, template: entry.template === true });
     // The permission profile issue #287 shipped, still in the settings file.
@@ -796,7 +824,8 @@ function planAgentsLayout(project, pluginRoot, agents, anyVersion, leaving) {
     const going = new Set(leaving || []);
     const found = ownEntries(project, manifest, agents, going);
     plan.ownFound = found.count;
-    plan.ownSkipped = found.skipped;
+    // An own entry skipped for a toolkit name whose place stays is said so (issue #329).
+    plan.ownSkipped = found.skipped.map(x => (x.why === OWN_TOOLKIT_NAME && plan.files.some(f => f.dest === x.dest && f.status === 'kept') ? { source: x.source, why: OWN_TOOLKIT_KEPT } : { source: x.source, why: x.why }));
     const record = readJson(path.join(project, OWN_POINTERS), null);
     const recorded = isJsonObject(record) && isJsonObject(record.pointers) ? record.pointers : {};
     const lastOf = (dest) => (isJsonObject(recorded[dest]) && typeof recorded[dest].sha256 === 'string' && typeof recorded[dest].source === 'string' ? recorded[dest] : null);
@@ -828,6 +857,14 @@ function planAgentsLayout(project, pluginRoot, agents, anyVersion, leaving) {
       if (last === null || found.entries.some(e => e.dest === dest) || !OWN_DEST.test(dest) || !safeLayoutPath(dest) || !safeLayoutPath(last.source) || toolkitDests.has(dest)) continue;
       const current = readIfFile(path.join(project, dest));
       if (current === null) continue;
+      // An own policy file in a skill folder a toolkit entry now takes (issue
+      // #329) belongs to the entry the toolkit replaced, so it goes the same way.
+      const taken = /^\.agents\/skills\/([^/]+)\/agents\/openai\.yaml$/.exec(dest);
+      if (taken && toolkitDests.has('.agents/skills/' + taken[1] + '/SKILL.md')) {
+        if (sha256Lf(current) !== last.sha256) plan.ownLeft.push(dest);
+        else { plan.ownGone.push(dest); plan.ownStale.push(dest); }
+        continue;
+      }
       const pointedAt = found.entries.some(e => e.source === last.source) && (!/^\.codex\/|\/agents\/openai\.yaml$/.test(dest) || agents.includes('codex'));
       if (!pointedAt && !going.has(last.source) && readIfFile(path.join(project, last.source)) !== null) { next[dest] = last; continue; }
       if (sha256Lf(current) !== last.sha256) plan.ownLeft.push(dest);
@@ -991,7 +1028,7 @@ function agentsLayoutReport(plan, agents, recorded, done) {
   const localHere = plan.files.filter(f => f.local && f.status !== 'kept');
   if (localHere.length) lines.push('    kept out of git, written for this folder on this machine (Codex reads it only in a project you have trusted in Codex)'
     + (plan.ignoreAdd.length ? '; .gitignore gains its line, and that file joins the commit' : '') + ': ' + localHere.map(f => f.dest).join(', '));
-  if (plan.sideCopy.length) lines.push('    not written in a side copy, where Codex asks first (a file written per machine names the main folder\'s full path): ' + plan.sideCopy.join(', '));
+  if (plan.sideCopy.length) lines.push('    not written where .git is a file (a side copy or a submodule), where Codex asks first: ' + plan.sideCopy.join(', '));
   if (plan.oldProfile === 'rewritten') lines.push('    ' + (done ? 'rewritten' : 'to rewrite') + ': ' + CODEX_SETTINGS + ' held the old permission profile, which opened git\'s folder to Codex\'s sandbox; it now holds the cap on open helpers only and is saved in git like the other files'
     + (plan.ignoreDrop.length ? ', so .gitignore loses its line' : '') + '. Codex\'s sandbox keeps git\'s folder locked again, and a checkpoint is saved by the toolkit\'s checkpoint script.');
   if (plan.oldProfile === 'kept') lines.push('    ' + CODEX_SETTINGS + ' still holds the old permission profile, edited here, so it is kept as it is: it opens git\'s folder to Codex\'s sandbox, with a known way round its locked hooks. Remove its default_permissions line and its [permissions.tk] tables (or delete the file), then run this again.');

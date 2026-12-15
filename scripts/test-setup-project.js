@@ -2911,7 +2911,112 @@ const layoutSha = (text) => crypto.createHash('sha256').update(Buffer.from(Strin
       && /^ {6}to remove, no longer written for their file under \.claude\/: [^\n]*\.agents\/skills\/our-rules\/agents\/openai\.yaml/m.test(fourth.out)
       && !/their file under \.claude\/ is gone/.test(fourth.out),
     'policy ' + exists(renamed, '.agents/skills/our-rules/agents/openai.yaml') + ' old helper ' + exists(renamed, '.codex/agents/line-counter.toml') + ' | ' + fourth.out.slice(-500));
-  for (const d of [own, shared, again, renamed]) fs.rmSync(d, { recursive: true, force: true });
+  // #329: a new toolkit command can take the name of a project's own entry
+  // that an earlier run wrote. The toolkit's entry was never installed (the
+  // pointer sat in its place, so it was "kept"), and the report said the
+  // toolkit's entry was the one listed. Now an unedited pointer is replaced by
+  // the toolkit's entry, with its policy file, and leaves the record; one
+  // edited by hand stays, and the report says the toolkit's entry is not written.
+  const takenPlugin = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-own-taken-plugin-'));
+  fs.cpSync(layoutPlugin, takenPlugin, { recursive: true });
+  const TAKEN = {
+    'skills/our-rules/SKILL.md': '---\nname: our-rules\ndescription: "The toolkit\'s own rules entry"\n---\n\nThe toolkit\'s.\n',
+    'skills/month-report/SKILL.md': '---\nname: month-report\ndescription: "The toolkit\'s own month report"\n---\n\nThe toolkit\'s.\n',
+  };
+  const takenMf = JSON.parse(read(takenPlugin, 'agents-layout/tk/manifest.json'));
+  for (const [rel, content] of Object.entries(TAKEN)) {
+    write(takenPlugin, 'agents-layout/' + rel, content);
+    takenMf.files[rel] = { path: '.agents/' + rel, tool: 'all', sha256: crypto.createHash('sha256').update(content).digest('hex') };
+  }
+  write(takenPlugin, 'agents-layout/tk/manifest.json', JSON.stringify(takenMf, null, 2) + '\n');
+  const taken = ownProject('setup-own-taken-');
+  run(taken, layoutPlugin, ['--agents', 'codex']);
+  const policyBefore = exists(taken, '.agents/skills/our-rules/agents/openai.yaml');
+  const takenRun = run(taken, takenPlugin, ['--agents', 'codex']);
+  const recT = pointersOf(taken) || {};
+  check('329: an unedited entry that shares a toolkit name is replaced',
+    takenRun.status === 0 && policyBefore && pointer(taken, 'our-rules') === TAKEN['skills/our-rules/SKILL.md'] && pointer(taken, 'month-report') === TAKEN['skills/month-report/SKILL.md']
+      && !exists(taken, '.agents/skills/our-rules/agents/openai.yaml')
+      && recT['.agents/skills/our-rules/SKILL.md'] === undefined && recT['.agents/skills/our-rules/agents/openai.yaml'] === undefined && recT['.agents/skills/month-report/SKILL.md'] === undefined
+      && /^ {6}skipped, named like a toolkit entry \(the toolkit's own entry is the one these tools list\): [^\n]*\.claude\/commands\/month-report\.md/m.test(takenRun.out)
+      && !/kept as they are[^\n]*month-report/.test(takenRun.out),
+    'status ' + takenRun.status + ' our-rules ' + JSON.stringify(String(pointer(taken, 'our-rules')).slice(0, 80)) + ' policy ' + exists(taken, '.agents/skills/our-rules/agents/openai.yaml') + ' record ' + JSON.stringify(Object.keys(recT)) + ' | ' + takenRun.out.slice(-600));
+  const keptOwn = ownProject('setup-own-taken-edited-');
+  run(keptOwn, layoutPlugin, ['--agents', 'codex']);
+  const handEdited = pointer(keptOwn, 'month-report') + '\nA line added by hand.\n';
+  write(keptOwn, '.agents/skills/month-report/SKILL.md', handEdited);
+  const keptRun = run(keptOwn, takenPlugin, ['--agents', 'codex']);
+  check('329: an edited entry that shares a toolkit name stays and the report says so',
+    keptRun.status === 0 && pointer(keptOwn, 'month-report') === handEdited
+      && /^ {4}kept as they are[^\n]*\.agents\/skills\/month-report\/SKILL\.md/m.test(keptRun.out)
+      && /^ {6}skipped, named like a toolkit entry[^\n]*not written[^\n]*: [^\n]*\.claude\/commands\/month-report\.md/m.test(keptRun.out)
+      && !/the toolkit's own entry is the one these tools list\): [^\n]*month-report/.test(keptRun.out),
+    'status ' + keptRun.status + ' | ' + keptRun.out.slice(-600));
+  for (const d of [own, shared, again, renamed, taken, keptOwn, takenPlugin]) fs.rmSync(d, { recursive: true, force: true });
+}
+{
+  // #329: a marker counted wherever it appeared, so a sentence in the
+  // project's own AGENTS.md that names the two markers had the toolkit block
+  // spliced over the words between them. A marker counts only on a line of
+  // its own, outside fenced code.
+  const markerPlugin = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-marker-plugin-'));
+  fs.cpSync(layoutPlugin, markerPlugin, { recursive: true });
+  writeLayout(markerPlugin, '7.5.0', 'Marker text one.');
+  const PROSE = '# Our notes\n\nThe toolkit keeps its part between `<!-- tk:begin -->` and `<!-- tk:end -->`, so we never edit inside them.\n\n```\n<!-- tk:begin -->\nan example in a code sample\n<!-- tk:end -->\n```\n';
+  const proseRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-marker-prose-'));
+  initRepo(proseRepo);
+  write(proseRepo, 'AGENTS.md', PROSE);
+  commitAll(proseRepo, 'init');
+  const pr = run(proseRepo, markerPlugin, ['--agents', 'codex']);
+  const after = readOr(proseRepo, 'AGENTS.md') || '';
+  const alone = (t, m) => t.split('\n').filter(l => l === m).length;
+  check('329: a marker mentioned in prose is left alone',
+    pr.status === 0 && after.startsWith(PROSE) && after.includes('Marker text one.') && alone(after, '<!-- tk:begin -->') === 2 && alone(after, '<!-- tk:end -->') === 2,
+    'status ' + pr.status + ' | ' + JSON.stringify(after.slice(0, 400)));
+  // A block a run wrote, with a mention added above it later: the next version refreshes the block.
+  const belowRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-marker-below-'));
+  initRepo(belowRepo);
+  write(belowRepo, 'AGENTS.md', '# Our notes\n');
+  commitAll(belowRepo, 'init');
+  run(belowRepo, markerPlugin, ['--agents', 'codex']);
+  write(belowRepo, 'AGENTS.md', '# Our notes\n\nNever edit between `<!-- tk:begin -->` and `<!-- tk:end -->`.\n' + read(belowRepo, 'AGENTS.md').slice('# Our notes\n'.length));
+  writeLayout(markerPlugin, '7.6.0', 'Marker text two.');
+  const br = run(belowRepo, markerPlugin, ['--agents', 'codex']);
+  const below = readOr(belowRepo, 'AGENTS.md') || '';
+  check('329: a block below a mention is refreshed',
+    br.status === 0 && below.includes('Marker text two.') && !below.includes('Marker text one.') && below.includes('Never edit between `<!-- tk:begin -->` and `<!-- tk:end -->`.'),
+    'status ' + br.status + ' | ' + JSON.stringify(below.slice(0, 400)) + ' | ' + br.out.slice(-300));
+  for (const d of [markerPlugin, proseRepo, belowRepo]) fs.rmSync(d, { recursive: true, force: true });
+}
+{
+  // #329: a submodule's .git is a file too, so the report called it a side
+  // copy. Writing Codex's per-machine rules there stays closed (no sandbox test
+  // has tried one); the report names both cases instead.
+  const subPlugin = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-sub-plugin-'));
+  fs.cpSync(layoutPlugin, subPlugin, { recursive: true });
+  const CONFIG = 'default_permissions = "tk"\n';
+  write(subPlugin, 'agents-layout/codex/config.toml', CONFIG);
+  const smf = JSON.parse(read(subPlugin, 'agents-layout/tk/manifest.json'));
+  smf.files['codex/config.toml'] = { path: '.codex/config.toml', tool: 'codex', local: true, sha256: crypto.createHash('sha256').update(CONFIG).digest('hex') };
+  write(subPlugin, 'agents-layout/tk/manifest.json', JSON.stringify(smf, null, 2) + '\n');
+  const inner = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-sub-inner-'));
+  initRepo(inner);
+  write(inner, 'README.md', '# inner\n');
+  commitAll(inner, 'init');
+  const outer = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-sub-outer-'));
+  initRepo(outer);
+  write(outer, 'README.md', '# outer\n');
+  commitAll(outer, 'init');
+  git(outer, ['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', inner, 'sub']);
+  const subDir = path.join(outer, 'sub');
+  const isFile = fs.existsSync(path.join(subDir, '.git')) && fs.statSync(path.join(subDir, '.git')).isFile();
+  const lib = require(SCRIPT);
+  const plan = lib.planAgentsLayout(subDir, subPlugin, ['codex']);
+  const report = lib.agentsLayoutReport(plan, ['codex'], false, false).join('\n');
+  check('329: the report does not call a submodule a side copy',
+    isFile && /a side copy or a submodule[^\n]*\.codex\/config\.toml/.test(report) && !/not written in a side copy/.test(report),
+    'git file ' + isFile + ' | ' + report.slice(-400));
+  for (const d of [subPlugin, inner, outer]) fs.rmSync(d, { recursive: true, force: true });
 }
 fs.rmSync(layoutPlugin, { recursive: true, force: true });
 
