@@ -37,6 +37,7 @@ A co-location rule is only as strong as its weakest call site.
 A command inserted into a prompt needs two checks before it ships: run it once from the project root, and read its shape against the permission rows.
 A command that uploads local work to another service says what the upload carries before the user starts it.
 A command that uploads local work to another service says what the upload carries before the user starts it: a session that broke its no-push rule would publish whatever it took.
+A commit a shallow clone lacks is unknown, not missing: ask git whether the clone is shallow first.
 A committed copy meets plugins of every age: a writer older than the copy leaves it and says so.
 A containment check that compares path strings is not containment.
 A contract line that names a recovery path is a claim: ship the flag in the same commit as the sentence.
@@ -81,6 +82,7 @@ A live check on the friendliest fixture proves the friendly case; write the chec
 A lone `cd` call, then plain commands, matches the permission rows; a subshell, a `cd` joined with `&&`, `git -C` and `env -C` ask every time.
 A loop step that needs to know the last iteration in advance cannot be honored; attach it to every iteration.
 A major version bump on additive-only work needs explicit framing.
+A markdown fence closes only on a bare fence of its own character, at least as long; an unclosed one hides the rest.
 A measurable claim in a commit message is a claim until you measure it.
 A measurement of an outside tool names its version, and is rerun on the version the claim is about.
 A measurement window on a key with an expiry needs a mid-run status check, not only a day-one check.
@@ -179,6 +181,7 @@ A top-level field list in a prompt reads as exhaustive - sub-field structure mus
 A tripwire on the owner's config must tell the owner's other sessions from the run: shared append-only logs grow while a test runs.
 A user interrupt also stops running workflow agents, and nothing announces it.
 A version block describes what that version shipped; point at what changed since, never rewrite it.
+A walk up the folders to find the project stops before the home folder and a drive root: neither is a project.
 A warning that serves as a live proof must fire on the condition itself, not on a side effect of it.
 A workflow resume caches completed calls as a call-order prefix: patch a pipeline by appending work, never by inserting it.
 A worktree is just a folder, a branch is just a pointer.
@@ -395,6 +398,7 @@ Restricting an agent's tools is a behavior change, not a safety annotation - che
 Review a plan this size with three fresh lenses before executing it.
 Review proposed prompt edits before applying them, and triage the volume hard.
 Review your own AI-generated code before shipping.
+Rewording a sentence keeps every later 'that rule' or 'that roster' pointing at a thing still named.
 Run /ask-gpt and /ask-gemini in parallel on a change worth real scrutiny; treat a gap both raise as real.
 Run /ask-gpt and /ask-gemini in parallel when the change is worth real scrutiny; convergence between independent reviewers is signal.
 Run a reviewer's suggested fix in a scratch case before applying it.

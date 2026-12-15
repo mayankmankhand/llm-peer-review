@@ -1,5 +1,38 @@
 # Release notes
-The released blocks of the toolkit's CHANGELOG.md from v6.0.0 up to this plugin's version, 8.1.3, newest first, copied when the plugin was built; `/tk:upgrade` reads them against the version a project last recorded.
+The released blocks of the toolkit's CHANGELOG.md from v6.0.0 up to this plugin's version, 8.1.4, newest first, copied when the plugin was built; `/tk:upgrade` reads them against the version a project last recorded.
+
+## v8.1.4 - The Leftovers, Settled (2026-12-15)
+
+**This release closes issue #330 and settles all 24 lines of issue #329.** A practice run is no longer voided when the folder guard stops a move into a subfolder, so three earlier runs that caught all nine planted bugs now count. The helper scripts find git, gh, glab and bash by their full path, so on Windows a program planted in your project can no longer run in their place. The rest is a set of smaller fixes from the v8.1.0 audit: the codebase map, the page opener, the browser driver, setup and the upgrade, the write-guard, and the copy for Codex, Antigravity and Gemini CLI.
+
+### Changed
+
+- **A review check's commands come only from search path folders named in full.** An empty or relative entry points into your project, so the checks runner and the upgrade's proof step skip it, and a program planted there cannot stand in for a check's `grep` or `awk`. A tool you reached through a relative `node_modules/.bin` entry now goes behind a `check:<word>` script, or `npx` for the test tools the runner lists. A folder inside your project named in full, such as an activated Python environment's, still works.
+
+- **A review's proof rows quote what the check printed.** The checks runner adds each check's first three non-empty output lines to its result, so a review report quotes its proof without opening the saved file. When the line that proves a finding comes later, the report quotes that line from the file.
+- **The browser driver starts the browser with its own sandbox on.** Where the machine cannot give it one (some containers and WSL setups), it starts once more without the sandbox and says so in one line.
+- **A codebase map that names a commit the history does not have is out of date,** such as a map written before the first commit. `/tk:explore`, `/tk:create-plan` and `/tk:pair-debug` rebuild it, and `/tk:merge` offers to. A shallow clone that lacks the commit cannot tell, so it leaves the map as it is.
+
+### Fixed
+
+- **A program planted in your project can no longer stand in for git.** The helper scripts started git, gh, glab and bash by their bare names, and Windows runs a program of that name from the starting folder before it looks along the search path. Each script now looks the program up itself and skips your project folder, every folder inside it, and empty or relative search path entries. In a run on Windows, two of the old scripts ran a planted git and their new versions ran the real one. The browser driver stops its browser on Windows with the system's own `taskkill`.
+- **The folder guard calls a subfolder a subfolder.** Its refusal of a `cd` into a subfolder of the project used to say "outside the project folder". The test rig now counts that refusal as a warning, not a refused permission. The three practice runs it voided (one from 2026-11-17, two from 2026-12-05) were scored again: each caught and kept all 9 planted bugs.
+- **The codebase map leaves out more secret files and every linked file.** `.envrc`, `.npmrc`, Google `client_secret*.json` files and Terraform `*.tfvars` files are skipped, and so is a tracked link, whose text could come from outside the project. The Codex copy's list of its own files can no longer hide a file outside `.agents/`, `.codex/` or `.gemini/` from the map.
+- **The page opener opens more file names.** A name that starts with a dash is no longer read as an option, and a Windows path with a curly apostrophe opens.
+- **The browser driver keeps a relative address on its own site.** An address such as `@evil.example/` can no longer reach another site; a full `http:` or `https:` address still goes anywhere, as before.
+- **Setup and the upgrade leave your text around the toolkit block alone.** A block marker named in your prose or inside a code sample is no longer taken for the block, and an unclosed or nested code fence no longer hides the block, which made every run add another copy.
+- **A new toolkit command named like one of your own is installed.** An unedited pointer the toolkit wrote for your command is replaced by the toolkit's entry. One you edited stays, and the report says the toolkit's entry is not written and how to change that. The report also names a submodule as one, beside a side copy.
+- **The write-guard keeps later writes to a file a program still holds open.** When an undo follows, the file is moved into the kept-text folder rather than copied, so writes after the undo land in the kept copy. On Windows the file is copied, as before.
+- **The copy for Codex, Antigravity and Gemini CLI keeps what its build dropped.** A description written over several lines stays whole, every form of a helper reference is translated, a command meant to run only when typed stays that way in Codex, and Claude Code wording about model modes, helpers that cannot edit and notes a command printed is rewritten for these tools. A design helper in Codex opens images with Codex's image viewer.
+- **The page templates say exactly what their cleaner keeps,** the tags and the picture types, and the troubleshooting entry for a refused check says where that check lives.
+- **A stray file in a skill folder is no longer shipped.** The plugin carries a skill's own instructions and the files they name; the build reports any other file.
+
+### Upgrade steps
+
+1. Update the plugin, then run `/tk:upgrade` in each project.
+2. In a project set up for Codex, Antigravity or Gemini CLI, commit the copy's rewritten files with the upgrade's other changes.
+
+Maintainer only: this release ships under the catch-rate override. Two valid practice runs on this release's review path each caught all 9 planted bugs. One kept 8: the checks runner refused the dependency finding's `npm audit --package-lock-only` check, a reading flag its list lacks, a limit since v8.1.2. The release check could not score the runs against v8.1.3's, because Claude Code moved from 2.1.337 to 2.1.347 between the two sets; scored with that difference set aside, the result is PASS, with every catch kept. Unlike v8.1.3, this release's review path is measured, so the next release compares against it. The owner chose the override on 2026-12-15.
 
 ## v8.1.3 - Side Copies Ask by Design (2026-12-05)
 
