@@ -45,6 +45,13 @@ if [ ! -e "$FILE" ]; then
   exit 1
 fi
 
+# A name that starts with a dash would be read as an option by wslpath, open
+# and xdg-open, so it gets ./ in front (issue #329). `--` is not portable across
+# those three launchers.
+case "$FILE" in
+  -*) FILE="./$FILE" ;;
+esac
+
 # have <cmd>: true if cmd is on PATH. Wrapped so a missing command is never
 # fatal and the result is easy to branch on.
 have() { command -v "$1" >/dev/null 2>&1; }
@@ -114,7 +121,13 @@ case "$UNAME" in
         # PowerShell single-quoted strings require any embedded apostrophe to be
         # doubled, or a path like C:\Users\O'Brien\... truncates the string and
         # the launch silently fails. Double every ' before interpolating.
+        # PowerShell reads the four curly single quotes (U+2018 to U+201B) as
+        # quote marks too, so each is doubled the same way (issue #329).
         WINPATH_PS="${WINPATH//\'/\'\'}"
+        WINPATH_PS="${WINPATH_PS//‘/‘‘}"
+        WINPATH_PS="${WINPATH_PS//’/’’}"
+        WINPATH_PS="${WINPATH_PS//‚/‚‚}"
+        WINPATH_PS="${WINPATH_PS//‛/‛‛}"
         "$PWSH" -NoProfile -Command "Start-Process '$WINPATH_PS'" >/dev/null 2>&1 && exit 0
       fi
 

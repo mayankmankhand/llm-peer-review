@@ -675,7 +675,7 @@
     "tk/scripts/open-artifact.sh": {
       "path": ".agents/tk/scripts/open-artifact.sh",
       "tool": "all",
-      "sha256": "a742991b7c38f4e42a2195e89107b1a4f95e67df67aa036262ab4c85f8455be7"
+      "sha256": "88212de7406f6b4075fe98c3d26661d429e91517177e59cbcb1854ea57dd7abd"
     },
     "tk/scripts/outside-git.js": {
       "path": ".agents/tk/scripts/outside-git.js",
