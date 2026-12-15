@@ -1,0 +1,305 @@
+#!/usr/bin/env node
+'use strict';
+// test-git-path.js - assertions for the program lookup block (issue #329).
+//
+// Windows looks for a bare program name in the folder a program is started in
+// before it looks along PATH, so a project could ship its own git.exe and any
+// helper script started there would run it. macOS and Linux do the same
+// through a PATH entry that is empty, relative or inside the project. The fix
+// is one marked block, byte-identical in every script that starts git, gh,
+// glab or bash, whose programPath finds a program by its full path and never
+// in the project; the scripts start those programs only through it.
+//
+// What is asserted here:
+//   - the lookup's rules, with the block cut out of the reference script by its
+//     markers and evaluated with stand-ins for the platform and the file
+//     system, so the Windows rules run on Linux too;
+//   - a git planted in a project never runs when two real scripts start git
+//     there, over three search paths a bare start does reach (a control in the
+//     same case shows each one can);
+//   - each script that carries the block carries it byte for byte as the
+//     reference script does, and starts no program by a quoted bare name.
+//
+// A missing block fails each case by name; nothing here crashes the suite.
+// Same shape as the other suites: dependency-free, one line per check, every
+// failure detail kept to one line.
+//
+//   node scripts/test-git-path.js
+//
+// Exit codes: 0 every check passed, 1 at least one check failed.
+
+const { spawnSync } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const SCRIPTS_DIR = path.resolve(__dirname, '..', '.claude', 'scripts');
+const REFERENCE = 'folder-guard.js';
+const OPEN = '// >>> program lookup (issue #329) >>>';
+const CLOSE = '// <<< program lookup <<<';
+// The scripts that carry the block (issue #329's plan adds them step by step).
+const CARRIERS = ['folder-guard.js', 'push-guard.js', 'session-start.js', 'write-guard.js'];
+
+const tempPaths = [];
+function tmpDir(prefix) {
+  const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+  tempPaths.push(d);
+  return d;
+}
+process.on('exit', () => {
+  for (const p of tempPaths) { try { fs.rmSync(p, { recursive: true, force: true }); } catch (e) { /* best effort */ } }
+});
+process.on('SIGINT', () => process.exit(130));
+process.on('SIGTERM', () => process.exit(143));
+
+let passed = 0;
+const failures = [];
+const oneLine = (s) => String(s).replace(/\s+/g, ' ').trim().slice(0, 300);
+function check(name, condition, detail) {
+  if (condition) { passed++; console.log('  ok  ' + name); }
+  else { failures.push(name + (detail ? ' - ' + oneLine(detail) : '')); console.log('  FAIL ' + name + (detail ? ' - ' + oneLine(detail) : '')); }
+}
+// A case whose body throws fails by name with the error, never crashes the run.
+function guarded(name, body) {
+  let result;
+  try { result = body(); } catch (e) { check(name, false, 'threw: ' + (e && e.message || e)); return; }
+  check(name, result.ok, result.detail);
+}
+// The POSIX cases use real folders and links; the suites run on Linux and macOS.
+const POSIX = process.platform !== 'win32';
+
+function read(name) {
+  try { return fs.readFileSync(path.join(SCRIPTS_DIR, name), 'utf8'); } catch (e) { return null; }
+}
+// The block's text, from its opening marker line to the end of its closing
+// marker line, or null when either marker is missing.
+function blockOf(text) {
+  if (typeof text !== 'string') return null;
+  const at = text.indexOf(OPEN);
+  const end = at === -1 ? -1 : text.indexOf(CLOSE, at);
+  return end === -1 ? null : text.slice(at, end + CLOSE.length);
+}
+// Each start of a program by a quoted bare name, as "line:name": a
+// child_process start whose first argument is a quoted name with no folder in
+// it, or the `file: 'name'` shape run-checks.js hands to spawnSync. A regular
+// expression's .exec is not a start. Comment lines are skipped.
+function bareStarts(text) {
+  const out = [];
+  String(text).split('\n').forEach((line, i) => {
+    const t = line.trim();
+    if (t.startsWith('//') || t.startsWith('*')) return;
+    const re = /(?:^|[^\w$])(?:spawn|spawnSync|execFile|execFileSync|execSync)\(\s*(['"`])([^'"`/\\]+)\1|(?:^|[^\w$.])exec\(\s*(['"`])([^'"`/\\]+)\3|\bfile:\s*(['"])([A-Za-z][\w-]*)\5/g;
+    let m;
+    while ((m = re.exec(line)) !== null) out.push((i + 1) + ':' + (m[2] || m[4] || m[6]));
+  });
+  return out;
+}
+
+// The block, evaluated on its own with the `require` and `process` given. It
+// may use nothing else, which is what lets a script start git while it loads.
+function evalBlock(fakeRequire, fakeProcess) {
+  const block = blockOf(read(REFERENCE));
+  if (block === null) throw new Error('no lookup block in ' + REFERENCE);
+  const make = new Function('require', 'process', block + '\nreturn { programPath, spawnProgram, execProgram };');
+  return make(fakeRequire, fakeProcess);
+}
+// The block on this machine, as a script sees it.
+const realBlock = () => evalBlock(require, process);
+function program(file, body) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, body || '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+}
+
+// --- the lookup's rules -----------------------------------------------------
+console.log('the lookup\'s rules');
+
+const T = tmpDir('git-path-');
+const P = path.join(T, 'proj');            // a project: it holds .git
+const O = path.join(T, 'out');             // a folder outside every project
+const LOOSE = path.join(T, 'loose');       // no .git at or above it
+fs.mkdirSync(path.join(P, '.git'), { recursive: true });
+fs.mkdirSync(path.join(P, 'sub'), { recursive: true });
+program(path.join(P, 'bin', 'git'));
+program(path.join(P, 'git'));
+program(path.join(O, 'git'));
+program(path.join(O, 'gh'));
+program(path.join(LOOSE, 'bin', 'git'));
+
+if (POSIX) guarded('329: the lookup skips empty, relative and project folders on the search path', () => {
+  const { programPath } = realBlock();
+  const want = path.join(O, 'git');
+  const all = programPath('git', P, { PATH: ['', 'bin', path.join(P, 'bin'), O].join(':') });
+  const sub = programPath('git', path.join(P, 'sub'), { PATH: [path.join(P, 'bin'), O].join(':') });
+  const loose = programPath('git', LOOSE, { PATH: [path.join(LOOSE, 'bin'), O].join(':') });
+  const elsewhere = programPath('git', O, { PATH: path.join(P, 'bin') });
+  return {
+    ok: all === want && sub === want && loose === want && elsewhere === path.join(P, 'bin', 'git'),
+    detail: JSON.stringify({ all, sub, loose, elsewhere }),
+  };
+});
+
+if (POSIX) guarded('329: the lookup reads the search path under any letter case of its name', () => {
+  const { programPath } = realBlock();
+  const upper = programPath('git', P, { PATH: O });
+  const mixed = programPath('git', P, { Path: O });
+  const lower = programPath('git', P, { path: O });
+  const none = programPath('git', P, {});
+  const want = path.join(O, 'git');
+  return { ok: upper === want && mixed === want && lower === want && none === null, detail: JSON.stringify({ upper, mixed, lower, none }) };
+});
+
+if (POSIX) guarded('329: the lookup skips a linked folder whose real path is inside the project', () => {
+  const { programPath } = realBlock();
+  const linkToBin = path.join(T, 'link-to-bin');
+  const linkToProject = path.join(T, 'link-to-project');
+  if (!fs.existsSync(linkToBin)) fs.symlinkSync(path.join(P, 'bin'), linkToBin);
+  if (!fs.existsSync(linkToProject)) fs.symlinkSync(P, linkToProject);
+  const want = path.join(O, 'git');
+  const viaLink = programPath('git', P, { PATH: [linkToBin, O].join(':') });
+  const fromLinkedProject = programPath('git', linkToProject, { PATH: [path.join(P, 'bin'), O].join(':') });
+  const bothLinked = programPath('git', linkToProject, { PATH: [path.join(linkToProject, 'bin'), O].join(':') });
+  return { ok: viaLink === want && fromLinkedProject === want && bothLinked === want, detail: JSON.stringify({ viaLink, fromLinkedProject, bothLinked }) };
+});
+
+if (POSIX) guarded('329: the lookup caches its answer per name, project and search path', () => {
+  let calls = 0;
+  const counted = {};
+  for (const k of ['existsSync', 'statSync', 'accessSync', 'realpathSync']) counted[k] = (...a) => { calls++; return fs[k](...a); };
+  counted.constants = fs.constants;
+  const { programPath } = evalBlock((m) => (m === 'fs' ? counted : require(m)), process);
+  const env = { PATH: [path.join(P, 'bin'), O].join(':') };
+  const first = programPath('git', P, env);
+  const afterFirst = calls;
+  const again = programPath('git', P, env);
+  const afterAgain = calls;
+  programPath('git', P, { PATH: O });
+  const otherPath = calls;
+  programPath('git', LOOSE, env);
+  const otherProject = calls;
+  programPath('gh', P, env);
+  const otherName = calls;
+  return {
+    ok: afterFirst > 0 && afterAgain === afterFirst && again === first && otherPath > afterAgain && otherProject > otherPath && otherName > otherProject,
+    detail: JSON.stringify({ afterFirst, afterAgain, otherPath, otherProject, otherName, first, again }),
+  };
+});
+
+// Windows, simulated: a file system of Windows paths, matched without letter
+// case as Windows does, and a realpath that hands back what it is given, so
+// the block's own case-blind comparison is what is tested. A relative path
+// always "exists", so an entry the block failed to skip would be found.
+guarded('329: on Windows the lookup strips quotes, tries .com before .exe and ignores letter case', () => {
+  const w = path.win32;
+  const tree = {};
+  for (const [p, kind] of [
+    ['D:\\Proj', 'dir'], ['D:\\Proj\\.git', 'dir'], ['D:\\Proj\\bin', 'dir'], ['D:\\Proj\\bin\\git.exe', 'file'],
+    ['C:\\Tools', 'dir'], ['C:\\Tools\\git.com', 'file'], ['C:\\Tools\\git.exe', 'file'],
+    ['C:\\Q R', 'dir'], ['C:\\Q R\\gh.exe', 'file'], ['C:\\Only', 'dir'], ['C:\\Only\\glab.exe', 'file'],
+  ]) tree[p.toLowerCase()] = kind;
+  const kindOf = (p) => (w.isAbsolute(p) ? tree[w.resolve(p).toLowerCase()] : 'file');
+  const missing = (p) => Object.assign(new Error('ENOENT: ' + p), { code: 'ENOENT' });
+  const winFs = {
+    existsSync: (p) => kindOf(p) !== undefined,
+    statSync: (p) => { const k = kindOf(p); if (!k) throw missing(p); return { isFile: () => k === 'file', isDirectory: () => k === 'dir' }; },
+    accessSync: (p) => { if (!kindOf(p)) throw missing(p); },
+    realpathSync: (p) => { if (!kindOf(p)) throw missing(p); return p; },
+    constants: { F_OK: 0, X_OK: 1 },
+  };
+  const winProcess = { platform: 'win32', env: {}, cwd: () => 'D:\\Proj' };
+  const { programPath } = evalBlock((m) => (m === 'fs' ? winFs : require(m)), winProcess);
+  const order = programPath('git', 'd:\\proj', { Path: 'd:\\PROJ\\bin;C:\\Tools' });
+  const quoted = programPath('gh', 'D:\\Proj', { PATH: '"C:\\Q R";C:\\Tools' });
+  const skipped = programPath('glab', 'D:\\Proj', { PATH: 'tools;C:only;;C:\\Only' });
+  const own = programPath('git', 'D:\\Proj', { PATH: 'D:\\Proj\\bin' });
+  return {
+    ok: order === 'C:\\Tools\\git.com' && quoted === 'C:\\Q R\\gh.exe' && skipped === 'C:\\Only\\glab.exe' && own === null,
+    detail: JSON.stringify({ order, quoted, skipped, own }),
+  };
+});
+
+guarded('329: a program the lookup cannot find fails with ENOENT, as a bare start does', () => {
+  const { spawnProgram, execProgram } = realBlock();
+  const empty = tmpDir('git-path-empty-');
+  const name = 'tk-no-such-program-329';
+  const opts = { cwd: T, env: { PATH: empty }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] };
+  const shape = (r) => JSON.stringify({
+    keys: Object.keys(r), status: r.status, signal: r.signal, output: r.output, pid: r.pid,
+    stdout: String(r.stdout), stderr: String(r.stderr),
+    error: r.error && { message: r.error.message, code: r.error.code, errno: r.error.errno, syscall: r.error.syscall, path: r.error.path, spawnargs: r.error.spawnargs },
+  });
+  const ours = shape(spawnProgram(name, ['a'], opts));
+  const node = shape(spawnSync(name, ['a'], opts));
+  const thrown = (f) => { try { f(); return null; } catch (e) { return JSON.stringify({ message: e.message, code: e.code, self: e.error === e, status: e.status, keys: Object.keys(e) }); } };
+  const oursThrown = thrown(() => execProgram(name, ['a'], opts));
+  const nodeThrown = thrown(() => require('child_process').execFileSync(name, ['a'], opts));
+  return { ok: ours === node && oursThrown !== null && oursThrown === nodeThrown, detail: 'spawn ' + ours + ' vs ' + node + '; exec ' + oursThrown + ' vs ' + nodeThrown };
+});
+
+// --- a planted git, end to end ----------------------------------------------
+// A project holds bin/git and git at its root, each leaving a marker when it
+// runs; a stand-in git outside the project, last on the search path, records
+// each call and runs the real git. Two scripts that start git run from the
+// project root: write-guard.js, which starts git while it loads, and
+// session-start.js, which starts git at every session open (from a plugin
+// folder of its own, since it acts only there). A control starts git by its
+// bare name over the same search path and must reach a plant, so no search
+// path here is one that could never fail.
+if (POSIX) guarded('329: a git planted in the project never runs on macOS and Linux', () => {
+  const { standinGit } = require('./standin-git.js');
+  const project = tmpDir('git-path-planted-');
+  const marker = path.join(T, 'planted-ran');
+  const plant = '#!/bin/sh\necho ran >> \'' + marker + '\'\nexit 0\n';
+  const init = spawnSync('git', ['init', '-q'], { cwd: project, encoding: 'utf8' });
+  if (init.status !== 0) return { ok: false, detail: 'git init failed: ' + init.stderr };
+  program(path.join(project, 'bin', 'git'), plant);
+  program(path.join(project, 'git'), plant);
+  const plugin = tmpDir('git-path-plugin-');
+  fs.mkdirSync(path.join(plugin, 'scripts'));
+  fs.mkdirSync(path.join(plugin, '.claude-plugin'));
+  fs.writeFileSync(path.join(plugin, '.claude-plugin', 'plugin.json'), '{"name":"tk","version":"9.9.9"}\n');
+  fs.copyFileSync(path.join(SCRIPTS_DIR, 'session-start.js'), path.join(plugin, 'scripts', 'session-start.js'));
+  const base = {};
+  for (const [k, v] of Object.entries(process.env)) if (!/^(GIT_|CLAUDE_)/.test(k)) base[k] = v;
+  const s = standinGit({});
+  const problems = [];
+  for (const [label, first] of [['the project bin first', path.join(project, 'bin')], ['a relative entry first', 'bin'], ['an empty entry first', '']]) {
+    const env = Object.assign({}, base, { PATH: first + ':' + s.dir, CLAUDE_PROJECT_DIR: project });
+    fs.rmSync(marker, { force: true });
+    spawnSync('git', ['rev-parse'], { cwd: project, env, stdio: 'ignore' });
+    if (!fs.existsSync(marker)) { problems.push(label + ': the control never reached a plant (broken setup)'); continue; }
+    fs.rmSync(marker, { force: true });
+    const runs = [
+      ['write-guard.js', [path.join(SCRIPTS_DIR, 'write-guard.js'), 'drop', 'probe'], ''],
+      ['session-start.js', [path.join(plugin, 'scripts', 'session-start.js')], '{"source":"startup"}'],
+    ];
+    for (const [name, args, input] of runs) {
+      const before = s.calls().length;
+      spawnSync(process.execPath, args, { cwd: project, env, input, encoding: 'utf8', timeout: 20000 });
+      if (s.calls().length === before) problems.push(label + ': ' + name + ' started no git from outside the project');
+    }
+    if (fs.existsSync(marker)) problems.push(label + ': a planted git ran');
+  }
+  return { ok: problems.length === 0, detail: problems.join('; ') };
+});
+
+// --- the scripts that carry the block ---------------------------------------
+console.log('the scripts');
+
+const reference = blockOf(read(REFERENCE));
+for (const name of CARRIERS) {
+  const text = read(name);
+  const block = blockOf(text);
+  const starts = text === null ? [] : bareStarts(text);
+  const why = text === null ? 'no such script'
+    : block === null ? 'no lookup block'
+    : reference === null ? 'no lookup block in ' + REFERENCE
+    : block !== reference ? 'its block differs from the one in ' + REFERENCE
+    : starts.length ? 'starts by a bare name at ' + starts.join(', ') : '';
+  check('329: ' + name + ' finds its programs through the lookup block', why === '', why);
+}
+
+console.log('');
+if (failures.length === 0) { console.log(passed + ' checks passed.\n'); process.exit(0); }
+console.log(failures.length + ' FAILED, ' + passed + ' passed:');
+failures.forEach(f => console.log('  - ' + f));
+process.exit(1);

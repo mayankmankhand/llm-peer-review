@@ -715,7 +715,7 @@
     "tk/scripts/write-guard.js": {
       "path": ".agents/tk/scripts/write-guard.js",
       "tool": "all",
-      "sha256": "54944f59091603a63609ae5367c54569f7083ed5257c433f70c75356eceec88a"
+      "sha256": "d27174406c9e1e0a1ebbc9321c990b8224b5364d46db1c42bb6c99923dac5836"
     },
     "tk/seed/LESSONS-detail.md": {
       "path": ".agents/tk/seed/LESSONS-detail.md",

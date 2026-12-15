@@ -506,13 +506,20 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
 {
   const offenders = [];
   const nodePipes = [];
-  const CALL = /\b(spawnSync|execFileSync|execSync)\s*\(/g;
+  // spawnProgram and execProgram are the program lookup block's starts (issue
+  // #329): each passes its caller's options to spawnSync or execFileSync
+  // unchanged, so the caller's call is the one that must name stdin, and the
+  // two pass-through calls inside the block are skipped.
+  const CALL = /\b(spawnSync|execFileSync|execSync|spawnProgram|execProgram)\s*\(/g;
   for (const name of PORTABLE_SCRIPTS.filter(n => n.endsWith('.js') && n !== 'browse.js')) {
     const src = fs.readFileSync(path.join(SRC, 'scripts', name), 'utf8');
+    const blockAt = src.indexOf('// >>> program lookup (issue #329) >>>');
+    const blockEnd = blockAt === -1 ? -1 : src.indexOf('// <<< program lookup <<<', blockAt);
     let m;
     while ((m = CALL.exec(src))) {
       const line = src.slice(0, m.index).split('\n').length;
       if (/^\s*(\/\/|\*)/.test(src.split('\n')[line - 1])) continue;   // a mention in a comment
+      if (m.index > blockAt && m.index < blockEnd) continue;           // the block's own pass-through
       // The call's own text, by matching its parentheses outside strings.
       let depth = 0; let i = m.index + m[0].length - 1; let quote = null;
       for (; i < src.length; i++) {
