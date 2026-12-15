@@ -97,6 +97,7 @@ const ERR = {
   BROWSER_NOT_FOUND: `Chromium not found. Install it with:\n  npx playwright-core install chromium\n\nOn WSL/Linux, also run:\n  sudo npx playwright-core install-deps chromium`,
   LAUNCH_FAILED: (msg) => `Browser failed to launch: ${msg}`,
   UNSAFE_URL: (url) => `Blocked navigation to "${url}". Only http: and https: URLs are allowed. Use baseUrl for local dev servers.`,
+  OFF_SITE: (url, base) => `Blocked navigation to "${url}": a relative address must stay on the base address ${base}. Give a full http: or https: address to visit another site.`,
   NAVIGATION_FAILED: (url, msg) => `Failed to navigate to ${url}: ${msg}`,
   SELECTOR_FAILED: (target, msg) => `Could not find element "${target}": ${msg}`,
   VALUE_FAILED: (target, msg) => `Could not read a value from "${target}": ${msg}`,
@@ -437,6 +438,12 @@ async function handleGoto(page, action, baseUrl) {
   // Block non-http schemes (file:, data:, javascript:, etc.)
   if (!/^https?:\/\//i.test(fullUrl)) {
     return { type: 'goto', ok: false, url: fullUrl, error: ERR.UNSAFE_URL(fullUrl) };
+  }
+  // A relative address is joined to the base as text, so one that starts with
+  // "@" named another site (http://localhost:3000@evil.example/). It must keep
+  // the base address's origin (issue #329); a full address may go anywhere.
+  if (!isAbsolute && !sameOrigin(fullUrl, baseUrl)) {
+    return { type: 'goto', ok: false, url: fullUrl, error: ERR.OFF_SITE(fullUrl, baseUrl) };
   }
 
   try {
@@ -835,6 +842,35 @@ function getPlaywrightBrowsersDir() {
   return path.join(home, '.cache', 'ms-playwright');
 }
 
+/** True when both addresses parse and share scheme, host and port. */
+function sameOrigin(a, b) {
+  try {
+    return new URL(a).origin === new URL(b).origin;
+  } catch (_) {
+    return false;
+  }
+}
+
+/**
+ * Start the browser with its own sandbox on (issue #329). Playwright adds
+ * --no-sandbox itself unless chromiumSandbox is true, so leaving the flag out
+ * would change nothing. Where the machine cannot give Chromium a sandbox (a
+ * container, some WSL setups), Playwright's error says "Chromium sandboxing
+ * failed!": only then start once more without it, and say so on stderr. Any
+ * other error reaches the caller unchanged.
+ */
+const SANDBOX_FAILED = 'Chromium sandboxing failed!';
+async function launchBrowser() {
+  const args = ['--disable-dev-shm-usage'];
+  try {
+    return await chromium.launch({ headless: true, chromiumSandbox: true, args });
+  } catch (err) {
+    if (!String((err && err.message) || '').includes(SANDBOX_FAILED)) throw err;
+    console.error('[browse.js] the browser\'s sandbox could not start on this machine, so this run starts it without the sandbox.');
+    return await chromium.launch({ headless: true, chromiumSandbox: false, args });
+  }
+}
+
 /**
  * Run a browser session with the given actions.
  */
@@ -843,10 +879,7 @@ async function runSession(data) {
   let browser;
 
   try {
-    browser = await chromium.launch({
-      headless: true,
-      args: ['--no-sandbox', '--disable-dev-shm-usage'],
-    });
+    browser = await launchBrowser();
   } catch (err) {
     const msg = err.message || '';
     // Two-stage check for "browser not installed". The FS-probe is reliable

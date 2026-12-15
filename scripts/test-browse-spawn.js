@@ -62,11 +62,18 @@ fs.writeFileSync(preload, [
   "const log = (entry) => fs.appendFileSync(LOG, JSON.stringify(entry) + '\\n');",
   '',
   '// playwright-core: the browser never launches, so the run ends right after startup.',
-  '// With BROWSE_STUB_BROWSER=fake it launches the fake browser below instead.',
+  '// With BROWSE_STUB_BROWSER=fake it launches the fake browser below instead, logging',
+  '// its launch options; with BROWSE_STUB_SANDBOX_FAIL set, a launch with the sandbox on',
+  "// fails with Playwright's own sandbox error text (issue #329).",
   'const realLoad = Module._load;',
+  "const SANDBOX_FAIL = 'browserType.launch: Target page, context or browser has been closed\\nBrowser logs:\\n\\nChromium sandboxing failed!\\n================================';",
   'Module._load = function (request) {',
   "  if (request === 'playwright-core') {",
-  "    if (process.env.BROWSE_STUB_BROWSER === 'fake') return { chromium: { launch: async () => fakeBrowser() } };",
+  "    if (process.env.BROWSE_STUB_BROWSER === 'fake') return { chromium: { launch: async (opts) => {",
+  "      log({ call: 'launch', opts: opts || null });",
+  '      if (process.env.BROWSE_STUB_SANDBOX_FAIL && opts && opts.chromiumSandbox === true) throw new Error(SANDBOX_FAIL);',
+  '      return fakeBrowser();',
+  '    } } };',
   "    return { chromium: { launch: async () => { throw new Error('stub browser: not launched in this test'); } } };",
   '  }',
   '  return realLoad.apply(this, arguments);',
@@ -266,6 +273,50 @@ function runActions(actions, extraArgs) {
 
   const help = runActions([], ['--help']);
   check('value: --help lists the action and its field', /\n  value +Read the current value of a form field\n +Fields: target/.test(help.stdout), help.stdout.slice(0, 200));
+}
+
+// --- 5b. the browser's own sandbox, and a relative address that leaves the site (issue #329)
+// The launch passed --no-sandbox, and Playwright adds it anyway unless the launch
+// asks for chromiumSandbox: true, so the browser always ran with its sandbox off.
+// It now starts with the sandbox on and, only when Playwright reports that the
+// sandbox failed, once more without it, with one line on stderr.
+// A relative goto was joined to the base address as text, so "@evil.example/"
+// named another site (http://127.0.0.1:9@evil.example/); it must keep the base's origin.
+console.log('\n5b. sandbox and relative addresses');
+function runLaunch(actions, extraEnv) {
+  const logFile = path.join(sandbox, 'launch-' + (++runs) + '.jsonl');
+  fs.writeFileSync(logFile, '');
+  const env = Object.assign({}, process.env, { HOME: home, USERPROFILE: home, BROWSE_STUB_BROWSER: 'fake', BROWSE_STUB_LOG: logFile, BROWSE_STUB_PID_FILE: pidFile }, extraEnv || {});
+  const input = JSON.stringify({ baseUrl: 'http://127.0.0.1:9', actions });
+  const r = spawnSync(process.execPath, ['--require', preload, SCRIPT], { cwd: project, env, input, encoding: 'utf8', timeout: 25000 });
+  let json = null;
+  try { json = JSON.parse(r.stdout); } catch (e) { json = null; }
+  const launches = fs.readFileSync(logFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c.call === 'launch');
+  return { status: r.status, stdout: r.stdout || '', stderr: r.stderr || '', json, launches };
+}
+{
+  const on = runLaunch([{ type: 'goto', url: '/' }]);
+  const o = (on.launches[0] || {}).opts || {};
+  check('329: the browser starts with its sandbox on',
+    on.json !== null && on.json.ok === true && on.launches.length === 1 && o.chromiumSandbox === true && !(o.args || []).includes('--no-sandbox'),
+    JSON.stringify(on.launches) + ' ' + on.stdout.slice(0, 200));
+
+  const fb = runLaunch([{ type: 'goto', url: '/' }], { BROWSE_STUB_SANDBOX_FAIL: '1' });
+  const first = (fb.launches[0] || {}).opts || {};
+  const second = (fb.launches[1] || {}).opts || {};
+  const notes = fb.stderr.split('\n').filter((l) => /sandbox/i.test(l));
+  check('329: a sandbox failure falls back to one start without it',
+    fb.json !== null && fb.json.ok === true && fb.launches.length === 2 && first.chromiumSandbox === true && second.chromiumSandbox === false
+      && !(second.args || []).includes('--no-sandbox') && notes.length === 1,
+    JSON.stringify(fb.launches) + ' | ' + fb.stderr.slice(0, 300));
+
+  const off = runLaunch([{ type: 'goto', url: '@evil.example/' }]);
+  const offAct = ((off.json && off.json.actions) || [])[0] || {};
+  const home2 = runLaunch([{ type: 'goto', url: '/page?q=1' }]);
+  const homeAct = ((home2.json && home2.json.actions) || [])[0] || {};
+  check('329: a relative address that leaves the base site is refused',
+    offAct.ok === false && /must stay on the base address/.test(offAct.error || '') && homeAct.ok === true && homeAct.url === 'http://127.0.0.1:9/page?q=1',
+    JSON.stringify(offAct) + ' | ' + JSON.stringify(homeAct));
 }
 
 // --- 6. --actions: the JSON as one argument, for a caller with no Write tool -------

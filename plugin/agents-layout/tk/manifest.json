@@ -630,7 +630,7 @@
     "tk/scripts/browse.js": {
       "path": ".agents/tk/scripts/browse.js",
       "tool": "all",
-      "sha256": "85b56b05ef6685fb1dfd781d86e15a92781692810c0d2bc3307b0cf115ab590a"
+      "sha256": "7de19985416022ef476f2084a40d5004fff9e5372ba46a29e5600a28209f2b3e"
     },
     "tk/scripts/checkpoint.js": {
       "path": ".agents/tk/scripts/checkpoint.js",
