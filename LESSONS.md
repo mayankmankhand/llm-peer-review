@@ -664,3 +664,7 @@
 - **Rewording a sentence keeps every later 'that rule' or 'that roster' pointing at a thing still named.**
 - **A markdown fence closes only on a bare fence of its own character, at least as long; an unclosed one hides the rest.**
 - **A commit a shallow clone lacks is unknown, not missing: ask git whether the clone is shallow first.**
+
+## Issue 329, its last line (programs found by their full path)
+
+- **A walk up the folders to find the project stops before the home folder and a drive root: neither is a project.**
