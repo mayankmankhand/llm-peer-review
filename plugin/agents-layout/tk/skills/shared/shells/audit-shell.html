@@ -30,7 +30,9 @@
   All fields optional unless noted; a section is skipped when its data is
   missing or empty. Inline trusted HTML (Claude-generated audit text) is allowed
   in: the subtitle, every candidate "reason", and each footer summary value.
-  Those render via innerHTML. Emoji in the JSON are literal (rendered directly).
+  Those render via innerHTML after a cleaner that keeps code, strong, em, b, i,
+  br, pre, a (with a safe href) and img (with a data: or https src), and turns
+  any other tag into text. Emoji in the JSON are literal (rendered directly).
 
   {
     "title":    "HTML Audit",                       // h1 (defaults to "HTML Audit")

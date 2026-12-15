@@ -1360,6 +1360,26 @@ function shellStructureTests() {
   check('the unclosed refusal says which defect it found',
         unclosed.stderr.indexOf('never closes') !== -1, unclosed.stderr.trim());
 
+  // #329: the render guides send a writer to a template's header for the tags
+  // that survive the page's cleaner, and only the review template listed them.
+  // The list is read from the cleaner itself (sanitizeHtml's `keep` table in
+  // render-html.js), so a tag added to or dropped from the cleaner fails here
+  // until every header that carries the cleaner says the same.
+  const renderSrc = fs.readFileSync(path.join(REPO, '.claude/scripts/render-html.js'), 'utf8');
+  const keepTable = /function sanitizeHtml\([\s\S]*?var keep = \{([^}]*)\}/.exec(renderSrc);
+  const keptTags = keepTable ? (keepTable[1].match(/[A-Za-z]+(?=\s*:)/g) || []).sort() : [];
+  const tagWrong = [];
+  shells.forEach(function (shell) {
+    const text = fs.readFileSync(path.join(shellsDir, shell), 'utf8');
+    if (text.indexOf('/*__SANITIZE__*/') === -1) return;
+    const header = (/<!--([\s\S]*?)-->/.exec(text) || ['', ''])[1].replace(/\s+/g, ' ');
+    const said = /cleaner that keeps (.+?), and turns any other tag into text/.exec(header);
+    const named = said ? said[1].replace(/\([^)]*\)/g, ' ').split(/,| and /).map(function (t) { return t.trim(); }).filter(Boolean).sort() : [];
+    if (named.join(',') !== keptTags.join(',')) tagWrong.push(shell + ' [' + named.join(',') + ']');
+  });
+  check('329: every page template names the tags its cleaner keeps',
+        keptTags.length >= 9 && tagWrong.length === 0, 'cleaner keeps [' + keptTags.join(',') + ']; wrong: ' + tagWrong.join(' | '));
+
   fs.rmSync(dir, { recursive: true, force: true });
 }
 

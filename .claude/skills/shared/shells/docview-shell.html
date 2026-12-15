@@ -83,7 +83,9 @@
     <summary>).
   - Escape-or-trust policy: prose "html", list "items", and table row cells
     are trusted Claude-generated inline HTML (rendered via innerHTML; this is
-    toolkit output, not untrusted user input). "title", "sourcePath",
+    toolkit output, not untrusted user input). They render after a cleaner that
+    keeps code, strong, em, b, i, br, pre, a (with a safe href) and img (with a
+    data: or https src), and turns any other tag into text. "title", "sourcePath",
     "generated", section "heading", and table "headers" are plain text. Code
     "text" is ALWAYS set via textContent so the snippet can never inject
     markup.

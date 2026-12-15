@@ -66,7 +66,8 @@
   - "what", "context", "fix", field "value", the "claude" and "model" position
     text and agreed/disagreed items may contain trusted Claude-generated inline
     HTML (<code>, <strong>, <a>); rendered via innerHTML after a cleaner that
-    keeps those tags and a few more and turns any other tag into text. This is review output,
+    keeps code, strong, em, b, i, br, pre, a (with a safe href) and img (with a
+    data: or https src), and turns any other tag into text. This is review output,
     not untrusted user input.
   - Any missing or empty section is skipped (no empty headers rendered).
   - The retired four-field labels (Why it matters / Example / Suggested fix) are

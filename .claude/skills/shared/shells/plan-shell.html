@@ -54,7 +54,9 @@
   (Outcomes is the one exception - it always renders, falling back to the
   standard empty-placeholder box). Fields marked "trusted inline HTML ok"
   carry Claude-generated markup (<code>, <strong>, <a>, &middot;) and render
-  via innerHTML; everything else is plain text rendered via textContent.
+  via innerHTML after a cleaner that keeps code, strong, em, b, i, br, pre, a
+  (with a safe href) and img (with a data: or https src), and turns any other
+  tag into text; everything else is plain text rendered via textContent.
 
   {
     "title":    "plan title (plain text; h1)",

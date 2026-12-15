@@ -870,32 +870,32 @@
     "tk/skills/shared/shells/audit-shell.html": {
       "path": ".agents/tk/skills/shared/shells/audit-shell.html",
       "tool": "all",
-      "sha256": "ef130aea02c763f60d634b5915fb1dde1f4e5e082f8b228268c759e67ec793a7"
+      "sha256": "e24eeb9469e24b44906d93d874301d3daaa42ec88531e8d03018d717f3e0cb05"
     },
     "tk/skills/shared/shells/debate-shell.html": {
       "path": ".agents/tk/skills/shared/shells/debate-shell.html",
       "tool": "all",
-      "sha256": "d9becdd4554c9551321fe059d348d66cc66fdc2f36eb31062d79962346b58abb"
+      "sha256": "d13a2d07af6a660f9740db15492bfa4bab1ea88e649e2cfbff534b428d07796e"
     },
     "tk/skills/shared/shells/document-shell.html": {
       "path": ".agents/tk/skills/shared/shells/document-shell.html",
       "tool": "all",
-      "sha256": "e219462dc8947fd75a018d56ea16f15c3d198f147eff9309d221fe654ee54437"
+      "sha256": "d20c7f70f9a90877b979bc291c22d5d2c8904231f1b0853b4f37b711c7cc62b0"
     },
     "tk/skills/shared/shells/docview-shell.html": {
       "path": ".agents/tk/skills/shared/shells/docview-shell.html",
       "tool": "all",
-      "sha256": "776857a27b7f9d1a073954a40d25735fbcf053630ea7799c28bac574cdf620ed"
+      "sha256": "b4ffaafaa400b15055acaa4d3d9a2ef50c2322355fdbe3e5c8a96f7e3313e1fd"
     },
     "tk/skills/shared/shells/explore-shell.html": {
       "path": ".agents/tk/skills/shared/shells/explore-shell.html",
       "tool": "all",
-      "sha256": "24975515a62f382d523aef9c227ca66636b671323e1ab039c93d4b600b8d50b6"
+      "sha256": "022b35e08a9a39e3ca945ca7a6fa5df5fdc07fd9bfdfa0891262c507b2c97542"
     },
     "tk/skills/shared/shells/plan-shell.html": {
       "path": ".agents/tk/skills/shared/shells/plan-shell.html",
       "tool": "all",
-      "sha256": "91157d7d2199aab9e3793d105892a681013e5b35760426d525959526240ac4d2"
+      "sha256": "504d32833e5c6c6f55f211995852b790eaaf660d26f25462be1155d7c2717efa"
     },
     "tk/skills/shared/shells/review-shell.html": {
       "path": ".agents/tk/skills/shared/shells/review-shell.html",
