@@ -1742,6 +1742,22 @@ function checkEnv() {
   }
   env.GIT_PAGER = 'cat';
   env.PAGER = 'cat';
+  return fullPathsOnly(env);
+}
+
+// The search path bash looks a check's own grep or awk up along keeps only
+// folders named in full. An empty or relative entry resolves against the
+// project, so a program planted there would stand in for the real one (the
+// review of #329). A folder inside the project named in full stays, by the
+// owner's choice: an activated environment's tools live there. With no entry
+// left the variable goes, since an empty one would mean the project itself.
+function fullPathsOnly(env) {
+  const win = process.platform === 'win32';
+  const p = win ? path.win32 : path.posix;
+  for (const key of Object.keys(env).filter((k) => k.toUpperCase() === 'PATH')) {
+    const kept = String(env[key]).split(p.delimiter).filter((d) => p.isAbsolute(win ? d.replace(/^"(.*)"$/, '$1') : d));
+    if (kept.length) env[key] = kept.join(p.delimiter); else delete env[key];
+  }
   return env;
 }
 

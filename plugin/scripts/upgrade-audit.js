@@ -2200,8 +2200,10 @@ function withCallBack(f, from, release) {
 // project root and exit with its code. stdin is closed and stdout and stderr
 // are passed straight through, so the runner saves exactly what the check
 // prints and this script adds nothing. The environment loses what the runner
-// strips from its own checks: a file bash would source first (BASH_ENV, ENV)
-// and exported functions, which could stand in for awk or grep.
+// strips from its own checks: a file bash would source first (BASH_ENV, ENV),
+// exported functions, which could stand in for awk or grep, and the search
+// path's empty and relative folders, which resolve against the project, so a
+// program planted there could stand in the same way (the review of #329).
 function runOneReceipt(project, reported, id) {
   const hits = reported.filter(f => receiptId(f.key) === id);
   if (hits.length === 0) { console.error('upgrade-audit: no finding of this run has the receipt ID ' + id + ', so the finding no longer stands'); process.exit(1); }
@@ -2210,6 +2212,13 @@ function runOneReceipt(project, reported, id) {
   delete env.BASH_ENV;
   delete env.ENV;
   for (const k of Object.keys(env)) if (k.startsWith('BASH_FUNC_')) delete env[k];
+  // The same rule as the runner's: only folders named in full; none left, no variable.
+  const win = process.platform === 'win32';
+  const p = win ? path.win32 : path.posix;
+  for (const key of Object.keys(env).filter(k => k.toUpperCase() === 'PATH')) {
+    const kept = String(env[key]).split(p.delimiter).filter(d => p.isAbsolute(win ? d.replace(/^"(.*)"$/, '$1') : d));
+    if (kept.length) env[key] = kept.join(p.delimiter); else delete env[key];
+  }
   const r = spawnProgram('bash', ['-c', hits[0].receipt.check], { cwd: project, env, stdio: ['ignore', 'inherit', 'inherit'] });
   if (r.error) { console.error('upgrade-audit: bash could not be started: ' + r.error.message); process.exit(1); }
   process.exit(typeof r.status === 'number' ? r.status : 128 + (os.constants.signals[r.signal] || 1));

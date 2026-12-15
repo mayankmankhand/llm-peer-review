@@ -3997,6 +3997,26 @@ console.log('\n11c. a default run whose stable link leads elsewhere writes no ca
     const r = spawnSync(process.execPath, [built, '--receipt', id], { cwd: SMALL, env: Object.assign(homeEnv(noLink), { PATH: gitOnly }), encoding: 'utf8' });
     check('329: with no bash to find, --receipt says bash could not be started and exits 1',
       !!f && r.status === 1 && /^upgrade-audit: bash could not be started: spawnSync bash ENOENT$/m.test(r.stderr), (f ? '' : 'no finding; ') + r.status + ' ' + r.stderr.slice(0, 300));
+    // The review of #329: the check's own commands skip an empty or relative
+    // search path folder, which resolves against the project. The stand-ins sit
+    // outside the project and are reached through a relative entry; each one
+    // leaves a mark when it runs.
+    const PLANT = path.join(TMP, 'plant-329');
+    const MARK = path.join(TMP, 'plant-329-ran');
+    fs.mkdirSync(PLANT, { recursive: true });
+    for (const name of ['grep', 'awk', 'sed', 'node', 'cat', 'head', 'tail', 'wc', 'cut', 'sort', 'tr', 'find', 'jq']) {
+      fs.writeFileSync(path.join(PLANT, name), '#!/bin/sh\necho ' + name + ' >> \'' + MARK + '\'\n');
+      fs.chmodSync(path.join(PLANT, name), 0o755);
+    }
+    // A finding whose check starts awk: a check of shell built-ins alone never
+    // looks along the search path.
+    const g = parseFindings(explicitRun.stdout).find(x => /(^|[\s;&|(])awk\s/.test(String(x.receipt && x.receipt.check)));
+    const gid = g ? crypto.createHash('sha256').update(String(g.key)).digest('hex').slice(0, 16) : '';
+    const rel = path.relative(SMALL, PLANT);
+    const own = spawnSync(process.execPath, [built, '--receipt', gid], { cwd: SMALL, env: Object.assign(homeEnv(noLink), { PATH: rel + path.delimiter + process.env.PATH }), encoding: 'utf8' });
+    const ran = fs.existsSync(MARK) ? fs.readFileSync(MARK, 'utf8').trim() : '';
+    check('329 review: with a relative folder first on the search path, --receipt runs the real awk, not the stand-in there',
+      !!g && own.status === 0 && ran === '', (g ? g.receipt.check.slice(0, 120) : 'no finding runs awk') + ' | ran: ' + ran + ' | ' + own.status + ' ' + own.stderr.slice(0, 200));
   }
 }
 }

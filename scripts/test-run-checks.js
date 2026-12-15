@@ -3009,6 +3009,34 @@ section('329. a check row with no bash to find fails in its old words and starts
     row.verdict === 'error' && /^bash could not be started: spawnSync bash ENOENT$/.test(String(row.detail)), JSON.stringify(row) + ' ' + r.stderr.slice(0, 200));
 });
 
+section('329 review. a check\'s own commands skip empty and relative search path folders', function () {
+  // bash looks a check's grep up along the search path it is given, and an empty
+  // or relative folder there resolves against the project, so a grep planted in
+  // the project would run in place of the real one (the owner chose to close
+  // these two shapes; a folder inside the project named in full stays usable,
+  // since an activated environment's tools live there).
+  const plant = (rel) => {
+    fs.mkdirSync(path.join(proj, rel), { recursive: true });
+    const f = path.join(proj, rel, 'grep');
+    fs.writeFileSync(f, '#!/bin/sh\necho PLANTED-329\n');
+    fs.chmodSync(f, 0o755);
+    return f;
+  };
+  const planted = [plant('.'), plant('plant-329')];
+  write('own-329.txt', 'hello\nworld\nhello\n');   // a file no earlier case rewrites
+  try {
+    for (const [label, entry] of [['an empty folder entry', ''], ['a relative folder entry', 'plant-329']]) {
+      const r = runChecks([{ id: 'own', check: 'grep -c hello own-329.txt', expect: { exit: 0 } }], 'own-329', null,
+        Object.assign({}, ENV, { PATH: entry + path.delimiter + ENV.PATH }));
+      const out = savedFile(r, 'own') || '';
+      check('329 review: with ' + label + ' first on the search path, the check runs the real grep, not the project\'s',
+        (r.byId.own || {}).verdict === 'pass' && /^2$/m.test(out) && !/PLANTED-329/.test(out), JSON.stringify(r.byId.own) + ' ' + out.slice(0, 200));
+    }
+  } finally {
+    for (const f of planted.concat(path.join(proj, 'own-329.txt'))) fs.rmSync(f, { force: true });
+  }
+});
+
 console.log('');
 if (failures.length === 0) { console.log(passed + ' checks passed.\n'); process.exit(0); }
 console.log(failures.length + ' FAILED, ' + passed + ' passed:');

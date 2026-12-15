@@ -705,7 +705,7 @@
     "tk/scripts/run-checks.js": {
       "path": ".agents/tk/scripts/run-checks.js",
       "tool": "all",
-      "sha256": "3fc1a5bebbd8ed2c6d4669dc35cbe8237d10baac5fb72df2e4b60ded7fe1043f"
+      "sha256": "b6beb70915e866e8adf1d9ac16ecaf3296576e92685e9103411cb152c6b89de2"
     },
     "tk/scripts/session-init.js": {
       "path": ".agents/tk/scripts/session-init.js",
