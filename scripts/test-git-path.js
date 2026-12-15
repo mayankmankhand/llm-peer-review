@@ -38,7 +38,10 @@ const REFERENCE = 'folder-guard.js';
 const OPEN = '// >>> program lookup (issue #329) >>>';
 const CLOSE = '// <<< program lookup <<<';
 // The scripts that carry the block (issue #329's plan adds them step by step).
-const CARRIERS = ['folder-guard.js', 'push-guard.js', 'session-start.js', 'write-guard.js'];
+const CARRIERS = [
+  'folder-guard.js', 'push-guard.js', 'session-start.js', 'write-guard.js',
+  'correction-ledger.js', 'doc-check.js', 'generate-index.js', 'render-html.js', 'session-init.js', 'env-local.js',
+];
 
 const tempPaths = [];
 function tmpDir(prefix) {

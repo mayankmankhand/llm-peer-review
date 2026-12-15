@@ -63,6 +63,94 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
+// >>> program lookup (issue #329) >>>
+// Byte-identical in 16 scripts, from this marker to the closing one. Each
+// script runs on its own (there is no shared module), so the block is copied;
+// scripts/test-git-path.js fails when the copies drift, and when a script here
+// starts a program by a bare name.
+//
+// Windows looks for a bare program name in the folder a program is started in
+// before it looks along PATH, so a project could ship its own git.exe and a
+// script started there would run it (tested 2026-12-14). macOS and Linux do the
+// same through a PATH entry that is empty, relative or inside the project. So
+// git, gh, glab and bash are started only by the full path programPath finds,
+// never by name, and a program it cannot find fails the way a missing program
+// does (ENOENT), with nothing started.
+//
+// Function declarations only, with every require inside a body: some scripts
+// start git while they load, before the lines of this block have run.
+
+// The full path of program `name` on the search path of `env`, or null.
+// Skipped: empty and relative entries, and a folder that is the project of
+// `cwd` or lies inside it (the project is the nearest folder at or above `cwd`
+// holding a .git entry, else `cwd` itself), each compared by its written and
+// its real path, without letter case on Windows. On Windows an entry may carry
+// one pair of quotes, and name.com is tried before name.exe, as Node does. The
+// answer is kept for the rest of the process, per name, `cwd` and search path.
+function programPath(name, cwd, env) {
+  const fs = require('fs');
+  const win = process.platform === 'win32';
+  const p = win ? require('path').win32 : require('path').posix;
+  const vars = env || process.env;
+  const key = Object.keys(vars).find((k) => k.toUpperCase() === 'PATH') || 'PATH';
+  const search = String(vars[key] || '');
+  const from = p.resolve(cwd || process.cwd());
+  const kept = programPath.kept || (programPath.kept = new Map());
+  const id = name + '\0' + from + '\0' + search;
+  if (kept.has(id)) return kept.get(id);
+  const real = (f) => { try { return fs.realpathSync(f); } catch (e) { return null; } };
+  const fold = (f) => (win ? f.toLowerCase() : f);
+  let top = from;
+  for (let d = from; ; d = p.dirname(d)) {
+    if (fs.existsSync(p.join(d, '.git'))) { top = d; break; }
+    if (p.dirname(d) === d) break;
+  }
+  const tops = [top, real(top)].filter(Boolean).map((t) => fold(p.resolve(t)));
+  const inside = (f) => f !== null && tops.some((t) => {
+    const x = fold(p.resolve(f));
+    return x === t || x.startsWith(t.endsWith(p.sep) ? t : t + p.sep);
+  });
+  let found = null;
+  for (let dir of search.split(p.delimiter)) {
+    if (win && dir.length > 1 && dir[0] === '"' && dir[dir.length - 1] === '"') dir = dir.slice(1, -1);
+    if (dir === '' || !p.isAbsolute(dir) || inside(dir) || inside(real(dir))) continue;
+    for (const n of win ? [name + '.com', name + '.exe'] : [name]) {
+      const file = p.join(dir, n);
+      try {
+        if (fs.statSync(file).isFile()) { fs.accessSync(file, fs.constants.X_OK); found = file; }
+      } catch (e) { /* not here, or not a program this process may run */ }
+      if (found !== null) break;
+    }
+    if (found !== null) break;
+  }
+  kept.set(id, found);
+  return found;
+}
+// spawnSync and execFileSync for a program programPath finds from the call's
+// own folder and environment. When it finds none they answer exactly as Node
+// does for a program that is not there: spawnProgram returns the ENOENT
+// result, execProgram throws it.
+function spawnProgram(name, args, opts) {
+  const o = opts || {};
+  const file = programPath(name, o.cwd, o.env);
+  return file === null ? missingProgram(name, args) : require('child_process').spawnSync(file, args, o);
+}
+function execProgram(name, args, opts) {
+  const o = opts || {};
+  const file = programPath(name, o.cwd, o.env);
+  if (file !== null) return require('child_process').execFileSync(file, args, o);
+  const r = missingProgram(name, args);
+  throw Object.assign(r.error, r);
+}
+function missingProgram(name, args) {
+  const error = Object.assign(new Error('spawnSync ' + name + ' ENOENT'), {
+    errno: process.platform === 'win32' ? -4058 : -require('os').constants.errno.ENOENT,
+    code: 'ENOENT', syscall: 'spawnSync ' + name, path: name, spawnargs: args,
+  });
+  return { error, status: null, signal: null, output: null, pid: 0, stdout: undefined, stderr: undefined };
+}
+// <<< program lookup <<<
+
 const FILE_NAME = '.env.local';
 
 // The only names a .env.local may set (see the header for why). Keep it to what the
@@ -152,31 +240,12 @@ function findProjectEnvLocal(startDir) {
   }
 }
 
-// Git by its full path: the first one in a search path folder that is absolute
-// and lies outside `projectDir`, or null when there is none. Windows looks for
-// a bare program name in the starting folder before the search path, so a
-// cloned project could ship its own git there (checkpoint.js's findProgram
-// says the same); a search path folder inside the project is that hole on any
-// system. Kept here rather than loaded from checkpoint.js, since the media
-// script is often run from a folder holding only itself and this file.
+// Git by its full path, never one inside the project of `projectDir`, or null
+// when there is none: the program lookup block's rule (issue #329), whose
+// comment says why. Kept in this file rather than loaded from another, since
+// the media script is often run from a folder holding only itself and this file.
 function gitProgram(projectDir) {
-  const pathKey = Object.keys(process.env).find(k => k.toUpperCase() === 'PATH') || 'PATH';
-  const names = process.platform === 'win32' ? ['git.exe', 'git.com'] : ['git'];
-  const project = realOrNull(projectDir);
-  for (const dir of String(process.env[pathKey] || '').split(path.delimiter).filter(Boolean)) {
-    if (!path.isAbsolute(dir)) continue;
-    const real = realOrNull(dir);
-    if (real === null || (project !== null && (real === project || real.startsWith(project.endsWith(path.sep) ? project : project + path.sep)))) continue;
-    for (const n of names) {
-      const file = path.join(real, n);
-      try {
-        if (!fs.statSync(file).isFile()) continue;
-        fs.accessSync(file, fs.constants.X_OK);
-        return file;
-      } catch (e) { /* not here, or not a program this process may run */ }
-    }
-  }
-  return null;
+  return programPath('git', projectDir, process.env);
 }
 
 // Whether git tracks `file` in its own repository (issue #325, its close-out).

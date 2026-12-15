@@ -640,12 +640,12 @@
     "tk/scripts/doc-check.js": {
       "path": ".agents/tk/scripts/doc-check.js",
       "tool": "all",
-      "sha256": "45df09238cd4739729e72ee973585fb920ecd871c93f19bd578233dbd046b082"
+      "sha256": "60d5052e6a28eb0be7a733aac6b81d9ac3d17faf2b963cf87cb60e9eeb2bf488"
     },
     "tk/scripts/env-local.js": {
       "path": ".agents/tk/scripts/env-local.js",
       "tool": "all",
-      "sha256": "f51876bdf56c7a1281038cc5385d73da5cc3e203eee4dda55fd8b75c62a93911"
+      "sha256": "5f7d1102ec659db22b7e0e3165fa378f1caaa916535077aed65ab47f44498ec8"
     },
     "tk/scripts/gen-media.js": {
       "path": ".agents/tk/scripts/gen-media.js",
@@ -655,7 +655,7 @@
     "tk/scripts/generate-index.js": {
       "path": ".agents/tk/scripts/generate-index.js",
       "tool": "all",
-      "sha256": "c459d8ecec977bdf2f5ab7c881100341f1126de396922e69b80d6bea6640cf41"
+      "sha256": "5b46bf6a4dba852b97b1e7536f442997e39b86e9c4143d02101d94d9f03e1877"
     },
     "tk/scripts/host-read.js": {
       "path": ".agents/tk/scripts/host-read.js",
@@ -700,7 +700,7 @@
     "tk/scripts/render-html.js": {
       "path": ".agents/tk/scripts/render-html.js",
       "tool": "all",
-      "sha256": "ad5b35316beccdc3a8e7856eeece9a4b76f729deb60a99a3e89cb8220e7b4483"
+      "sha256": "1b37e329de3d1a76417b18741732433aa608b324eaeebb80a81ab030aed72f20"
     },
     "tk/scripts/run-checks.js": {
       "path": ".agents/tk/scripts/run-checks.js",
@@ -710,7 +710,7 @@
     "tk/scripts/session-init.js": {
       "path": ".agents/tk/scripts/session-init.js",
       "tool": "all",
-      "sha256": "cede2864110f23c332b41abe697be26d8b2ad181b934d885e5ec2baa512574bf"
+      "sha256": "cdd9463383dbe5d6273f9cde5e176b256d1f12edcf735476d8b7a0990bea5752"
     },
     "tk/scripts/write-guard.js": {
       "path": ".agents/tk/scripts/write-guard.js",
