@@ -2,6 +2,36 @@
 
 <!-- The "What's new since v4.3.3" rollup lives at the BOTTOM of this file. When cutting a release, add the new "## vX.Y.Z" section right below this comment and extend that rollup paragraph with one sentence for the new version. -->
 
+## Unreleased
+
+**This release closes issue #330 and settles 23 of the 24 lines of issue #329.** A practice run is no longer voided when the folder guard stops a move into a subfolder, so three earlier runs that caught all nine planted bugs now count. The rest is a set of smaller fixes from the v8.1.0 audit: the codebase map, the page opener, the browser driver, setup and the upgrade, the write-guard, and the copy for Codex, Antigravity and Gemini CLI. The last line of #329, starting git by its bare name on Windows, gets its own plan.
+
+### Changed
+
+- **A review's proof rows quote what the check printed.** The checks runner adds each check's first three non-empty output lines to its result, so a review report quotes its proof without opening the saved file. When the line that proves a finding comes later, the report quotes that line from the file.
+- **The browser driver starts the browser with its own sandbox on.** Where the machine cannot give it one (some containers and WSL setups), it starts once more without the sandbox and says so in one line.
+- **A codebase map that names a commit the history does not have is out of date,** such as a map written before the first commit. `/tk:explore`, `/tk:create-plan` and `/tk:pair-debug` rebuild it, and `/tk:merge` offers to. A shallow clone that lacks the commit cannot tell, so it leaves the map as it is.
+
+### Fixed
+
+- **The folder guard calls a subfolder a subfolder.** Its refusal of a `cd` into a subfolder of the project used to say "outside the project folder". The test rig now counts that refusal as a warning, not a refused permission. The three practice runs it voided (one from 2026-11-17, two from 2026-12-05) were scored again: each caught and kept all 9 planted bugs.
+- **The codebase map leaves out more secret files and every linked file.** `.envrc`, `.npmrc`, Google `client_secret*.json` files and Terraform `*.tfvars` files are skipped, and so is a tracked link, whose text could come from outside the project. The Codex copy's list of its own files can no longer hide a file outside `.agents/`, `.codex/` or `.gemini/` from the map.
+- **The page opener opens more file names.** A name that starts with a dash is no longer read as an option, and a Windows path with a curly apostrophe opens.
+- **The browser driver keeps a relative address on its own site.** An address such as `@evil.example/` can no longer reach another site; a full `http:` or `https:` address still goes anywhere, as before.
+- **Setup and the upgrade leave your text around the toolkit block alone.** A block marker named in your prose or inside a code sample is no longer taken for the block, and an unclosed or nested code fence no longer hides the block, which made every run add another copy.
+- **A new toolkit command named like one of your own is installed.** An unedited pointer the toolkit wrote for your command is replaced by the toolkit's entry. One you edited stays, and the report says the toolkit's entry is not written and how to change that. The report also names a submodule as one, beside a side copy.
+- **The write-guard keeps later writes to a file a program still holds open.** When an undo follows, the file is moved into the kept-text folder rather than copied, so writes after the undo land in the kept copy. On Windows the file is copied, as before.
+- **The copy for Codex, Antigravity and Gemini CLI keeps what its build dropped.** A description written over several lines stays whole, every form of a helper reference is translated, a command meant to run only when typed stays that way in Codex, and Claude Code wording about model modes, helpers that cannot edit and notes a command printed is rewritten for these tools. A design helper in Codex opens images with Codex's image viewer.
+- **The page templates say exactly what their cleaner keeps,** the tags and the picture types, and the troubleshooting entry for a refused check says where that check lives.
+- **A stray file in a skill folder is no longer shipped.** The plugin carries a skill's own instructions and the files they name; the build reports any other file.
+
+### Upgrade steps
+
+1. Update the plugin, then run `/tk:upgrade` in each project.
+2. In a project set up for Codex, Antigravity or Gemini CLI, commit the copy's rewritten files with the upgrade's other changes.
+
+Review quality may move, because the checks runner and the report rules changed; the release's two practice runs on the practice project measure it.
+
 ## v8.1.3 - Side Copies Ask by Design (2026-12-05)
 
 **This release closes issue #325.** Codex keeps asking for your yes at side copy and landing steps, now by design, and the two scripts that once let those steps past Codex's sandbox are deleted. Five smaller holes that reach Claude Code users too are fixed. What else the v8.1.0 audit parked moves to one new low-priority issue, #329.

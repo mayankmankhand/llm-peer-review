@@ -152,7 +152,7 @@ All four key on the branch's **cut point**, the commit it was cut from, which `/
 
 **Landings made another way.** Each run first checks every landing since its last run, so a PR merged with the host's merge button is still checked, one step later. A squash made with the button is checked only when its PR carries the `Cut from:` line `/document` writes, and then only for other work it removed: a squash keeps no branch to compare its own lines against. A rebase made with the button is listed as not checkable, and a squash made with GitLab's button looks like an ordinary commit and is not seen.
 
-**The map, after a landing.** Once a run has landed something and your local main holds it, `/merge` checks the codebase map. When the map is missing or 10 or more commits behind, it asks you once whether to refresh it with `/index`, which runs several helpers at once. When a host landing leaves your local main behind until you pull, it asks nothing and says to run `/index` after the pull. `/document` no longer refreshes the map, because it runs before the work lands, usually in a worktree.
+**The map, after a landing.** Once a run has landed something and your local main holds it, `/merge` checks the codebase map. When the map is missing, 10 or more commits behind, or names a commit main does not have, it asks you once whether to refresh it with `/index`, which runs several helpers at once. When a host landing leaves your local main behind until you pull, it asks nothing and says to run `/index` after the pull. `/document` no longer refreshes the map, because it runs before the work lands, usually in a worktree.
 
 It is human-triggered and never chained into: which PR lands first is your call.
 

@@ -658,3 +658,9 @@
 
 - **A copied safety list copies every list the original decision reads, and compares names in lower case.**
 - **Grouping items one at a time follows their order: join every pair, then place items with no position last.**
+
+## Issues 330 and 329 (practice runs that count, the audit leftovers)
+
+- **Rewording a sentence keeps every later 'that rule' or 'that roster' pointing at a thing still named.**
+- **A markdown fence closes only on a bare fence of its own character, at least as long; an unclosed one hides the rest.**
+- **A commit a shallow clone lacks is unknown, not missing: ask git whether the clone is shallow first.**
