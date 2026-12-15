@@ -2658,6 +2658,50 @@ section('319 absence: a failed "missing" proof is marked with what it found (iss
     one(JSON.stringify(ns)));
 });
 
+// --- 330 shown: every --checks row carries its first output lines ------------
+// A review fills each finding's proof line with the check and what its output
+// showed. The runner's row carried no output lines for a passing check, so the
+// session opened the saved files by hand, and a cd into the receipts folder
+// voided three practice runs (issue #330). Every row of a --checks run now
+// carries `shown`: the output's first three non-empty lines, each cut at 300
+// characters. A plan step's run is unchanged.
+section('330 shown: every --checks row carries its first output lines (issue #330)', function () {
+  const one = (x) => String(x).replace(/\s+/g, ' ').slice(0, 300);
+  fs.mkdirSync(path.join(proj, 'fixtures-330'), { recursive: true });
+  const long = 'y'.repeat(400);
+  write('fixtures-330/out.txt', '\n' + long + '\n\nbeta\n  \ngamma\ndelta\n');
+  const r = runChecks([
+    { id: 'passing', check: 'cat fixtures-330/out.txt', expect: { exit: 0 } },
+    { id: 'failing', check: 'cat fixtures-330/out.txt', expect: { match: '^nowhere$' } },
+    { id: 'quiet', check: 'grep -c zzz fixtures-330/out.txt', expect: { match: '^0$' } },
+  ], 'shown-330');
+  const want = JSON.stringify([long.slice(0, 300), 'beta', 'gamma']);
+  const pass = r.byId.passing || {};
+  const fail = r.byId.failing || {};
+  const quiet = r.byId.quiet || {};
+  let saved = null;
+  try { saved = JSON.parse(fs.readFileSync(path.join(r.out, 'results.json'), 'utf8')); } catch (e) { saved = null; }
+  const savedPass = saved && Array.isArray(saved.checks) ? saved.checks.find((c) => c && c.id === 'passing') || {} : {};
+  check('330: a checks row carries its first output lines as shown',
+    pass.verdict === 'pass' && JSON.stringify(pass.shown) === want && JSON.stringify(fail.shown) === want
+      && JSON.stringify(quiet.shown) === JSON.stringify(['0']) && JSON.stringify(savedPass.shown) === want,
+    one(JSON.stringify([pass, fail, quiet])));
+
+  write('fixtures-330/g.txt', 'world\n');
+  write('plans/PLAN-shown330.md', [
+    '## Tasks', '',
+    '- [ ] 🟥 **Step 1: Guard only** `[sequential]`',
+    '  - Check: no target - a guard only',
+    '  - Check guard `world`: `grep -c world fixtures-330/g.txt` - `{"match": "^1$"}`',
+    '', '## Outcomes', '',
+  ].join('\n'));
+  const p = run(['--plan', 'plans/PLAN-shown330.md', '--step', '1', '--phase', 'before']);
+  const prow = p.byId.world || {};
+  check('330: a plan run row carries no shown lines',
+    p.status === 0 && prow.verdict === 'pass' && !Object.prototype.hasOwnProperty.call(prow, 'shown'),
+    one(p.stdout + ' ' + p.stderr));
+});
+
 section('812. allowed reading flags only: git grep, git config, curl, jq, make, the test runners and the toolkit scripts', function () {
   const { guardCheck } = require(SCRIPT);
   // Every refusal is matched to the new rule's own words, so a check refused

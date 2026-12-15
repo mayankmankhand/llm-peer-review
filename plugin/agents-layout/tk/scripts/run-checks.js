@@ -46,7 +46,7 @@
 //
 // Output, on stdout: exactly one JSON object
 //   { "checks": [ { "id", "verdict", "exit", "stdoutFile", "detail",
-//                   "ms", "slow", "flaky", ["absence", "found"] } ... ],
+//                   "ms", "slow", "flaky", ["shown"], ["absence", "found"] } ... ],
 //     "summary": { "pass", "fail", "error" },
 //     "flags": { "slow", "flaky" } }
 // verdict is pass, fail or error. `exit` is the check's exit code (124
@@ -56,6 +56,10 @@
 // null when nothing was written); `detail` is the last lines of the output for
 // a fail, the reason for an error, and empty otherwise. `summary` counts
 // verdicts only; `flags` counts the two marks below.
+// `shown` (issue #330, --checks runs only) is on every row whose output was
+// saved: the output's first three non-empty lines, 300 characters each, so a
+// review quotes its proof line from this result instead of opening the file.
+// A plan step's run carries no `shown`.
 // `absence` and `found` (issue #319, --checks runs only) appear together on a
 // failed "missing" proof, a check that passes only when its search finds
 // nothing, whose command ran cleanly (see missingProof): `absence` is true, and
@@ -316,7 +320,8 @@ const OUTPUT_CAP_BYTES = 60000;        // render-html.js refuses a receipt over 
 const DETAIL_LINES = 10;
 const DETAIL_CHARS = 800;
 const FOUND_LINES = 5;                 // a marked "missing" proof's found lines (issue #319)
-const FOUND_CHARS = 300;
+const FOUND_CHARS = 300;               // and the cut for each of them, and for each shown line
+const SHOWN_LINES = 3;                 // every --checks row's first output lines (issue #330)
 const MAX_BUFFER = 16 * 1024 * 1024;
 const TIMEOUT_EXIT = 124;              // the exit code `timeout(1)` uses
 const SIGPIPE_EXIT = 141;              // 128 + SIGPIPE: a stage whose reader closed early
@@ -1605,10 +1610,21 @@ function foundLines(expect, body) {
   } else {
     hits = lines.filter((l) => l.trim() !== '');
   }
-  return hits.slice(0, FOUND_LINES).map((l) => {
-    const chars = Array.from(l);
-    return chars.length > FOUND_CHARS ? chars.slice(0, FOUND_CHARS).join('') : l;
-  });
+  return hits.slice(0, FOUND_LINES).map(cutLine);
+}
+
+// One output line cut at FOUND_CHARS characters (whole characters, never half
+// of one).
+function cutLine(l) {
+  const chars = Array.from(l);
+  return chars.length > FOUND_CHARS ? chars.slice(0, FOUND_CHARS).join('') : l;
+}
+
+// What a --checks row shows of its output (issue #330): the first SHOWN_LINES
+// non-empty lines, each cut at FOUND_CHARS, so a review quotes its proof line
+// from the result instead of opening the saved file.
+function shownLines(body) {
+  return body.replace(/\n$/, '').split('\n').filter((l) => l.trim() !== '').slice(0, SHOWN_LINES).map(cutLine);
 }
 
 // The last lines of the saved output, for a fail's detail.
@@ -1888,7 +1904,8 @@ const USAGE = 'usage: node run-checks.js --checks <file.json> --out <dir> [--tim
   + '  expect            exactly one of (a prose string is an error since 8.0.0)\n'
   + '                    {"exit": 0}  {"match": "regex"}  {"noMatch": "regex"}  {"lines": {"min": 1, "max": 3}}\n'
   + '                    (regexes are tested with the multiline flag against the saved output)\n'
-  + '  stdout            one JSON object: { checks: [{ id, verdict, exit, stdoutFile, detail, ms, slow, flaky }], summary, flags };\n'
+  + '  stdout            one JSON object: { checks: [{ id, verdict, exit, stdoutFile, detail, ms, slow, flaky, shown }], summary, flags };\n'
+  + '                    shown: the first three non-empty lines of the saved output, 300 characters each;\n'
   + '                    a failed check that passes only when its search finds nothing, and ran cleanly, adds\n'
   + '                    absence: true and found: up to five lines of what the search found\n'
   + '  exit code         0 when the checks file validated (verdicts are the result); 1 for a malformed file or a refused --out\n'
@@ -1962,6 +1979,7 @@ function attempt(line, expect, opts, cwd, env, file, notYet, missing) {
   try {
     fs.writeFileSync(file, run.body + 'exit ' + run.exit + '\n');
     out.saved = true;
+    if (opts.showLines === true) out.shown = shownLines(run.body);
   } catch (e) {
     out.detail = 'could not save the output to ' + file + ': ' + e.message;
     return out;
@@ -2066,6 +2084,7 @@ function runOne(c, opts, cwd, outDir, root, env, moved) {
   row.ms = a.ms;
   row.slow = slow;
   if (a.saved) row.stdoutFile = shownPath(cwd, file);
+  if (a.shown) row.shown = a.shown;
   // A flaky row's saved run passed, so it found nothing and is not marked.
   if (a.found) { row.absence = true; row.found = a.found; }
   if (aside) {
@@ -3323,8 +3342,9 @@ function main(argv) {
   if (opts.full) { try { history = historyFile(cwd); } catch (e) { fail(e.message); } }
   let outDir;
   try { outDir = prepareOutDir(opts.out, cwd); } catch (e) { fail(e.message); }
-  // A --checks run marks a failed "missing" proof with what it found (issue #319).
-  const runOpts = Object.assign({}, opts, { markAbsence: true });
+  // A --checks run marks a failed "missing" proof with what it found (issue #319),
+  // and every row with the first lines of its output (issue #330).
+  const runOpts = Object.assign({}, opts, { markAbsence: true, showLines: true });
   let result;
   try { result = opts.full ? runFull(checks, runOpts, cwd, outDir, history) : runAll(checks, runOpts, cwd, outDir); } catch (e) { fail(e.message); }
   process.stdout.write(JSON.stringify(result) + '\n');
