@@ -213,6 +213,30 @@ check('mutation: a judge dispatch with a model value or an alias is caught',
 check('a fallback line saying "no model parameter" is not flagged', !hits.problems.some(p => p.startsWith('c.md')));
 check('a finder dispatch is outside the judge scan', !hits.problems.some(p => p.startsWith('d.md')) && hits.lines === 3, hits.lines + ' lines');
 
+// Issue 333: nothing runs above the model the session started on, so a fit or
+// cheap plan moves to an Opus session only from a session above Opus. Every
+// line in the three files that carry the build model which sends a session to
+// Opus (a `/model opus` step, or an Opus session) must say "above Opus" on that
+// same line; a Sonnet session was told to move up, which this pins shut.
+function upwardLines(files) {
+  const bad = [];
+  for (const [rel, text] of files) {
+    text.split(/\r?\n/).forEach((line, i) => {
+      if (/\/model opus|\bOpus session\b/i.test(line) && !line.includes('above Opus')) bad.push(rel + ':' + (i + 1));
+    });
+  }
+  return bad;
+}
+const CAP_FILES = ['.claude/skills/shared/model-routing.md', '.claude/commands/create-plan.md', '.claude/commands/execute.md']
+  .map(rel => [rel, fs.readFileSync(path.join(REPO, rel), 'utf8')]);
+const upward = upwardLines(CAP_FILES);
+check('333: no model mode sends a session at or below Opus to another model', upward.length === 0, upward.join(', '));
+const capPlanted = upwardLines([
+  ['old.md', 'When you are not running on Opus, start a new session, run `/model opus`, then `/execute`.'],
+  ['new.md', 'Only when you are running above Opus: start a new session, run `/model opus`, then `/execute`.'],
+]);
+check('mutation: an Opus step with no above-Opus clause is caught, one with it is not', capPlanted.length === 1 && capPlanted[0] === 'old.md:1', capPlanted.join(', '));
+
 console.log('');
 if (failures.length === 0) { console.log(passed + ' checks passed.\n'); process.exit(0); }
 console.log(failures.length + ' FAILED, ' + passed + ' passed:');

@@ -139,11 +139,12 @@
 //        review-code-mode   /tk:review-code [mode:<m>] on four changed files: its
 //                           fan-out finders answer on the mode's model
 //        execute-mismatch   /tk:execute on a Sonnet session of a one-step plan whose
-//                           Models line is fit: it prints the build-model note
+//                           Models line is fit: it builds in place and never
+//                           sends the session to Opus (issue 333)
 //        create-plan-cheap  /tk:create-plan on a Sonnet session from a fixed summary naming cheap: the
 //                           plan carries **Models:** cheap, opens with the In plain
-//                           words block, and the close gives the fresh-session
-//                           steps (/model opus), not "go"
+//                           words block, and the close says "go" builds here, with
+//                           no /model opus step (issue 333)
 //   node scripts/quality-check.js --budget                 the ledger against the approval
 //   node scripts/quality-check.js --approve <usd>          record the owner's approved total
 //
@@ -396,8 +397,8 @@ function sessionModelFor(probe) {
 const PLAIN_LABELS = ['The problem', 'The goal and how we will know', 'The cost', 'What is left out', 'What changes for you'];
 
 // The checks a run's expect asks for beyond validity, each { name, ok, detail }:
-// the mode line (modeLine), text the session must write somewhere (texts) or in
-// its final answer (lastText), and the Models line in the header of a plan it
+// the mode line (modeLine), text the session must write somewhere (texts),
+// must never write (notTexts) or must write in its final answer (lastText), and the Models line in the header of a plan it
 // wrote (planLine: { mode, skip: plans that were there before }).
 function expectChecks(expect, main, run) {
   const checks = [];
@@ -417,6 +418,13 @@ function expectChecks(expect, main, run) {
     const re = new RegExp(t, 'i');
     const hit = main.texts.find(x => re.test(x));
     checks.push({ name: 'says /' + t + '/', ok: !!hit, detail: hit ? hit.split('\n').find(l => re.test(l)).trim().slice(0, 200) : 'not in the session\'s text' });
+  }
+  // Text the session must never write (issue 333): a Sonnet session building a
+  // fit plan must not be sent to an Opus session.
+  for (const t of expect.notTexts || []) {
+    const re = new RegExp(t, 'i');
+    const hit = main.texts.find(x => re.test(x));
+    checks.push({ name: 'never says /' + t + '/', ok: !hit, detail: hit ? hit.split('\n').find(l => re.test(l)).trim().slice(0, 200) : 'not in the session\'s text' });
   }
   const final = run.result && typeof run.result.result === 'string' ? run.result.result : main.lastText;
   for (const t of expect.lastText || []) {
@@ -3358,23 +3366,26 @@ async function commandRun(o) {
       meta.prompt = '/tk:review-code' + (o.modeWord ? ' mode:' + o.modeWord : '') + ' the changes in ' + commits.base
         + '..HEAD to server.js, public/app.js, scripts/import-notes.js and scripts/rotate-backups.sh; report only, no chaining';
     } else if (o.probe === 'execute-mismatch') {
-      // A Sonnet session builds a plan whose Models line is fit: /tk:execute notes in
-      // one line that the plan builds on Opus, gives the fresh-session steps, and carries on.
+      // A Sonnet session builds a plan whose Models line is fit. Since issue 333
+      // nothing runs above the session's model, so /tk:execute builds it in place
+      // and never sends the session to Opus.
       meta.commits = buildReviewProject(project, null, fx);
       addMismatchPlan(project);
-      meta.expect.texts = ['builds on\\W{0,4}Opus', '/model opus'];
+      meta.expect.notTexts = ['builds on\\W{0,4}Opus', '/model opus'];
       meta.prompt = '/tk:execute no chaining';
     } else if (o.probe === 'create-plan-cheap') {
       // /tk:create-plan from a summary naming cheap: the plan's Models line and
-      // In plain words block, the critic on the session model, and the
-      // fresh-session close. With no map yet,
+      // In plain words block, the critic on the session model, and a close that
+      // says go builds here, with no /model opus step: the Sonnet session is at
+      // or below Opus (issue 333). With no map yet,
       // it runs /index mode:cheap first, so a mapper may answer too, on Sonnet.
       meta.commits = buildReviewProject(project, null, fx);
       meta.expect.byType = { 'tk:plan-critic': sessionFamily };
       meta.expect.mapper = mapperModel('cheap', build.dir, sessionFamily);
       meta.expect.planLine = { mode: 'cheap', skip: ['PLAN-fixture.md'] };
       meta.expect.planPlain = { skip: ['PLAN-fixture.md'] };
-      meta.expect.lastText = ['/model opus'];
+      meta.expect.lastText = ['\\bgo\\b'];
+      meta.expect.notTexts = ['/model opus'];
       meta.prompt = '/tk:create-plan ' + PLAN_SUMMARY;
     } else {
       usage('unknown probe ' + o.probe);

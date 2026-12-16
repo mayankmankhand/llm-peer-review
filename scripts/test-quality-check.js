@@ -873,6 +873,15 @@ section('model modes', () => {
   const late = analyze(makeReviewRun({ caught: IDS, plans: { 'PLAN-word-count.md': '# P\n\n**Overall Progress:** `0%`\n\n## Notes\n**Models:** cheap\n' },
     result: { result: 'Say "go" to run /execute.' }, meta: { expect: { main: 'opus', lastText: ['/model opus'], planLine: { mode: 'cheap', skip: [] } } } }));
   check('planLine: a Models line outside the header does not count; lastText: a "go" close fails', late.checks.every(c => !c.ok), JSON.stringify(late.checks));
+  // Issue 333: the two model probes now run where a Sonnet session must not be
+  // sent to Opus, so they read what the session must never say (notTexts).
+  const moved = analyze(makeReviewRun({ caught: IDS, mainTexts: ['This plan\'s Models line is fit, which builds on Opus; this session runs Sonnet 5.5. To match it, start a new session, run `/model opus`, then `/execute`.'],
+    meta: { expect: { main: 'opus', notTexts: ['/model opus', 'builds on\\W{0,4}Opus'] } } }));
+  const stayed = analyze(makeReviewRun({ caught: IDS, mainTexts: ['Building step 1 now.'], result: { result: 'The plan is ready. Say "go" to run /execute in this session.' },
+    meta: { expect: { main: 'opus', notTexts: ['/model opus'], lastText: ['\\bgo\\b'] } } }));
+  check('333: notTexts fails on a send-to-Opus line and passes a session that builds in place',
+    moved.checks.length === 2 && moved.checks.every(c => !c.ok && /\/model opus|builds on Opus/.test(c.detail)) && stayed.checks.length === 2 && stayed.checks.every(c => c.ok),
+    JSON.stringify([moved.checks, stayed.checks]));
   const none = analyze(makeReviewRun({ caught: IDS, plans: { 'PLAN-fixture.md': header }, meta: { expect: { main: 'opus', planLine: { mode: 'cheap', skip: ['PLAN-fixture.md'] } } } }));
   check('planLine: the plans that were already there are skipped', !none.checks[0].ok && /no new plan/.test(none.checks[0].detail), none.checks[0].detail);
   // The In plain words block that opens a plan from the current template (#276).

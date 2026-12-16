@@ -335,7 +335,7 @@
     "skills/execute/SKILL.md": {
       "path": ".agents/skills/execute/SKILL.md",
       "tool": "all",
-      "sha256": "f531f71f90efa45b41cac65c26e3ee7d2e002b0813fe28426ff9da730c8e6680"
+      "sha256": "4deb48f5ce6e24bc9d3cbce2853c7fd74d04d21c4924eea56d334dd0f3fb1ee6"
     },
     "skills/explore/SKILL.md": {
       "path": ".agents/skills/explore/SKILL.md",
@@ -550,7 +550,7 @@
     "skills/review/SKILL.md": {
       "path": ".agents/skills/review/SKILL.md",
       "tool": "all",
-      "sha256": "06ae2977731c9c06fc7cb9c2cb485708b569fb115cbc15066104a52179b1d95a"
+      "sha256": "6232e879a4a002c6bb12269af49062c534a4e1686bf5773663c10ceaf613f986"
     },
     "skills/security-audit/SKILL.md": {
       "path": ".agents/skills/security-audit/SKILL.md",
