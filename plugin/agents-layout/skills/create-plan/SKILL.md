@@ -55,7 +55,7 @@ If `.claude/toolkit/plan-gate.md` exists, read it in full now and apply it here;
   - 🟥 To Do
 - Include dynamic tracking of overall progress percentage (at top)
 - Write the exploration's Models answer (best, fit or cheap; fit when it gave none) as the `**Models:**` line under the progress line: while the plan is unfinished, `session-init.js` reads it to pick each helper's model
-- Write the exploration summary's path as the `**Exploration summary:**` line under the `**Models:**` line: the plan critic reads it, and `/execute` runs that summary's goal check when the build ends (M14), so the goal is named there and never copied into the plan
+- Write the exploration summary's path as the `**Exploration summary:**` line under the `**Models:**` line: the plan critic reads it, and `/execute` runs that summary's goal check when the build ends (M14), so the goal is named there and never copied into the plan; with no exploration summary (the user skipped `/explore`), leave the line out, because the hand-off checks refuse a line naming a file they cannot read
 - Open the plan with an `## In plain words` block right under the header lines, in place of a TLDR: the exploration summary's block, carried over and updated to the plan, with its five labels (**The problem:**, **The goal and how we will know:**, **The cost:**, **What is left out:**, **What changes for you:**) in everyday words someone who never saw the work can follow. The cost names money and time, or says nothing is spent. The block goes below the `**Exploration summary:**` line; the header lines stay above it
 - Add no scope or complexity beyond the details the conversation settled
 - Steps should be modular, elegant, minimal, and integrate seamlessly within the existing codebase

@@ -10,6 +10,8 @@ description: "Copy clarity and reader orientation review - checks whether conten
 
 **Important:** This skill reviews whether content orients a fresh reader. It does not review usability, accessibility, or interaction design - use `/review-ux` for those.
 
+**A goal sentence.** When the arguments carry a goal sentence (the reader goal check at the end of a build, M14), also judge whether the page gets that goal across to a fresh reader, and report a gap as a finding like any other; on the fan-out path, pass the sentence to each finder in its Run notes.
+
 ## Critical Rules
 
 <rules>

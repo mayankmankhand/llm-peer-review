@@ -305,7 +305,7 @@
     "skills/create-plan/SKILL.md": {
       "path": ".agents/skills/create-plan/SKILL.md",
       "tool": "all",
-      "sha256": "05e3e4c890808b5b8b690d4654468a17b2ae8a189108770fbdbefd4c3e0ae9b3"
+      "sha256": "f3d69c5405dc26129a219d3706594efadf4762d198eb66565943237e2b30aadb"
     },
     "skills/design-rules/SKILL.md": {
       "path": ".agents/skills/design-rules/SKILL.md",
@@ -470,7 +470,7 @@
     "skills/review-copy/SKILL.md": {
       "path": ".agents/skills/review-copy/SKILL.md",
       "tool": "all",
-      "sha256": "f2b0aca8677a1c8151d40db940a6c08a92b6f5a64c8b932b04b149e9ac9bbc0e"
+      "sha256": "f084f2bd93db0da93baa7fcb0a8908593407cf4f78a3b9d1f7a55db4987400e4"
     },
     "skills/review-deps-criteria/SKILL.md": {
       "path": ".agents/skills/review-deps-criteria/SKILL.md",
@@ -710,7 +710,7 @@
     "tk/scripts/session-init.js": {
       "path": ".agents/tk/scripts/session-init.js",
       "tool": "all",
-      "sha256": "ba4892aabdd03ce81aebc92d27ad6fb348af0838ef8a552dd5f44c855d6cfe6c"
+      "sha256": "ebab607c2b63a4e4abeb6e2a629343a34628cb420de2c91cf125d59adba24938"
     },
     "tk/scripts/write-guard.js": {
       "path": ".agents/tk/scripts/write-guard.js",
@@ -805,7 +805,7 @@
     "tk/skills/shared/hitl-stages.md": {
       "path": ".agents/tk/skills/shared/hitl-stages.md",
       "tool": "all",
-      "sha256": "bc032150d50334b7116b5b3ecb239cfe5cfe8b836a8b1c56faf0aff62d05b523"
+      "sha256": "c461e38d7a56eddb701a82ab8ad84181aa8f3e3418c974df131db992700b5106"
     },
     "tk/skills/shared/host-cli.md": {
       "path": ".agents/tk/skills/shared/host-cli.md",

@@ -1710,9 +1710,13 @@ section('272. --chain <stage>: the countable part of M14', function () {
   // `reaches` is that section's body: left out, the three labelled items in
   // the form /explore writes (`- **Label:** ...`); null leaves the section out.
   const REACHES = '- **Other installs:** none - one copy\n- **Other sessions and unreleased work:** none - no other worktree\n- **What the user gets back:** the gate names the item\n';
+  const PLAN_EXIT = '## The request, in the owner\'s words\n\n- "trim the rule"\n\n## Goal and check\n\n**Goal:** the rule reads trimmed\n**Check:** none - a test summary\n\n';
+  // Since the owner's B (review of 333) a summary carries its exit, so these
+  // carry the plan exit's parts (the exit line, the owner's words, a goal with a
+  // none check) and test only the conditions they were written for.
   const summary = function (mode, dial, directions, open, reaches) {
     const reach = reaches === null ? '' : '## Reaches\n\n' + (reaches === undefined ? REACHES : reaches) + '\n';
-    return '# Exploration summary\n\n**Mode:** ' + mode + '\n**Scope dial:** ' + dial + '\n**Models:** best\n\n## Direction\n\n' +
+    return '# Exploration summary\n\n**Mode:** ' + mode + '\n**Scope dial:** ' + dial + '\n**Models:** best\n**Next step:** plan\n\n' + PLAN_EXIT + '## Direction\n\n' +
       directions.map(function (d) { return '- ' + d + '\n'; }).join('') + '\n## Decisions\n\n- one\n\n## Design direction\n\n- none\n\n' + reach + '## Open questions\n\n' +
       open.map(function (q) { return '- ' + q + '\n'; }).join('');
   };
@@ -1884,8 +1888,8 @@ section('333 and 328: the exits, the goal check and the owner\'s words', functio
   check('333: stop and issue pass with questions still open',
     stop.status === 0 && stop.json.pass === true && dig(stop.json, 'handoff.next') === 'stop' && issue.json.pass === true && dig(issue.json, 'handoff.next') === 'issue',
     JSON.stringify([stop.json, issue.json]));
-  // An older summary, with none of the three new parts, is read as plan with no
-  // goal under today's conditions; an unknown exit word fails next-step.
+  // An older summary, with none of the three new parts, and an unknown exit
+  // word both fail next-step.
   const OLD = '# Exploration summary\n\n**Mode:** scoping\n**Scope dial:** not offered\n**Models:** fit\n\n## Direction\n\n- Trim\n\n## Decisions\n\n- one\n\n## Design direction\n\n- none\n\n## Reaches\n\n' + REACH + '\n## Open questions\n\n';
   write(repo, 'reports/explore/old1.md', OLD + '- none\n');
   write(repo, 'reports/explore/old2.md', OLD + '- Which folder?\n');
@@ -1893,10 +1897,16 @@ section('333 and 328: the exits, the goal check and the owner\'s words', functio
   const old1 = explore('reports/explore/old1.md');
   const old2 = explore('reports/explore/old2.md');
   const unknown = explore('reports/explore/g6.md');
-  check('333: a summary with none of the new parts hands off as plan',
-    old1.json.pass === true && dig(old1.json, 'handoff.next') === 'plan' && notes(old1).some(function (n) { return /before the exits/.test(n); }) &&
-    old2.json.pass === false && conditions(old2) === 'open-questions' && unknown.json.pass === false && has(unknown, 'next-step', /ship it/),
-    JSON.stringify([old1.json, old2.json.failed, unknown.json.failed]));
+  // Review of 333 (the owner's B, 2026-12-16): a summary with none of the three
+  // new parts no longer passes as plan, so a session that skipped the exits
+  // cannot move on; the exit line, once written, decides as for any summary.
+  write(repo, 'reports/explore/old3.md', OLD.replace('**Models:** fit\n', '**Models:** fit\n**Next step:** stop\n') + '- Which folder?\n');
+  const old3 = explore('reports/explore/old3.md');
+  check('333: a summary with none of the new parts is refused until its exit line is written',
+    old1.status === 0 && old1.json.pass === false && conditions(old1) === 'next-step' && has(old1, 'next-step', /stop, issue, build or plan/) &&
+    old2.json.pass === false && conditions(old2) === 'next-step' && unknown.json.pass === false && has(unknown, 'next-step', /ship it/) &&
+    old3.json.pass === true && dig(old3.json, 'handoff.next') === 'stop',
+    JSON.stringify([old1.json, old2.json.failed, unknown.json.failed, old3.json]));
   // Build and plan need the owner's words: a missing or empty section fails.
   const NONE_GOAL = '**Goal:** the page reads right\n**Check:** none - nothing can check a page of prose here\n';
   write(repo, 'reports/explore/g7.md', goalSummary({ next: 'build', goal: NONE_GOAL, request: null }));
@@ -2287,7 +2297,9 @@ section('812. the stage checks read every shape', function () {
   // Explore summaries.
   const reaches = '- **Other installs:** none - one copy\n- **Other sessions and unreleased work:** none - nothing else runs\n- **What the user gets back:** the gate names the item\n';
   const summary = function (name, dial, direction, open, reach) {
-    write(repo, 'reports/explore/' + name + '.md', '# Exploration summary\n\n**Mode:** vision\n**Scope dial:** ' + dial + '\n**Models:** fit\n\n## Direction\n\n' + direction +
+    // The plan exit's parts, as every summary carries its exit (the owner's B, review of 333).
+    write(repo, 'reports/explore/' + name + '.md', '# Exploration summary\n\n**Mode:** vision\n**Scope dial:** ' + dial + '\n**Models:** fit\n**Next step:** plan\n\n' +
+      '## The request, in the owner\'s words\n\n- "trim the rule"\n\n## Goal and check\n\n**Goal:** the rule reads trimmed\n**Check:** none - a test summary\n\n## Direction\n\n' + direction +
       '\n## Decisions\n\n- one\n\n## Design direction\n\n- none\n\n## Reaches\n\n' + (reach || reaches) + '\n## Open questions\n\n' + open);
     return runScript(['--chain', 'explore', '--summary', 'reports/explore/' + name + '.md'], repo);
   };

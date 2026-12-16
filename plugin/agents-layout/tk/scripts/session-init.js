@@ -2126,8 +2126,7 @@ function chainExplore(opts) {
     .filter((l) => l !== "" && !/^<!--.*-->$/.test(l) && !/^none\.?$/i.test(l));
   const failed = [];
   const notes = [];
-  // The conditions a summary meets before a plan: the plan and build exits, and
-  // every summary written before the exits existed.
+  // The conditions a summary meets before a plan: the plan and build exits.
   const planConditions = () => {
     if (questions.length) failed.push({ condition: "open-questions", detail: questions.length + " open question" + (questions.length === 1 ? "" : "s") + ": " + questions[0] });
     const reach = reachItems(reachBody);
@@ -2145,17 +2144,13 @@ function chainExplore(opts) {
   };
   if (!models) notes.push("no **Models:** line; /create-plan writes fit");
   const handoff = { summary: opts.summary, mode: mode.toLowerCase(), dial, models: models ? models.toLowerCase() : null };
-  // Issues 333, 328 and 218. A summary with none of the three newer parts was
-  // written before the exits and hands off as plan with no goal; one with any of
-  // them must carry everything its exit needs, so a half-written one is refused.
+  // Issues 333, 328 and 218. Every summary carries the owner's exit and what that
+  // exit needs, however old: one with no **Next step:** line is refused, so a
+  // session that skipped the exits cannot move on (the owner's B, 2026-12-16;
+  // a summary with none of the newer parts used to pass as plan with no goal).
   const next = nextStep(text);
   const goal = readGoal(text);
   const requestBody = sectionBody(text, REQUEST_HEADING);
-  if (!next.present && goal === null && requestBody === null) {
-    planConditions();
-    notes.push("written before the exits (no **Next step:** line, no ## Goal and check, no owner's words), so it is read as plan with no goal");
-    return chainVerdict("explore", failed, Object.assign(handoff, { next: "plan" }), notes);
-  }
   if (!next.word) {
     failed.push({ condition: "next-step", detail: (next.present ? "the **Next step:** line reads \"" + next.raw.slice(0, 40) + "\", which is not an exit" : "there is no **Next step:** line")
       + "; show the exits line (stop, issue, build or plan), wait for the owner's word, and write it as the **Next step:** line" });
