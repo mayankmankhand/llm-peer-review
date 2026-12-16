@@ -6,7 +6,7 @@ config:
 ---
 flowchart TB
   accTitle: Inside /tk:explore
-  accDescr: You type explore. It reads your request back in one line, reads the issue, earlier plans, the code and the lessons, then asks two setup questions, scoping or vision and which models. Questions come in rounds of 3 or 4, over 2 or 3 rounds, the goal and its check first; vision mode adds a scope dial, and UI work adds a design step with three seeded directions to pick from. It builds the codebase map when it is missing and offers a refresh when it is 10 or more commits old. The closing summary ends at four exits, stop, issue, build or plan, and waits for your word. Build makes the change, runs the goal check and saves a checkpoint; plan hands off to create-plan. Build or plan with a question still open waits until you answer, or say plan it anyway.
+  accDescr: You type explore. It reads your request back in one line, reads the issue, earlier plans, the code and the lessons, then asks two setup questions, scoping or vision and which models. Questions come in rounds of 3 or 4, over 2 or 3 rounds, the goal and its check first; vision mode adds a scope dial, and UI work adds a design step with three seeded directions to pick from. It builds the codebase map when it is missing and offers a refresh when it is 10 or more commits old. The closing summary ends at four exits, stop, issue, build or plan, and waits for your word. Build makes the change, runs the goal check and saves a checkpoint; plan hands off to create-plan. Build or plan with a question still open waits until you answer; on plan you can also say plan it anyway.
 
   %% Facts from .claude/commands/explore.md (the read-back, reads first, the
   %% two questions, rounds, the goal first, scope dial, design step, index,
@@ -19,7 +19,7 @@ flowchart TB
   R --- I("/tk:index<br/>built when missing, offered when stale")
   X --- BL("build: the work,<br/>the goal check, a checkpoint")
   X -.- S("stop: keep the summary<br/>issue: file it")
-  X -.- Y("Build or plan with a question open:<br/>you answer, or say plan it anyway")
+  X -.- Y("Build or plan with a question open:<br/>you answer, or on plan say plan it anyway")
 
   classDef stn fill:{{bg}},stroke:{{text}},stroke-width:3px,color:{{text}}
   classDef judge fill:{{accent-soft}},stroke:{{accent}},stroke-width:2px,color:{{text}}

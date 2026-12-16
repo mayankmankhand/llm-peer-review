@@ -1960,6 +1960,15 @@ section('333 and 328: the exits, the goal check and the owner\'s words', functio
   check('333: an accepted unmet goal still stops the hand-off',
     accepted.json.pass === false && has(accepted, 'goal-check', /accepted unmet/) && has(accepted, 'goal-check', /change the goal/),
     JSON.stringify(accepted.json.failed));
+  // Review of 333: the last Goal check line decides, so a met line that a later
+  // not met line takes back no longer passes, and a met line after a not met one does.
+  write(repo, 'plans/PLAN-goal-11.md', plan('reports/explore/o1.md', '- Goal check: met - "yes"\n- Goal check: not met - the owner took it back: the heading is wrong\n'));
+  write(repo, 'plans/PLAN-goal-12.md', plan('reports/explore/o1.md', '- Goal check: not met - the heading is wrong\n- Goal check: met - "yes, now it reads right"\n'));
+  const takenBack = executeOn('plans/PLAN-goal-11.md');
+  const metLater = executeOn('plans/PLAN-goal-12.md');
+  check('333 review: the last Goal check line decides a reader or owner goal',
+    takenBack.json.pass === false && has(takenBack, 'goal-check', /last/) && metLater.json.pass === true,
+    JSON.stringify([takenBack.json.failed, metLater.json]));
 
   // The review's hand-off to the write-up, given the plan: a command check that
   // no longer reads proved after the review's fixes holds it.

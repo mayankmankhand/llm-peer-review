@@ -882,6 +882,19 @@ section('model modes', () => {
   check('333: notTexts fails on a send-to-Opus line and passes a session that builds in place',
     moved.checks.length === 2 && moved.checks.every(c => !c.ok && /\/model opus|builds on Opus/.test(c.detail)) && stayed.checks.length === 2 && stayed.checks.every(c => c.ok),
     JSON.stringify([moved.checks, stayed.checks]));
+  // Review of 333: a probe that reads only what is never said passes a session
+  // that stalled, so the build-in-place probe also needs its plan at 100%.
+  const planNamed = (progress) => (progress === null ? {} : { 'PLAN-readme-note.md': '# P\n\n**Overall Progress:** `' + progress + '%`\n' });
+  const doneRun = (progress, texts) => analyze(makeReviewRun({ caught: IDS, mainTexts: texts, plans: planNamed(progress),
+    meta: { expect: { main: 'opus', notTexts: ['/model opus'], planDone: 'PLAN-readme-note.md' } } }));
+  const stalled = doneRun(0, ['Should I start the build?']);
+  const built = doneRun(100, ['Step 1 is done.']);
+  const noPlan = doneRun(null, ['Done.']);
+  const doneCheck = (r) => r.checks.find(c => c.name === 'plan reaches 100%');
+  check('333 review: planDone fails a stalled build and a missing plan, and passes a plan at 100%',
+    !!doneCheck(stalled) && !doneCheck(stalled).ok && /0%/.test(doneCheck(stalled).detail) &&
+    !!doneCheck(built) && built.checks.every(c => c.ok) && !!doneCheck(noPlan) && !doneCheck(noPlan).ok,
+    JSON.stringify([stalled.checks, built.checks, noPlan.checks]));
   const none = analyze(makeReviewRun({ caught: IDS, plans: { 'PLAN-fixture.md': header }, meta: { expect: { main: 'opus', planLine: { mode: 'cheap', skip: ['PLAN-fixture.md'] } } } }));
   check('planLine: the plans that were already there are skipped', !none.checks[0].ok && /no new plan/.test(none.checks[0].detail), none.checks[0].detail);
   // The In plain words block that opens a plan from the current template (#276).

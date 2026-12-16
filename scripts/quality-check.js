@@ -139,8 +139,9 @@
 //        review-code-mode   /tk:review-code [mode:<m>] on four changed files: its
 //                           fan-out finders answer on the mode's model
 //        execute-mismatch   /tk:execute on a Sonnet session of a one-step plan whose
-//                           Models line is fit: it builds in place and never
-//                           sends the session to Opus (issue 333)
+//                           Models line is fit: it builds in place, its plan
+//                           reaches 100%, and it never sends the session to
+//                           Opus (issue 333)
 //        create-plan-cheap  /tk:create-plan on a Sonnet session from a fixed summary naming cheap: the
 //                           plan carries **Models:** cheap, opens with the In plain
 //                           words block, and the close says "go" builds here, with
@@ -398,8 +399,8 @@ const PLAIN_LABELS = ['The problem', 'The goal and how we will know', 'The cost'
 
 // The checks a run's expect asks for beyond validity, each { name, ok, detail }:
 // the mode line (modeLine), text the session must write somewhere (texts),
-// must never write (notTexts) or must write in its final answer (lastText), and the Models line in the header of a plan it
-// wrote (planLine: { mode, skip: plans that were there before }).
+// must never write (notTexts) or must write in its final answer (lastText), the Models line in the header of a plan it
+// wrote (planLine: { mode, skip: plans that were there before }), and a named plan at 100% (planDone).
 function expectChecks(expect, main, run) {
   const checks = [];
   if (expect.modeLine) {
@@ -455,6 +456,14 @@ function expectChecks(expect, main, run) {
     const hit = named.find(p => p.missing.length === 0);
     checks.push({ name: 'plan In plain words block', ok: !!hit,
       detail: hit ? hit.name + ': the heading and its five labels' : fresh.length === 0 ? 'no new plan was written' : named.map(p => p.name + ' lacks ' + p.missing.join(', ')).join('; ') });
+  }
+  // The plan the session was asked to build reaches 100% (review of issue 333):
+  // a probe that reads only what is never said would pass a session that stalled.
+  if (expect.planDone) {
+    const text = (run.plans || {})[expect.planDone];
+    const m = text ? /^\*\*Overall Progress:\*\*\s*`?(\d+)%/m.exec(text) : null;
+    checks.push({ name: 'plan reaches 100%', ok: !!m && m[1] === '100',
+      detail: !text ? 'no plan named ' + expect.planDone + ' was copied' : m ? expect.planDone + ' reads ' + m[1] + '%' : expect.planDone + ' has no Overall Progress line' });
   }
   return checks;
 }
@@ -3372,6 +3381,7 @@ async function commandRun(o) {
       meta.commits = buildReviewProject(project, null, fx);
       addMismatchPlan(project);
       meta.expect.notTexts = ['builds on\\W{0,4}Opus', '/model opus'];
+      meta.expect.planDone = 'PLAN-readme-note.md';
       meta.prompt = '/tk:execute no chaining';
     } else if (o.probe === 'create-plan-cheap') {
       // /tk:create-plan from a summary naming cheap: the plan's Models line and

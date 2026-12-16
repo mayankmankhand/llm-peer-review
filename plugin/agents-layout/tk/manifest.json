@@ -710,7 +710,7 @@
     "tk/scripts/session-init.js": {
       "path": ".agents/tk/scripts/session-init.js",
       "tool": "all",
-      "sha256": "3ecdb338801d50336299a2c767e30c8c7143b93ed5024defbac63651360e6985"
+      "sha256": "ba4892aabdd03ce81aebc92d27ad6fb348af0838ef8a552dd5f44c855d6cfe6c"
     },
     "tk/scripts/write-guard.js": {
       "path": ".agents/tk/scripts/write-guard.js",

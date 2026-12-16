@@ -2080,12 +2080,16 @@ function planGoal(planText, root, commandOnly) {
   // A reader or an owner check is met by its result line in the plan: the
   // runner cannot run either, and the session that built the work types the
   // line (a stated limit, M14). An accept in the owner's words never passes.
+  // The result lines are written in order (not met, then met or an accept), so
+  // the last one decides: a met line a later line takes back no longer counts.
   const lines = planText.split(/\r?\n/).filter((l) => /^\s*-\s+Goal check:/i.test(l));
-  const met = lines.find((l) => /^\s*-\s+Goal check:\s*met\b/i.test(l));
-  const accepted = lines.some((l) => /accepted unmet by the owner/i.test(l));
+  const last = lines.length ? lines[lines.length - 1] : null;
+  const met = last !== null && /^\s*-\s+Goal check:\s*met\b/i.test(last) ? last : null;
   if (!met) {
-    return { summary: rel, kind: goal.kind, ok: false,
-      why: accepted ? "the plan records the goal as accepted unmet by the owner, which never passes on its own" : "the plan has no `- Goal check: met` line for its " + goal.kind + " check" };
+    let why = "the plan has no `- Goal check: met` line for its " + goal.kind + " check";
+    if (last !== null && /accepted unmet by the owner/i.test(last)) why = "the plan records the goal as accepted unmet by the owner, which never passes on its own";
+    else if (last !== null) why = "the plan's last `- Goal check:` line does not read met: " + last.trim().slice(0, 80);
+    return { summary: rel, kind: goal.kind, ok: false, why };
   }
   if (goal.kind === "reader") {
     const r = met.match(/\breport:\s*`?([^`\s]+)`?/i);
