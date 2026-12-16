@@ -668,3 +668,8 @@
 ## Issue 329, its last line (programs found by their full path)
 
 - **A walk up the folders to find the project stops before the home folder and a drive root: neither is a project.**
+
+## Issues 333, 328 and 218 (goal first, the exits)
+
+- **Before asking the owner to approve drafted wording, run every suite that reads those files over the drafts.**
+- **Record a verify call's verifier replies before opening the next verify call; the log refuses a reply to an older call.**

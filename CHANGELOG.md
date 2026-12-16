@@ -2,6 +2,33 @@
 
 <!-- The "What's new since v4.3.3" rollup lives at the BOTTOM of this file. When cutting a release, add the new "## vX.Y.Z" section right below this comment and extend that rollup paragraph with one sentence for the new version. -->
 
+## Unreleased
+
+**Exploration now agrees the goal first and stops at four exits (issues #333, #328 and #218).** Every request starts with one line reading it back. `/tk:explore` asks what you will see at the end and how that is checked, then always stops and asks which way to go: stop, issue, build or plan. Build makes the change in the same session, runs the goal check and saves one checkpoint, with no plan, review or write-up. On the plan route `/tk:execute` ends on the same goal check, and a goal still unmet after two more rounds waits for your word. No model mode sends a session at or below Opus to another model.
+
+### Added
+
+- **The read-back.** Before the first question or action on a request, Claude says in one line what it will do, what is in and what is out, where it will look and where it stops, and counts back a list you gave. It asks only when two readings would lead to different work. The always-on rules carry it too, for requests outside a command.
+- **Four exits at the end of exploration.** `/tk:explore` writes its summary, shows stop, issue, build or plan with its guess, and waits for your word in plain text; it never moves on to the plan by itself. The guess leans to plan when the change touches sign-in, secrets, packages or anything sent outside. Each summary keeps your exit on its `**Next step:**` line, so one command counts how often each exit is taken.
+- **Build it now.** On "build", the change is made in the exploring session, the goal check runs, and one checkpoint is saved. Actions that always ask still ask.
+- **The goal and its check come first.** Exploration asks for the goal and how it will be checked: a command (run once before any work, and it must fail), a reader (the copy review on a file, given the goal sentence), you as the owner, or none with a reason.
+- **Your own words in the summary.** Each request and answer that set the scope is quoted as you typed or dictated it, and the plan critic reads them beside the plan.
+- **The goal check ends the work,** after build and at the end of `/tk:execute`. A failed check goes round again at most two more times; then you keep fixing, change the goal, or accept it unmet in your own words, and an unmet goal never moves on by itself. After `/tk:review`, a command check runs once more when the review's fixes changed a file.
+
+### Changed
+
+- **A model mode never sends a session at or below Opus to another model.** Fit and cheap move the build to a fresh Opus session only from a session above Opus; on Opus or below, "go" builds where you are.
+- **A stale codebase map is offered, not rebuilt.** Exploration and the plan stage say how far behind it is and refresh it on your yes.
+- **Plans name their exploration summary** on an `**Exploration summary:**` line, which the plan critic and the build's goal check read. A plan made without an exploration leaves the line out.
+- **The copy review judges a goal sentence it is given,** and a reader goal is not met while that review leaves an open item for a later run.
+- **The copy for Codex, Antigravity and Gemini CLI stops at the exits too,** and its rules block reads the request back.
+
+### Upgrade steps
+
+1. Update the plugin, then run `/tk:upgrade` in each project.
+2. If your project added a rule of its own that asks "full cycle, or just do it?" when exploration ends, remove it: exploration now asks that itself.
+3. An exploration summary written by an older version is refused until it carries an exit line. Finish it the current way: answer the exits, and on build or plan add the goal and your own words. A plan written by an older version still hands off, with no goal check.
+
 ## v8.1.4 - The Leftovers, Settled (2026-12-15)
 
 **This release closes issue #330 and settles all 24 lines of issue #329.** A practice run is no longer voided when the folder guard stops a move into a subfolder, so three earlier runs that caught all nine planted bugs now count. The helper scripts find git, gh, glab and bash by their full path, so on Windows a program planted in your project can no longer run in their place. The rest is a set of smaller fixes from the v8.1.0 audit: the codebase map, the page opener, the browser driver, setup and the upgrade, the write-guard, and the copy for Codex, Antigravity and Gemini CLI.
