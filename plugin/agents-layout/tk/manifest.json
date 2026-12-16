@@ -800,12 +800,12 @@
     "tk/skills/shared/hitl-loop.md": {
       "path": ".agents/tk/skills/shared/hitl-loop.md",
       "tool": "all",
-      "sha256": "ffadff6124abb2d11292fada156285a9b2a311b50e4e5184366a7b970487c241"
+      "sha256": "b9cb28d7fade7f15eb851978815c3b0c6de21ee7f70f799d13f0bf895e481460"
     },
     "tk/skills/shared/hitl-stages.md": {
       "path": ".agents/tk/skills/shared/hitl-stages.md",
       "tool": "all",
-      "sha256": "27520087a9ef2b84199017f4a525ff92ff9bb70f1ccee36e222904a7f67baa40"
+      "sha256": "bc032150d50334b7116b5b3ecb239cfe5cfe8b836a8b1c56faf0aff62d05b523"
     },
     "tk/skills/shared/host-cli.md": {
       "path": ".agents/tk/skills/shared/host-cli.md",

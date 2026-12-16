@@ -2,16 +2,19 @@
 
 Shared reference for every command in the toolkit loop, in two files: this one (the overview and M1 to M8) and its continuation `.claude/skills/shared/hitl-stages.md` (M9 to M17). Both are inlined via `` !`cat` ``, one paste each, or read directly by orchestrators that dispatch subagents. This file is operational rules only; the rationale and evidence behind every rule live in [HITL-MAP.md](https://github.com/mayankmankhand/llm-peer-review/blob/main/docs/HITL-MAP.md) in the toolkit repo, which this file cites by rule ID (M1 to M17).
 
-The loop runs automatically by default. A human is brought in only where a human changes the outcome. Stages also hand off to each other automatically (M14): the human types `/explore` and approves the plan. Two per-run opt-outs, deliberately separate: saying **"report only"** restores report-first behavior for that run (M10), and saying **"no chaining"** runs one stage and stops (M14).
+The loop runs automatically by default. A human is brought in only where a human changes the outcome. Stages also hand off to each other automatically (M14), with two stops: the human types `/explore` and picks one of its exits, and on the plan exit approves the plan. Two per-run opt-outs, deliberately separate: saying **"report only"** restores report-first behavior for that run (M10), and saying **"no chaining"** runs one stage and stops (M14).
 
 ## The loop at a glance
 
 ```
-Human:    /explore
-Machine:  /create-plan (chains once the conversation converges, M14)
-Human:    approve the plan                       <- the cycle's one gate
+Human:    /explore -> read-back, then the goal and its check first (M14)
+Human:    pick an exit: stop, issue, build or plan   <- the first stop
+Machine:  build: the work -> the goal check -> checkpoint commit (M14)
+Machine:  plan: /create-plan (M14)
+Human:    approve the plan                       <- the second stop
 Machine:  /execute -> per step: its check fails first, then passes (M17)
                    -> checkpoint commit per green unit (M4)
+                   -> the goal check at the end (M14)
           /review: specialists -> dedup -> audit (M2) -> kills to log
                    -> report survivors -> auto-fix -> re-verify (M3, M6)
                       green -> digest with receipts (M8)
