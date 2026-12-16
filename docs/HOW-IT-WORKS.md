@@ -10,12 +10,12 @@ The commands carry the `tk:` prefix on the plugin. On the copy-install for other
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/diagrams/overview-dark.svg">
-  <img src="images/diagrams/overview-light.svg" alt="The toolkit as one line from top to bottom: gate in, explore, create-plan with a critic loop of up to 2 rounds, you approve, execute with a check loop on every step, review with an audit and fix loop of up to 2 tries, document, then merge when you start it; gate out, the check before every push, sits under both document and merge; a dotted branch leads to the GPT or Gemini debate." width="582">
+  <img src="images/diagrams/overview-light.svg" alt="The toolkit as one line from top to bottom: gate in, explore, your exit (stop, issue, build or plan, where build makes the change, runs the goal check and saves a checkpoint), create-plan with a critic loop of up to 2 rounds, you approve, execute with a check loop on every step and the goal check at the end, review with an audit and fix loop of up to 2 tries, document, then merge when you start it; gate out, the check before every push, sits under both document and merge; a dotted branch leads to the GPT or Gemini debate." width="765">
 </picture>
 
 1. **Gate in.** When Claude Code opens, a hook checks the plugin and your project are on the same version.
-2. **You start the line** with `/tk:explore` and approve the plan `/tk:create-plan` writes. That approval is the one stop that waits for you.
-3. **The rest runs on its own:** `/tk:execute` builds it, `/tk:review` audits and fixes it, `/tk:document` writes it up. Each amber stop is a loop with a hard limit, so nothing goes round forever.
+2. **You start the line** with `/tk:explore`. It reads your request back, agrees the goal and its check with you, and stops at four exits for your word: stop, issue, build or plan. Build makes the change, runs the goal check and saves a checkpoint, with no plan, review or write-up. On plan you approve the plan `/tk:create-plan` writes: that is the second stop.
+3. **The rest runs on its own:** `/tk:execute` builds it and ends on the goal check, `/tk:review` audits and fixes it, `/tk:document` writes it up. Each amber stop is a loop with a hard limit, so nothing goes round forever.
 4. **Dotted lines are yours to start:** `/tk:merge` lands work from a parallel worktree, and `/tk:ask-gpt` or `/tk:ask-gemini` starts a debate with another model.
 5. **Gate out.** Before any push Claude makes, a check looks for secrets and other things that must not leave your machine.
 
@@ -27,13 +27,16 @@ Two phrases change a run: "report only" stops the editing, "no chaining" stops t
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/diagrams/explore-dark.svg">
-  <img src="images/diagrams/explore-light.svg" alt="Inside explore: you type it; it reads the issue, plans, code and lessons first, and runs index when the map is missing or stale; it asks scoping or vision and which models; questions come in rounds of 3 to 4, over 2 to 3 rounds, with a design step for UI work; a closing summary chains into create-plan only when no question is open, otherwise you answer or say plan it anyway." width="832">
+  <img src="images/diagrams/explore-light.svg" alt="Inside explore: you type it; it reads your request back, then the issue, plans, code and lessons, builds the map when it is missing and offers a refresh when it is stale; it asks scoping or vision and which models; questions come in rounds of 3 to 4, over 2 to 3 rounds, the goal and its check first, with a design step for UI work; the closing summary ends at four exits, stop, issue, build or plan; build makes the change, runs the goal check and saves a checkpoint, plan hands off to create-plan, and build or plan with a question still open waits until you answer or say plan it anyway." width="1098">
 </picture>
 
 - **It reads before it asks:** the issue, earlier plans, the code the change touches and your lessons file, so it never asks what the repo already answers.
 - **Two quick choices first:** scoping (narrow a concrete idea) or vision (think bigger), and which models to use: best, fit or cheap.
 - **Then questions, in rounds:** three or four at a time, over two or three rounds. In vision mode a scope dial lets you expand, hold or reduce. Work with a screen gets a design step: three directions drawn for you to pick from.
-- **It hands off only when nothing is left open.** With an open question, or a Reaches item left blank or answered with a bare "none" (who and what else the change reaches: other installs of the code, other sessions and unreleased work in the same repo, and what you get back when a step ends and when something is found wrong), it stops and says what it needs, or you say "plan it anyway".
+- **It reads your request back first:** one line saying what it will do, what is in and out, where it will look and where it will stop. It asks only when two readings would lead to different work.
+- **The goal and its check come first:** what you will see at the end, and how that is checked: a command, a fresh reader (the copy review), you, or none with the reason. A command check runs once before any work and must fail then.
+- **It always stops at four exits:** stop, issue, build or plan, with its guess, and waits for your word. Build or plan with an open question, or a Reaches item left blank or answered with a bare "none" (who and what else the change reaches: other installs of the code, other sessions and unreleased work in the same repo, and what you get back when a step ends and when something is found wrong), waits until you answer, or you say "plan it anyway". Stop and issue go through as they are.
+- **The goal check ends the work:** after build, or at the end of `/tk:execute`. A failed check gets two more rounds; then you keep fixing, change the goal, or accept it unmet in your own words.
 
 ### `/tk:create-plan`: a plan with a check on every step
 
@@ -128,13 +131,13 @@ Two more hooks are not gates. They watch the folder Claude works in and the comm
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/diagrams/side-trips-dark.svg">
-  <img src="images/diagrams/side-trips-light.svg" alt="Side trips off the main line: worktree before explore makes a parallel folder and branch that lands later with merge; index writes the codebase map on its own when it is old; the GPT or Gemini debate from a plan or a review runs up to 3 rounds and ends in a verdict of agreed and disagreed points and ranked actions, which go through the same audit as review; peer review sorts pasted findings into real, opinion or dismissed." width="1128">
+  <img src="images/diagrams/side-trips-light.svg" alt="Side trips off the main line: worktree before explore makes a parallel folder and branch that lands later with merge; index writes the codebase map, offered when it is old; the GPT or Gemini debate from a plan or a review runs up to 3 rounds and ends in a verdict of agreed and disagreed points and ranked actions, which go through the same audit as review; peer review sorts pasted findings into real, opinion or dismissed." width="1103">
 </picture>
 
 - **`/tk:ask-gpt` and `/tk:ask-gemini`** argue a plan or a change with another model for up to three rounds and end with a verdict: what they agreed on, what they did not, and ranked actions. The actions go through the same audit as review findings before anything changes.
 - **`/tk:peer-review`** takes findings you paste from any other model and sorts each into real, opinion or dismissed, checked against the code.
 - **`/tk:worktree`** opens a parallel folder and branch so two pieces of work never collide; that work lands later with `/tk:merge`.
-- **`/tk:index`** writes `CODEBASE_MAP.md`, the map every stop reads first. It runs on its own when the map is missing or ten or more commits old.
+- **`/tk:index`** writes `CODEBASE_MAP.md`, the map every stop reads first. It runs on its own when the map is missing; when the map is ten or more commits old, `/tk:explore` and `/tk:create-plan` offer it and wait for your word.
 
 ## Where files live
 

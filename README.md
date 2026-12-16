@@ -20,12 +20,12 @@ AI coding agents build the thing in minutes. Nobody questions the plan first, so
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/diagrams/overview-dark.svg">
-  <img src="docs/images/diagrams/overview-light.svg" alt="The toolkit as one line from top to bottom: gate in, explore, create-plan with a critic loop of up to 2 rounds, you approve, execute with a check loop on every step, review with an audit and fix loop of up to 2 tries, document, then merge when you start it; gate out, the check before every push, sits under both document and merge; a dotted branch from the plan leads to the GPT or Gemini debate." width="440">
+  <img src="docs/images/diagrams/overview-light.svg" alt="The toolkit as one line: gate in, explore, your exit (stop, issue, build or plan), create-plan with a critic loop, you approve, execute with a check loop and the goal check, review with an audit and fix loop, document, then merge when you start it; gate out, the check before every push, sits under document and merge; a dotted branch leads to the GPT or Gemini debate." width="578">
 </picture>
 
-In words: a check runs when Claude Code opens, you type `/tk:explore`, `/tk:create-plan` writes the plan, you approve it, then `/tk:execute`, `/tk:review` and `/tk:document` run in turn. From a worktree (a parallel copy of your project), `/tk:document` opens a pull request (or saves its text, if your branches land on your machine), and you land it with `/tk:merge`, which checks that no work was lost. Before any push Claude makes, a second check looks for secrets. Every stop, up close: [How it works](docs/HOW-IT-WORKS.md).
+In words: a check runs when Claude Code opens, you type `/tk:explore` and pick an exit, on plan `/tk:create-plan` writes the plan, you approve it, then `/tk:execute`, `/tk:review` and `/tk:document` run in turn. From a worktree (a parallel copy of your project), `/tk:document` opens a pull request (or saves its text, if your branches land on your machine), and you land it with `/tk:merge`, which checks that no work was lost. Before any push Claude makes, a second check looks for secrets. Every stop, up close: [How it works](docs/HOW-IT-WORKS.md).
 
-- **You type `/tk:explore` and approve the plan.** Everything after that chains on its own: solid arrows run by themselves, dotted ones start with you.
+- **You type `/tk:explore`, then pick an exit:** stop, issue, build or plan. On plan, the rest chains once you approve the plan: solid arrows run by themselves, dotted ones start with you.
 - **Two brakes, one run each.** "No chaining" stops the handoff to the next stage. "Report only" stops the editing.
 - **The same loop runs in Codex.** There the commands start with a dollar sign (`$explore`), and after you approve the plan the stages move on by themselves, as in Claude Code.
 

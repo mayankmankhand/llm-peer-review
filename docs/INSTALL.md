@@ -196,7 +196,7 @@ You need the plugin working in Claude Code, a git repository (git 2.40 or later 
 3. Open Codex in the project's main folder (`codex`). When it asks whether you trust the folder, say yes: Codex reads the toolkit's settings and its rules only in a trusted project.
 4. Type `$explore` and your idea.
 
-You should see Codex work through the explore stage, ask what it still needs to know, and carry on into the plan. It stops there and waits for your go.
+You should see Codex work through the explore stage, ask what it still needs to know, and stop at its exits: stop, issue, build or plan. Answer plan, and it writes the plan and waits for your go.
 
 ### What setup writes
 
@@ -232,7 +232,7 @@ A toolkit command starts with a dollar sign in Codex, not a slash.
 
 - **Type the full name.** The list that opens on `$` starts with Codex's own entries, and a short filter picks one of those first: `$cre` offers Codex's "Create pet" above `create-plan`.
 - **`/` is Codex's own.** A slash lists only Codex's built-in commands. Codex's `/review` is its own, simpler review, not the toolkit's.
-- **The rest moves on by itself.** After `$explore` and its questions, Codex carries on into the plan and stops there. Say go, and the build, the review and the write-up follow, each one starting only after the stage before it passed its own check. A stage that cannot hand off ends by naming the next command to type. Say "no chaining" to stop after the stage that is running.
+- **The rest moves on by itself, after two stops.** After `$explore` and its questions, Codex stops at the exits and waits for your word: stop, issue, build or plan. Build makes the change, runs the goal check and saves a checkpoint. Plan writes the plan and stops there. Say go, and the build, the review and the write-up follow, each one starting only after the stage before it passed its own check. A stage that cannot hand off ends by naming the next command to type. Say "no chaining" to stop after the stage that is running.
 
 ### Every command in Codex
 
@@ -409,6 +409,8 @@ Either way, restart Claude Code or run `/reload-plugins`. That moves the plugin;
 In a project with Codex turned on, the update to v8.1.1 also needs `/tk:setup` once, run in Claude Code in the project's main folder, on each machine where you use Codex, with `codex` on that machine's search path. Setup rewrites the push check hook it wrote before, which `/tk:upgrade` leaves alone, and runs the sandbox self-test before it writes the two Codex rules. After that, `/tk:upgrade` after each update is enough: it rewrites the rules for the new plugin folder. The full steps are under Upgrading in the v8.1.1 notes in `CHANGELOG.md`.
 
 The update to v8.1.2 changes one line of your `.gitignore`. The toolkit wrote `reports/`, which also hid any folder named `reports` deeper in the project; `/tk:upgrade` (or `/tk:setup`) replaces it with `/reports/`, which ignores only the toolkit's own folder at the top. A `reports/` line of your own is left alone. After the upgrade, look at `git status`: a folder named `reports` deeper down may show up for the first time. Commit it if it belongs to your project, or give it a line of its own in `.gitignore` (such as `src/reports/`) to keep it out of git.
+
+From the release after v8.1.4, exploration always stops at four exits (stop, issue, build or plan) and waits for your word, instead of moving on to the plan by itself. If your project added a rule of its own that asks "full cycle, or just do it?" at that hand-off, it now asks a second time, so you can remove it. A summary or plan written by an older version still hands off, read as a plan with no goal. The exploration command's own permission list gains the two rows for the checks runner with the plugin update; no row that setup writes changes.
 
 Your own files are never overwritten by an update, because the update touches only the plugin cache. The files the toolkit does write into a project, the short rules seed, the state file `.claude/.toolkit-state.json` and, from v8.0.6, the adoption record `.claude/toolkit/adoption.md`, are the ones `/tk:upgrade` stamps. From v7.6.0, `/tk:upgrade` also reads the four files setup wrote once (`CLAUDE.md`, `LESSONS.md`, `DESIGN-PROFILE.md`, `.claude/toolkit/README.md`) and may offer the current seed's text for a paragraph or comment that is still an older release's (C-15). It also reads `LESSONS.md`, the one-line lessons index every session loads, and reports a bullet that has grown into a full write-up while there is no `LESSONS-detail.md` to hold it, or a lesson an old copy-install carried over from the toolkit's own log (C-16). Nothing is applied until you tick it on the approval page the upgrade shows once. A finding the upgrade's own audit refuted, such as a line in `CLAUDE.md` that records past work, stays out of later upgrades while that line is unchanged, so it is not raised at you again.
 

@@ -251,7 +251,7 @@ The user can now open their project in Claude Code (or Cursor, on a copy-install
                                                        /ask-gpt or /ask-gemini
 ```
 
-The user types `/explore` (on the Claude Code plugin every command above takes the `tk:` prefix, so `/tk:explore`) and approves the plan; the rest chain automatically (rule M14 in the toolkit's `hitl-stages` fragment). Saying "no chaining" on any run stops after that stage. The AI debates are never chained into - the user starts one deliberately.
+The user types `/explore` (on the Claude Code plugin every command above takes the `tk:` prefix, so `/tk:explore`), which reads the request back, agrees the goal and its check, and stops at four exits for the user's word: stop, issue, build or plan (rule M14 in the toolkit's `hitl-stages` fragment). On build, the change is made, its goal checked and a checkpoint saved, with no plan, review or write-up. On plan, the rest chain automatically once the user approves the plan. Saying "no chaining" on any run stops after that stage. The AI debates are never chained into - the user starts one deliberately.
 
 On any install or update, `/audit-html` (`/tk:audit-html` on the plugin) can scan the user's own markdown for files that would benefit from an HTML view (report-only). Toolkit outputs already render HTML automatically.
 

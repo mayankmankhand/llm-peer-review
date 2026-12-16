@@ -6,16 +6,20 @@ config:
 ---
 flowchart TB
   accTitle: Inside /tk:explore
-  accDescr: You type explore. It reads the issue, earlier plans, the code and the lessons first, then asks two setup questions, scoping or vision and which models. Questions come in rounds of 3 or 4, over 2 or 3 rounds; vision mode adds a scope dial, and UI work adds a design step with three seeded directions to pick from. It runs index when the codebase map is missing or 10 or more commits old. The closing summary chains into create-plan only when no question is left open; otherwise you answer or say plan it anyway.
+  accDescr: You type explore. It reads your request back in one line, reads the issue, earlier plans, the code and the lessons, then asks two setup questions, scoping or vision and which models. Questions come in rounds of 3 or 4, over 2 or 3 rounds, the goal and its check first; vision mode adds a scope dial, and UI work adds a design step with three seeded directions to pick from. It builds the codebase map when it is missing and offers a refresh when it is 10 or more commits old. The closing summary ends at four exits, stop, issue, build or plan, and waits for your word. Build makes the change, runs the goal check and saves a checkpoint; plan hands off to create-plan. Build or plan with a question still open waits until you answer, or say plan it anyway.
 
-  %% Facts from .claude/commands/explore.md (reads first, the two questions,
-  %% rounds, scope dial, design step, index) and M14 in hitl-stages.md (the gate).
+  %% Facts from .claude/commands/explore.md (the read-back, reads first, the
+  %% two questions, rounds, the goal first, scope dial, design step, index,
+  %% The Exits) and M12 and M14 in hitl-stages.md (the map offer, the exits,
+  %% build it now, the goal check, the hand-off check).
 
-  A("You type /tk:explore") --- R("Reads first<br/>the issue, plans, code, LESSONS.md") --- M{{"Scoping or vision?<br/>Models: best, fit or cheap?"}} --- Q("Questions") --- C("Closing summary") --- G{{"Converged?<br/>no open question"}} --- P("/tk:create-plan")
+  A("You type /tk:explore") --- B("Reads your request back<br/>in one line") --- R("Reads first<br/>the issue, plans, code, LESSONS.md") --- M{{"Scoping or vision?<br/>Models: best, fit or cheap?"}} --- Q("Questions<br/>the goal and its check first") --- C("Closing summary") --- X{{"Next step?<br/>stop, issue, build or plan"}} --- P("/tk:create-plan<br/>on plan")
   Q --- QL("↺ question rounds<br/>3-4 questions, 2-3 rounds")
   Q --- D("Design step, for UI work<br/>three seeded directions to pick from")
-  R --- I("/tk:index<br/>when the map is missing or stale")
-  G -.- Y("Not yet: you answer,<br/>or say plan it anyway")
+  R --- I("/tk:index<br/>built when missing, offered when stale")
+  X --- BL("build: the work,<br/>the goal check, a checkpoint")
+  X -.- S("stop: keep the summary<br/>issue: file it")
+  X -.- Y("Build or plan with a question open:<br/>you answer, or say plan it anyway")
 
   classDef stn fill:{{bg}},stroke:{{text}},stroke-width:3px,color:{{text}}
   classDef judge fill:{{accent-soft}},stroke:{{accent}},stroke-width:2px,color:{{text}}
@@ -23,13 +27,13 @@ flowchart TB
   classDef side fill:{{bg}},stroke:{{warn}},stroke-width:2px,color:{{text}}
   classDef stop fill:{{block-soft}},stroke:{{block}},stroke-width:2px,color:{{text}}
   classDef next fill:{{accent}},stroke:{{accent}},color:{{badge-text}}
-  class A,R,Q,C stn
-  class M,G judge
+  class A,B,R,Q,C stn
+  class M,X judge
   class QL ring
-  class D,I side
-  class Y stop
+  class D,I,BL side
+  class S,Y stop
   class P next
-  linkStyle 0,1,2,3,4,5 stroke:{{accent}},stroke-width:8px
-  linkStyle 6 stroke:{{warn}},stroke-width:4px
-  linkStyle 7,8 stroke:{{accent}},stroke-width:3px
-  linkStyle 9 stroke:{{block}},stroke-width:2px,stroke-dasharray:4 4
+  linkStyle 0,1,2,3,4,5,6 stroke:{{accent}},stroke-width:8px
+  linkStyle 7 stroke:{{warn}},stroke-width:4px
+  linkStyle 8,9,10 stroke:{{accent}},stroke-width:3px
+  linkStyle 11,12 stroke:{{block}},stroke-width:2px,stroke-dasharray:4 4

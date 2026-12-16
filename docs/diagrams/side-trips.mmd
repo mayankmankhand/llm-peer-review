@@ -6,14 +6,14 @@ config:
 ---
 flowchart TB
   accTitle: The side trips off the main line
-  accDescr: Four side trips leave the main line. Worktree, before explore, makes a parallel folder and branch whose work lands with merge. Index writes the codebase map and runs on its own when the map is missing or old. The GPT or Gemini debate, from a plan or a review, argues for up to 3 rounds and ends in a verdict of agreed and disagreed points and ranked actions, which go through the same audit as review findings. Peer review takes findings you paste from another model and sorts them into real, opinion or dismissed.
+  accDescr: Four side trips leave the main line. Worktree, before explore, makes a parallel folder and branch whose work lands with merge. Index writes the codebase map: it runs on its own when the map is missing, and explore and create-plan offer it when the map is old. The GPT or Gemini debate, from a plan or a review, argues for up to 3 rounds and ends in a verdict of agreed and disagreed points and ranked actions, which go through the same audit as review findings. Peer review takes findings you paste from another model and sorts them into real, opinion or dismissed.
 
   %% Facts from .claude/commands/worktree.md, index.md, ask-gpt.md (3 rounds,
   %% the verdict, actions audited per M2), peer-review.md and M12 and M14.
 
   WT("/tk:worktree<br/>a parallel folder and branch") -.- E("/tk:explore") --- P("/tk:create-plan") --- X("/tk:execute") --- R("/tk:review") --- D("/tk:document")
   WT -.- MG("Lands later<br/>with /tk:merge")
-  E --- IX("/tk:index<br/>the codebase map, on its own when old")
+  E --- IX("/tk:index<br/>the codebase map, offered when old")
   P -.- G("/tk:ask-gpt or /tk:ask-gemini<br/>up to 3 rounds")
   R -.- G
   G --- V("Verdict: agreed, disagreed,<br/>ranked actions")
