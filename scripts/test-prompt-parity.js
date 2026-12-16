@@ -843,6 +843,34 @@ console.log('\n8. the writing rules (#276, #280)');
   check('281: the trim guide holds its nine steps, 0 to 8, in order under its heading', head > -1 && at.every((p, i) => p > head && (i === 0 || p > at[i - 1])), JSON.stringify({ head, at }));
 }
 
+// Issue 333: the four exits at the end of exploration and the four kinds of goal
+// check are one set in the rule (M14 in hitl-stages.md), in the explore stage
+// that shows them, and in the hand-off script that reads them back from the
+// summary. The expected words are literals here, never read from the code.
+{
+  const EXITS = ['stop', 'issue', 'build', 'plan'];
+  const KINDS = ['command', 'reader', 'owner', 'none'];
+  const EXIT_PHRASE = 'stop, issue, build or plan';
+  const KIND_PHRASE = '`command`, `reader`, `owner` or `none`';
+  const script = read('.claude/scripts/session-init.js');
+  const list = (name) => {
+    const m = new RegExp('^const ' + name + ' = \\[([^\\]]*)\\];', 'm').exec(script);
+    return m ? m[1].split(',').map(s => s.trim().replace(/^"|"$/g, '')) : null;
+  };
+  const same = (a, b) => Array.isArray(a) && a.length === b.length && a.every((x, i) => x === b[i]);
+  const stages = read('.claude/skills/shared/hitl-stages.md');
+  const explore = read('.claude/commands/explore.md');
+  const parts = {
+    scriptExits: same(list('EXITS'), EXITS),
+    scriptKinds: same(list('CHECK_KINDS'), KINDS),
+    ruleExits: stages.includes(EXIT_PHRASE) && stages.includes('`**Next step:** ' + EXITS.join('|') + '`'),
+    ruleKinds: stages.includes(KIND_PHRASE),
+    exploreExits: explore.includes('Next step: ' + EXIT_PHRASE + '?'),
+    exploreKinds: explore.includes(KIND_PHRASE),
+  };
+  check('333: the four exits and the four kinds of check read the same in the rule, the explore stage and the script', Object.values(parts).every(Boolean), JSON.stringify(parts));
+}
+
 console.log('\n' + passed + ' passed, ' + failures.length + ' failed');
 
 if (failures.length) { console.log('Failed: ' + failures.join(' | ')); process.exit(1); }

@@ -745,8 +745,9 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
     noAnswerRule: !explore.includes('**Models:** empty -> fit') && !/^- \*\*Models\*\* - the Models answer|^- Models: the Models answer/m.test(explore),
     // The two lines about the map name no answer either: with no question asked
     // there is none to pass on, so the index command runs with no mode word
-    // (the owner's yes, 2026-11-30).
-    noAnswerNamed: !/Models answer|mode:<m>/.test(explore) && explore.includes('run `/index` automatically per M12') && explore.includes('Then invoke `/index` to generate the map.'),
+    // (the owner's yes, 2026-11-30). Since issue 333 a stale map is offered and
+    // refreshed on the owner's yes, not rebuilt by itself.
+    noAnswerNamed: !/Models answer|mode:<m>/.test(explore) && explore.includes('On a yes, run `/index`, then read the fresh map') && explore.includes('Then invoke `/index` to generate the map.'),
     rulesBlock: block.split('\n').includes(TEXT_7),
     before: block.indexOf(TEXT_7) !== -1 && block.indexOf(TEXT_7) < block.indexOf('- **Words written for Claude Code.**'),
   };

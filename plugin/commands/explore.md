@@ -8,6 +8,8 @@ allowed-tools:
   - "Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/merge-check.js)"
   - "Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/render-html.js *)"
   - "Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/render-html.js)"
+  - "Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/run-checks.js *)"
+  - "Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/run-checks.js)"
   - "Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/session-init.js *)"
   - "Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/session-init.js)"
 ---
@@ -17,7 +19,7 @@ allowed-tools:
 **Don't use this when:** You already have a clear plan (use `/tk:create-plan`) or you are debugging a specific bug (use `/tk:pair-debug`).
 
 <rules>
-Your task is to fully understand and prepare, not to implement yet.
+Your task is to fully understand and prepare, not to implement yet. The work starts only when the owner picks build or plan at the exits (M14).
 </rules>
 
 ## Mode Detection
@@ -43,11 +45,11 @@ Don't try to guess silently. Always ask, but pre-fill your best guess so it's a 
    - `issue 88`, `#88`, `ticket 88` -> use the number directly
    - An issue URL -> extract the number with the note above that begins "On a GitLab issue URL". Read it rather than parsing by hand: it holds the per-host anchors, the two paths GitLab serves the same issue under, and why the LAST match is the one to take
    - A bare number on its own (e.g. just `88`) -> ask "Is that an issue number?" before fetching, since a bare number can mean other things
-3. Ask the user with this exact wording, substituting your guess in the first brackets:
+3. Open with the read-back line ("Read the request back first" under Phase 1), then ask the user with this exact wording, substituting your guess in the first brackets:
    > Scoping or vision? [scoping]
    > Models: best, fit or cheap? [fit] (best: the review helpers on your session model, the map helper on Sonnet as tested. fit: the tested settings. cheap: Sonnet for the review and map helpers, cheaper, but in testing it missed a bug the others caught. Fit and cheap build on Opus; judges always run on the session's own model.)
 
-   The second line is the cycle's model mode ("Model modes" in `${CLAUDE_PLUGIN_ROOT}/skills/shared/model-routing.md`). Leave it out when the arguments already carry a `mode:<m>` word, and use that mode.
+   The second line is the cycle's model mode ("Model modes" in `${CLAUDE_PLUGIN_ROOT}/skills/shared/model-routing.md`). Leave it out when the arguments already carry a `mode:<m>` word, and use that mode. Nothing runs above this session's model, so the modes can come to the same thing ("Model modes" says when): when all three do, leave the second line out and write fit; when two do, add after the question which two are the same.
 4. Interpret the answer:
    - Empty input or just enter -> proceed with the bracketed guess
    - Anything that clearly maps to scoping or vision (the word itself, single letters `s`/`v`, or common synonyms like "narrow it down" / "big picture") -> use that mode
@@ -89,6 +91,7 @@ After the user describes their idea, **think like an experienced product manager
 ### How to Ask Questions
 Ask **3-4 focused questions per round**, over 2-3 rounds; in vision mode, each Expand on the scope dial adds a round. Keep it digestible:
 
+- **Read the request back first** - your first message opens with the read-back line M14 gives (`${CLAUDE_PLUGIN_ROOT}/skills/shared/hitl-stages.md`), before the mode question; it asks only when two readings would lead to different work
 - **Lead with a short recommendation** - open with what you recommend, in five lines or fewer, then the questions; offer more detail instead of front-loading it. In vision mode the recommendation is a first direction to react to, not a narrowed scope. A recommendation to fix, file or test something says in one clause what was checked to show the problem is real and still open ("Check at the source", in the toolkit reference)
 - **Read before you ask** - the issue, earlier plans, the code the change touches and `LESSONS.md` come first; skip any question they already answer (Self-Service, "Check at the source", in the toolkit reference)
 - **Group related questions** - don't scatter topics
@@ -113,6 +116,7 @@ Ask **3-4 focused questions per round**, over 2-3 rounds; in vision mode, each E
 ### Scoping Mode Questions (pick 3-4 per round)
 Only ask what's genuinely unclear. Skip what's already answered.
 
+- **What will you see at the end, and how would we check it?** (Ask this first, in round 1 of every run, unless the request already answers it: the answer is the summary's `## Goal and check` section, M14. The check is a command when one can show the result, a fresh reader when the goal is that someone understands a page, the owner when only they can judge, or none with the reason)
 - **What problem are we solving?** (Is this a real pain point or a nice-to-have?)
 - **Why now?** (What's the urgency? What happens if we don't do this?)
 - **What does success look like?** (How will we know this worked?)
@@ -126,8 +130,9 @@ Only ask what's genuinely unclear. Skip what's already answered.
 ### Vision Mode Questions (pick 3-4 per round)
 Only ask what's genuinely unclear. Skip what's already answered.
 
-Start with premise and challenge questions, then move to analogy and benchmarking. If the user seems unfamiliar with a concept (e.g., 10-star thinking), briefly explain it before asking:
+Start with the goal question, then premise and challenge questions, then move to analogy and benchmarking. If the user seems unfamiliar with a concept (e.g., 10-star thinking), briefly explain it before asking:
 
+- **What will you see at the end, and how would we check it?** (The same goal and check as in scoping mode, asked first, in round 1, unless the request already answers it)
 - **Are we solving the right problem?** (Challenge the premise, not just the solution)
 - **What's the 10-star version of this?** (No constraints - what's the ideal product experience and business outcome?)
 - **What does this look like in 6 months?** (How does this decision age? What will we wish we'd done differently?)
@@ -209,6 +214,8 @@ Once you're satisfied with the problem definition, shift to technical exploratio
 
 If they say skip, present a vision-mode closing summary:
 - **In plain words** - first, under the heading `## In plain words`, five bullets someone who never saw the work can follow: **The problem:**, **The goal and how we will know:**, **The cost:** (money and time, or that nothing is spent), **What is left out:** and **What changes for you:** (what the user will see, do or be asked). Exact terms stay in the parts below it
+- **The request, in the owner's words** - each request and answer that set the scope, quoted as typed or dictated and unchanged, one bullet each; the plan's critic compares the plan against them
+- **Goal and check** - the goal and its check in the shape M14 gives; a command check carries its step line and check line, which The Exits below lints and runs once before the work
 - **Direction chosen** - what the user landed on (and which scope dial option, if offered). Frame this in terms that map to `/tk:create-plan`'s Goal State section.
 - **Key decisions made** - premises challenged, ideas scrapped or kept (these become Critical Decisions in the plan)
 - **Design direction** - when the design step fired: load level, design system (state and where), direction name, brief, seed, the two unpicked directions' names and seeds, divergence allowed. `/tk:create-plan` copies this line into its UI/UX Design section.
@@ -223,7 +230,7 @@ If they say skip, present a vision-mode closing summary:
     The helper computes the timestamped name, creates `artifacts/html/`, needs no read-before-write step, and prints the output path. This persisted file is the canonical record of the exploration. Then show it to the user per the **"Viewing the Artifact"** rules in `${CLAUDE_PLUGIN_ROOT}/skills/shared/html-viewing.md`: publish is the primary viewport, the local open is the fallback, and that section holds the whole decision.
   - **Offer an optional playground** - ask "Want this interactive? (drag, toggle, slider)". If yes, dispatch the `playground` skill for a *separate, throwaway* interactive version in `/tmp/` (export-loop only). The playground is disposable; the `artifacts/html/` record above stays canonical.
   - **Detecting a playground reply** - if the user's message starts with `Playground result`, treat the rest as structured state (selection, drag order, slider values, toggle states) and feed it into the closing summary. Otherwise treat the reply as natural-language decision input. `/tk:explore` never modifies the playground output - the export loop is the only path back.
-- **Chain check (M14)** - write the closing summary above to `reports/explore/<stamp>-<slug>.md` in the shape M14 gives (`${CLAUDE_PLUGIN_ROOT}/skills/shared/hitl-stages.md`; **Open questions** above is its open-questions section), then run `node ${CLAUDE_PLUGIN_ROOT}/scripts/session-init.js --chain explore --summary <that file>` (M16). M14 holds every condition and what to say when the gate does not pass; do not restate them here. On `pass`, announce the handoff in one line ("Exploration is settled, so I'm moving on to `/tk:create-plan` by myself. Say \"no chaining\" to stop here.") and invoke `/tk:create-plan` through the Skill tool, naming the summary file.
+- **The exits (M14)** - write the closing summary above to `reports/explore/<stamp>-<slug>.md` in the shape M14 gives (`${CLAUDE_PLUGIN_ROOT}/skills/shared/hitl-stages.md`; **Open questions** above is its open-questions section), then follow The Exits below.
 
 If they say yes, continue with the analysis below.
 
@@ -232,7 +239,7 @@ If they say yes, continue with the analysis below.
 ### Start with the codebase map
 Before exploring manually, check if `CODEBASE_MAP.md` exists in the project root.
 
-**If it exists:** Read it for the directory tree, module purposes, conventions, gotchas, and navigation guide - your starting point before any glob/grep. For staleness, use the session-init JSON instead of running git yourself: `map.commitsBehind` is the count and `map.stale` is true when it is >= 10, or when `map.commitFound` is false because the map names a commit this history does not have (single-commit drift is noisy and not actionable). If the script was unavailable, compute it manually: compare the `<!-- Commit: -->` hash with `git rev-parse HEAD` and run `git rev-list --count <map_commit>..HEAD`. When `map.stale` is true (10 or more commits behind, or its commit not found), run `/tk:index mode:<m>` automatically per M12 (`${CLAUDE_PLUGIN_ROOT}/skills/shared/hitl-stages.md`), with `<m>` the Models answer, then read the fresh map and proceed - tell the user it ran and why. When the map is not stale, proceed without comment. If `map.generatedWhileDirty` is true (the header notes `generated_while_dirty`), mention that to the user regardless of commit count - it signals the map was built from uncommitted state.
+**If it exists:** Read it for the directory tree, module purposes, conventions, gotchas, and navigation guide - your starting point before any glob/grep. For staleness, use the session-init JSON instead of running git yourself: `map.commitsBehind` is the count and `map.stale` is true when it is >= 10, or when `map.commitFound` is false because the map names a commit this history does not have (single-commit drift is noisy and not actionable). If the script was unavailable, compute it manually: compare the `<!-- Commit: -->` hash with `git rev-parse HEAD` and run `git rev-list --count <map_commit>..HEAD`. When `map.stale` is true (10 or more commits behind, or its commit not found), offer the refresh as M12 says (`${CLAUDE_PLUGIN_ROOT}/skills/shared/hitl-stages.md`), in one line with how far behind it is, and wait for the owner's word. On a yes, run `/tk:index mode:<m>`, with `<m>` the Models answer, then read the fresh map and proceed; on a no, read the map as it is and say it may be out of date. When the map is not stale, proceed without comment. If `map.generatedWhileDirty` is true (the header notes `generated_while_dirty`), mention that to the user regardless of commit count - it signals the map was built from uncommitted state.
 
 **If it does not exist (first-time use or fresh setup):** Tell the user: "No codebase map found. Generating one now with `/tk:index`. This is a one-time setup that may take a minute, and it runs several helpers at once." Then invoke `/tk:index mode:<m>`, with `<m>` the Models answer, to generate the map. After it completes, read the new map and proceed.
 
@@ -255,6 +262,8 @@ After the codebase map, use the lesson index from the session-init JSON (`lesson
 ### What to present
 Give the user a brief summary of what you found:
 - In plain words, first: a `## In plain words` section with five bullets, **The problem:**, **The goal and how we will know:**, **The cost:**, **What is left out:** and **What changes for you:**, in everyday words someone who never saw the work can follow; exact terms stay in the parts below it
+- The request, in the owner's words: each request and answer that set the scope, quoted as typed or dictated and unchanged, one bullet each
+- Goal and check: the goal and its check in the shape M14 gives; a command check carries its step line and check line, which The Exits below lints and runs once before the work
 - Key files involved
 - How the feature integrates
 - Any technical concerns or trade-offs
@@ -263,7 +272,7 @@ Give the user a brief summary of what you found:
 - Models: the Models answer (best, fit or cheap)
 - Remaining questions (if any)
 
-**Chain check (M14).** Write the summary above to `reports/explore/<stamp>-<slug>.md` in the shape M14 gives (`${CLAUDE_PLUGIN_ROOT}/skills/shared/hitl-stages.md`; **Remaining questions** above is its open-questions section, and the mode is the sticky one from Mode Detection, since a vision-mode run that accepted Phase 2 arrives here too), then run `node ${CLAUDE_PLUGIN_ROOT}/scripts/session-init.js --chain explore --summary <that file>` (M16). M14 holds every condition and the not-passing behavior; do not restate them here. An unanswered question is the cheapest thing to fix at this point and the most expensive to fix after a plan is built on it. On `pass`, announce the handoff in one line ("Exploration is settled, so I'm moving on to `/tk:create-plan` by myself. Say \"no chaining\" to stop here.") and invoke `/tk:create-plan` through the Skill tool, naming the summary file.
+**The exits (M14).** Write the summary above to `reports/explore/<stamp>-<slug>.md` in the shape M14 gives (`${CLAUDE_PLUGIN_ROOT}/skills/shared/hitl-stages.md`; **Remaining questions** above is its open-questions section, and the mode is the sticky one from Mode Detection, since a vision-mode run that accepted Phase 2 arrives here too), then follow The Exits below. An unanswered question is the cheapest thing to fix at this point and the most expensive to fix after a plan is built on it.
 
 #### Optional: ASCII diagrams
 Include diagrams as part of your summary above when the feature involves flows, data paths, or multi-step processes. Each arrow is a place where things can break - that's the point. In vision mode, diagrams are especially useful for grounding abstract ideas - but keep them high-level to match the conversation.
@@ -298,10 +307,23 @@ User hits Save
 **Purpose:** Diagrams are a discussion tool. After presenting one, invite the user to challenge the arrows: "Does this flow look right, or am I missing a step?"
 </phase>
 
+## The Exits (M14)
+
+<procedure>
+Both closings end here, once the summary file is written. M14 (`${CLAUDE_PLUGIN_ROOT}/skills/shared/hitl-stages.md`) holds the exits, "Build it now", the goal check and every condition of the hand-off check; this is the order to run them in.
+
+1. **A command check is tried first.** When the summary's check is `command`, run `node ${CLAUDE_PLUGIN_ROOT}/scripts/run-checks.js --plan <the summary> --lint` (M16) and fix the summary until it lists no problem, then run its before phase once, `node ${CLAUDE_PLUGIN_ROOT}/scripts/run-checks.js --plan <the summary> --step 1 --phase before --timeout 600000`, and act on the result as M14 says. The four kinds are `command`, `reader`, `owner` or `none`; the other three run nothing here.
+2. **Show the exits line** with your guess, leaning as M14 says, in this exact wording, and wait for the owner's word:
+   > Next step: stop, issue, build or plan? [<guess>] (stop: keep this summary and end here. issue: file it as an issue and end. build: make the change now, run the goal check and save a checkpoint, with no plan, review or write-up. plan: write a plan for your go, then build, review and write-up.)
+3. **Read the answer.** One of the four words, or a reply that plainly means one ("build it", "file it", "stop here"), is that exit; any other reply is asked once more, as M14 says, and never guessed.
+4. **Write it down, then check.** Write the exit into the summary as its `**Next step:**` line, then run `node ${CLAUDE_PLUGIN_ROOT}/scripts/session-init.js --chain explore --summary <that file>` (M16). On a fail, say the condition it printed and what M14 says to do; do not restate the conditions here.
+5. **On `pass`, follow M14 for the exit chosen**, saying in one line what happens next. Stop: say where the summary is kept, and end. Issue: invoke `/tk:create-issue` through the Skill tool with the summary's path, and end. Plan: invoke `/tk:create-plan` through the Skill tool, naming the summary file. Build: run "Build it now" in this session: do the work, run the goal check its kind names (the after phase, `node ${CLAUDE_PLUGIN_ROOT}/scripts/run-checks.js --plan <the summary> --step 1 --phase after --timeout 600000`, for a command; `/tk:review-copy <file> <the goal sentence>` through the Skill tool for a reader; a question in words for the owner), follow M14 when it is not met, save the work as one checkpoint commit (M4) naming each file the work changed, add the `- Goal check:` line at the end of the summary, and report the result with its proof.
+</procedure>
+
 ## Important
 
 <rules>
-Your job is not to implement (yet). Just exploring, planning, and then asking questions to ensure all ambiguities are covered.
+Your job is not to implement (yet), unless the owner picks build at the exits. Until then: exploring, planning, and then asking questions to ensure all ambiguities are covered.
 
 Keep going until no question that would change the plan is left, within those rounds; anything still open goes into the closing summary as an open question. Assume no requirements or scope beyond the details the user described.
 </rules>

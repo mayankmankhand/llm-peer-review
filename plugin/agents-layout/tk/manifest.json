@@ -340,7 +340,7 @@
     "skills/explore/SKILL.md": {
       "path": ".agents/skills/explore/SKILL.md",
       "tool": "all",
-      "sha256": "b030995606ce8a674ef18099c8c2bf7a4535398bd499103f7cc1da7820c582a1"
+      "sha256": "2f51be9bcf1fcf1deb7b15e46f92081fd6afd05ebb4df6cdaed6aa081f8e9246"
     },
     "skills/html-viewing/SKILL.md": {
       "path": ".agents/skills/html-viewing/SKILL.md",
