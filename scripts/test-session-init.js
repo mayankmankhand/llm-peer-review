@@ -1810,6 +1810,181 @@ section('272. --chain <stage>: the countable part of M14', function () {
     brief(missing) + JSON.stringify(missing.json) + ' | ' + brief(noStage));
 });
 
+// Issues 333 and 328: exploration stops at four exits, its summary carries the
+// goal with its check and the owner's own words, and the build and the review
+// hand-offs read that goal's check (M14). A command check is the checks
+// runner's own one-step plan inside the summary, so these cases take real
+// before and after runs through run-checks.js and let its tally decide.
+section('333 and 328: the exits, the goal check and the owner\'s words', function () {
+  const RUN_CHECKS = path.resolve(__dirname, '..', '.claude', 'scripts', 'run-checks.js');
+  const repo = newRepo('exits');
+  write(repo, '.gitignore', 'plans/\nreports/\n');
+  write(repo, 'goal.txt', 'todo\n');
+  const base = commitAll(repo, 'base');
+  const failed = function (o) { return Array.isArray(o.json.failed) ? o.json.failed : []; };
+  const notes = function (o) { return Array.isArray(o.json.notes) ? o.json.notes : []; };
+  const has = function (o, condition, re) { return failed(o).some(function (f) { return f.condition === condition && re.test(String(f.detail)); }); };
+  const conditions = function (o) { return failed(o).map(function (f) { return f.condition; }).join(','); };
+  const phase = function (summaryRel, which) {
+    const r = spawnSync(process.execPath, [RUN_CHECKS, '--plan', summaryRel, '--step', '1', '--phase', which], { cwd: repo, env: ENV, encoding: 'utf-8' });
+    if (r.status !== 0) throw new Error('run-checks ' + which + ' on ' + summaryRel + ' exited ' + r.status + ': ' + String(r.stderr).trim());
+    return JSON.parse(r.stdout);
+  };
+  const explore = function (rel) { return runScript(['--chain', 'explore', '--summary', rel], repo); };
+  const REACH = '- **Other installs:** none - one copy\n- **Other sessions and unreleased work:** none - no other worktree\n- **What the user gets back:** the result line\n';
+  const COMMAND_GOAL = '**Goal:** goal.txt reads done\n**Check:** command - the count of done in goal.txt goes from 0 to 1\n\n' +
+    '- [ ] 🟥 **Step 1: The goal**\n  - Check target `goal`: `grep -c -F done goal.txt` - before `{"match": "^0$"}` - after `{"match": "^1$"}`\n';
+  // A summary in the shape M14 gives since the exits. o.next, o.goal (the
+  // section body) and o.request (its lines) are each left out when null.
+  const goalSummary = function (o) {
+    const head = '# Exploration summary\n\n**Mode:** scoping\n**Scope dial:** not offered\n**Models:** fit\n' + (o.next ? '**Next step:** ' + o.next + '\n' : '') + '\n';
+    const request = o.request === null ? '' : '## The request, in the owner\'s words\n\n' + o.request.map(function (l) { return '- ' + l + '\n'; }).join('') + '\n';
+    const goal = o.goal === null ? '' : '## Goal and check\n\n' + o.goal + '\n';
+    return head + request + goal + '## Direction\n\n- Mark the goal done\n\n## Decisions\n\n- one\n\n## Design direction\n\n- none\n\n## Reaches\n\n' +
+      (o.reach === undefined ? REACH : o.reach) + '\n## Open questions\n\n' + (o.open || ['none']).map(function (q) { return '- ' + q + '\n'; }).join('');
+  };
+  const plan = function (summaryRel, extra) {
+    return '# Plan\n\n**Overall Progress:** `100%`\n**Start commit:** ' + base + '\n**Models:** fit\n' +
+      (summaryRel ? '**Exploration summary:** `' + summaryRel + '`\n' : '') + '\n## Tasks\n\n' +
+      '- [x] 🟩 **Step 1: One** `[sequential]` → delivers: a\n  - [x] 🟩 Do it\n  - Check: no target - a config step\n\n## Outcomes\n\n' + (extra || '');
+  };
+  const executeOn = function (rel) { return runScript(['--chain', 'execute', '--plan', rel], repo); };
+  const OWNER_WORDS = ['"mark the goal done, nothing else"'];
+
+  // Exploration's hand-off. A summary with the goal and the owner's words but no
+  // exit line has not been through the exits yet.
+  write(repo, 'reports/explore/g1.md', goalSummary({ next: null, goal: COMMAND_GOAL, request: OWNER_WORDS }));
+  phase('reports/explore/g1.md', 'before');
+  const noNext = explore('reports/explore/g1.md');
+  check('333: a summary with a goal section and no Next step line is refused',
+    noNext.status === 0 && noNext.json.pass === false && has(noNext, 'next-step', /stop, issue, build or plan/), brief(noNext) + JSON.stringify(noNext.json));
+  // The exit line written after the before run changes no check line, so the
+  // before record still counts.
+  write(repo, 'reports/explore/g1.md', goalSummary({ next: 'build', goal: COMMAND_GOAL, request: OWNER_WORDS }));
+  const afterExit = explore('reports/explore/g1.md');
+  check('333: the before record still counts after the exit line is written',
+    afterExit.status === 0 && afterExit.json.pass === true && dig(afterExit.json, 'handoff.next') === 'build' &&
+    dig(afterExit.json, 'handoff.check') === 'command' && /goal\.txt reads done/.test(String(dig(afterExit.json, 'handoff.goal'))), brief(afterExit) + JSON.stringify(afterExit.json));
+  // Build and plan need a command check's before run on record: a summary whose
+  // goal step was never run fails `goal` and quotes the tally.
+  write(repo, 'reports/explore/g2.md', goalSummary({ next: 'build', goal: COMMAND_GOAL, request: OWNER_WORDS }));
+  write(repo, 'reports/explore/g3.md', goalSummary({ next: 'plan', goal: COMMAND_GOAL, request: OWNER_WORDS }));
+  const noBefore = explore('reports/explore/g2.md');
+  const noBeforePlan = explore('reports/explore/g3.md');
+  phase('reports/explore/g3.md', 'before');
+  const withBefore = explore('reports/explore/g3.md');
+  check('333: build and plan need the goal check before run on record',
+    noBefore.json.pass === false && has(noBefore, 'goal', /no before record/) && noBeforePlan.json.pass === false && has(noBeforePlan, 'goal', /no before record/) &&
+    withBefore.json.pass === true && dig(withBefore.json, 'handoff.next') === 'plan', JSON.stringify([noBefore.json, noBeforePlan.json.failed, withBefore.json]));
+  // Stop and issue pass whatever the open questions and the Reaches items read.
+  write(repo, 'reports/explore/g4.md', goalSummary({ next: 'stop', goal: null, request: OWNER_WORDS, open: ['Which file holds it?'], reach: '- **Other installs:** none\n' }));
+  write(repo, 'reports/explore/g5.md', goalSummary({ next: 'issue (file it for later)', goal: null, request: OWNER_WORDS, open: ['Which file holds it?'] }));
+  const stop = explore('reports/explore/g4.md');
+  const issue = explore('reports/explore/g5.md');
+  check('333: stop and issue pass with questions still open',
+    stop.status === 0 && stop.json.pass === true && dig(stop.json, 'handoff.next') === 'stop' && issue.json.pass === true && dig(issue.json, 'handoff.next') === 'issue',
+    JSON.stringify([stop.json, issue.json]));
+  // An older summary, with none of the three new parts, is read as plan with no
+  // goal under today's conditions; an unknown exit word fails next-step.
+  const OLD = '# Exploration summary\n\n**Mode:** scoping\n**Scope dial:** not offered\n**Models:** fit\n\n## Direction\n\n- Trim\n\n## Decisions\n\n- one\n\n## Design direction\n\n- none\n\n## Reaches\n\n' + REACH + '\n## Open questions\n\n';
+  write(repo, 'reports/explore/old1.md', OLD + '- none\n');
+  write(repo, 'reports/explore/old2.md', OLD + '- Which folder?\n');
+  write(repo, 'reports/explore/g6.md', goalSummary({ next: 'ship it', goal: null, request: OWNER_WORDS }));
+  const old1 = explore('reports/explore/old1.md');
+  const old2 = explore('reports/explore/old2.md');
+  const unknown = explore('reports/explore/g6.md');
+  check('333: a summary with none of the new parts hands off as plan',
+    old1.json.pass === true && dig(old1.json, 'handoff.next') === 'plan' && notes(old1).some(function (n) { return /before the exits/.test(n); }) &&
+    old2.json.pass === false && conditions(old2) === 'open-questions' && unknown.json.pass === false && has(unknown, 'next-step', /ship it/),
+    JSON.stringify([old1.json, old2.json.failed, unknown.json.failed]));
+  // Build and plan need the owner's words: a missing or empty section fails.
+  const NONE_GOAL = '**Goal:** the page reads right\n**Check:** none - nothing can check a page of prose here\n';
+  write(repo, 'reports/explore/g7.md', goalSummary({ next: 'build', goal: NONE_GOAL, request: null }));
+  write(repo, 'reports/explore/g8.md', goalSummary({ next: 'plan', goal: NONE_GOAL, request: [] }));
+  write(repo, 'reports/explore/g9.md', goalSummary({ next: 'plan', goal: NONE_GOAL, request: OWNER_WORDS }));
+  const noRequest = explore('reports/explore/g7.md');
+  const emptyRequest = explore('reports/explore/g8.md');
+  const withRequest = explore('reports/explore/g9.md');
+  check('328: build and plan need the request as the owner wrote it',
+    noRequest.json.pass === false && conditions(noRequest) === 'request' && emptyRequest.json.pass === false && conditions(emptyRequest) === 'request' &&
+    withRequest.json.pass === true && dig(withRequest.json, 'handoff.check') === 'none', JSON.stringify([noRequest.json, emptyRequest.json.failed, withRequest.json]));
+
+  // The build's hand-off to the review. The work lands, then the goal's after run.
+  write(repo, 'goal.txt', 'done\n');
+  commitAll(repo, 'the work');
+  write(repo, 'plans/PLAN-goal-1.md', plan('reports/explore/g1.md'));
+  const unprovedGoal = executeOn('plans/PLAN-goal-1.md');
+  phase('reports/explore/g1.md', 'after');
+  const provedGoal = executeOn('plans/PLAN-goal-1.md');
+  check('333: --chain execute refuses a plan whose summary goal is not proved',
+    unprovedGoal.status === 0 && unprovedGoal.json.pass === false && has(unprovedGoal, 'goal-check', /no after record/) && has(unprovedGoal, 'goal-check', /keep fixing/) &&
+    provedGoal.json.pass === true, JSON.stringify([unprovedGoal.json.failed, provedGoal.json]));
+  // A plan that names no summary, a summary with no goal section, and a check of
+  // none all hand off as before.
+  write(repo, 'plans/PLAN-goal-2.md', plan(null));
+  write(repo, 'plans/PLAN-goal-3.md', plan('reports/explore/old1.md'));
+  write(repo, 'plans/PLAN-goal-4.md', plan('reports/explore/g9.md'));
+  write(repo, 'plans/PLAN-goal-5.md', plan('reports/explore/missing.md'));
+  const noSummary = executeOn('plans/PLAN-goal-2.md');
+  const noGoal = executeOn('plans/PLAN-goal-3.md');
+  const noneCheck = executeOn('plans/PLAN-goal-4.md');
+  const lost = executeOn('plans/PLAN-goal-5.md');
+  check('333: a plan that names no summary hands off as before',
+    noSummary.json.pass === true && noGoal.json.pass === true && noneCheck.json.pass === true &&
+    lost.status === 1 && lost.json.error === 'not_found' && /missing\.md/.test(String(lost.json.detail)),
+    JSON.stringify([noSummary.json.failed, noGoal.json.failed, noneCheck.json.failed, lost.json]));
+  // A reader or an owner check is met by its result line in the plan.
+  const OWNER_GOAL = '**Goal:** the page reads right to me\n**Check:** owner: the new page in the browser\n';
+  const READER_GOAL = '**Goal:** a newcomer can start the app\n**Check:** reader: docs/start.md - what the app does and how to start it\n';
+  write(repo, 'reports/explore/o1.md', goalSummary({ next: 'plan', goal: OWNER_GOAL, request: OWNER_WORDS }));
+  write(repo, 'reports/explore/d1.md', goalSummary({ next: 'plan', goal: READER_GOAL, request: OWNER_WORDS }));
+  write(repo, 'plans/PLAN-goal-6.md', plan('reports/explore/o1.md'));
+  write(repo, 'plans/PLAN-goal-7.md', plan('reports/explore/d1.md'));
+  write(repo, 'plans/PLAN-goal-8.md', plan('reports/explore/o1.md', '- Goal check: met - "yes, it reads right"\n'));
+  const ownerNoLine = executeOn('plans/PLAN-goal-6.md');
+  const readerNoLine = executeOn('plans/PLAN-goal-7.md');
+  const ownerMet = executeOn('plans/PLAN-goal-8.md');
+  check('333: a reader or owner check needs its Goal check line in the plan',
+    ownerNoLine.json.pass === false && has(ownerNoLine, 'goal-check', /Goal check: met/) && readerNoLine.json.pass === false && has(readerNoLine, 'goal-check', /Goal check: met/) &&
+    ownerMet.json.pass === true, JSON.stringify([ownerNoLine.json.failed, readerNoLine.json.failed, ownerMet.json]));
+  write(repo, 'plans/PLAN-goal-9.md', plan('reports/explore/d1.md', '- Goal check: met - report: reports/review-copy-start.md\n'));
+  const reportGone = executeOn('plans/PLAN-goal-9.md');
+  write(repo, 'reports/review-copy-start.md', '# Copy review\n');
+  const reportThere = executeOn('plans/PLAN-goal-9.md');
+  check('333: a reader check names a report file that exists',
+    reportGone.json.pass === false && has(reportGone, 'goal-check', /review-copy-start\.md/) && reportThere.json.pass === true,
+    JSON.stringify([reportGone.json.failed, reportThere.json]));
+  // An accept in the owner's words is recorded, and still stops the hand-off.
+  write(repo, 'plans/PLAN-goal-10.md', plan('reports/explore/o1.md', '- Goal check: not met - the heading is wrong\n- Goal check: accepted unmet by the owner - "fine as it is"\n'));
+  const accepted = executeOn('plans/PLAN-goal-10.md');
+  check('333: an accepted unmet goal still stops the hand-off',
+    accepted.json.pass === false && has(accepted, 'goal-check', /accepted unmet/) && has(accepted, 'goal-check', /change the goal/),
+    JSON.stringify(accepted.json.failed));
+
+  // The review's hand-off to the write-up, given the plan: a command check that
+  // no longer reads proved after the review's fixes holds it.
+  write(repo, 'reports/review-r.md', '# Review\n\n## Findings\n\n- R1 something\n\n## Digest\n\n- R1: FIXED - the grep is empty now\n');
+  const reviewProved = runScript(['--chain', 'review', '--report', 'reports/review-r.md', '--plan', 'plans/PLAN-goal-1.md'], repo);
+  write(repo, 'goal.txt', 'todo again\n');
+  phase('reports/explore/g1.md', 'after');
+  const reviewBroken = runScript(['--chain', 'review', '--report', 'reports/review-r.md', '--plan', 'plans/PLAN-goal-1.md'], repo);
+  const reviewNoPlan = runScript(['--chain', 'review', '--report', 'reports/review-r.md'], repo);
+  write(repo, 'goal.txt', 'done\n');
+  check('333: --chain review refuses a plan whose summary goal is no longer proved',
+    reviewProved.json.pass === true && reviewBroken.json.pass === false && has(reviewBroken, 'goal-check', /did not pass after/) && reviewNoPlan.json.pass === true,
+    JSON.stringify([reviewProved.json.failed, reviewBroken.json.failed, reviewNoPlan.json.failed]));
+
+  // The models block: fit and cheap still name opus, and say beside it that the
+  // name applies only to a session above Opus; best names the session.
+  const m = function (mode) { const r = runScript(['--models', '--mode', mode], repo); return (r.json && r.json.models) || {}; };
+  const fit = m('fit');
+  const cheap = m('cheap');
+  const best = m('best');
+  check('333: fit and cheap say the build model applies above Opus only',
+    fit.buildModel === 'opus' && fit.buildModelApplies === 'above-opus' && cheap.buildModel === 'opus' && cheap.buildModelApplies === 'above-opus' &&
+    best.buildModel === 'session' && best.buildModelApplies === undefined, JSON.stringify([fit, cheap, best]));
+});
+
 console.log('');
 // #277: the lessons index has a cap of 44,000 bytes, set by what a read costs
 // (about 2% of a session, #281), and the startup JSON says whether the file is over

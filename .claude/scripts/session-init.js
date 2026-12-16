@@ -62,6 +62,9 @@
 //     "source": "argument" | "plan" | "default",
 //     "plan": "PLAN-issue-205.md" | null,       source "plan" only
 //     "buildModel": "opus" | "session",          the model the plan is built on
+//     "buildModelApplies": "above-opus",         fit and cheap only: opus is named
+//                                                for a session above Opus; at or
+//                                                below it the build stays (#333)
 //     "perRole": { "review-code-finder": "sonnet", ..., "audit-skeptic": "session" },
 //     "warning": "<one plain sentence>"          only when an input was ignored
 //   }
@@ -83,7 +86,10 @@
 //   the dispatcher passes the alias of its own model family (the Agent tool's model
 //   takes only sonnet, opus, haiku and fable), and a dispatcher never passes a model
 //   above its own, so its judges never sit below the finders they audit. buildModel is "session" for best and
-//   "opus" for fit and cheap.
+//   "opus" for fit and cheap, which also print buildModelApplies "above-opus":
+//   nothing runs above the model the session started on, so only a session above
+//   Opus moves the build to an Opus session (#333). The script cannot see the
+//   session's model; the session applies the cap.
 //
 // Session-start object, in this order: generatedAt, newestPlan, models, worktree,
 // map, lessons, plans, plansOmitted (only when plans were left out), cwd.
@@ -1505,7 +1511,13 @@ function resolveModels(requested, root) {
   }
   for (const role of FIXED_ROLES) perRole[role] = "session";
   for (const role of FILE_PINNED_ROLES) perRole[role] = agentFileModel(role);
-  const out = { mode, source, plan, buildModel: mode === "best" ? "session" : "opus", perRole };
+  // Issue 333: nothing runs above the model the session started on. This script
+  // cannot see that model, so fit and cheap keep naming opus and say beside it
+  // that the name applies only to a session above Opus; the session applies the
+  // cap, as it already does for helpers (model-routing.md, "Model modes").
+  const out = mode === "best"
+    ? { mode, source, plan, buildModel: "session", perRole }
+    : { mode, source, plan, buildModel: "opus", buildModelApplies: "above-opus", perRole };
   if (warnings.length) out.warning = warnings.join(" ");
   return out;
 }
@@ -1914,9 +1926,15 @@ function mustCheck(args) {
 //   execute   [--plan <file>]             the newest plan (by mtime) or the named
 //                                         one: its progress, its tally, its start
 //                                         commit, the tree
-//   review    --report <file> [--ledger <file>]
+//   review    --report <file> [--ledger <file>] [--plan <file>]
 //                                         the report's Digest and the fix loop's
-//                                         ledger
+//                                         ledger; with --plan, the goal check
+//                                         of the summary that plan names
+// Since issues 333, 328 and 218 a summary carries the owner's exit (stop, issue,
+// build or plan), the goal with its check, and the owner's own words. Stop and
+// issue hand off with questions still open; build and plan need the goal and the
+// words, and a command check's before run on record. The build's and the
+// review's hand-offs read that goal's check (M14, "The goal check").
 // A missing input is refused (error not_found), and so is one of the wrong
 // shape (error bad_shape, with the detail naming what is missing): a pass is
 // never vacuous. Those refusals are the one place this script exits 1, so a
@@ -1928,7 +1946,7 @@ function mustCheck(args) {
 //   {"stage": "...", "pass": true | false, "failed": [{"condition": "...", "detail": "..."}],
 //    "handoff": {...}, "notes": ["..."]}
 //   {"stage": "...", "error": "usage" | "not_found" | "bad_shape", "detail": "..."}
-const CHAIN_USAGE = "usage: session-init.js --chain explore --summary <file> | --chain execute [--plan <file>] | --chain review --report <file> [--ledger <file>]";
+const CHAIN_USAGE = "usage: session-init.js --chain explore --summary <file> | --chain execute [--plan <file>] | --chain review --report <file> [--ledger <file>] [--plan <file>]";
 function chainArgs(argv) {
   const opts = { stage: argv[0] || null };
   for (let i = 1; i < argv.length; i++) {
@@ -1985,6 +2003,100 @@ function reachItems(body) {
   return problems;
 }
 
+// Issues 333, 328 and 218: the exits, the goal and the owner's own words (M14).
+// The words below are the rule's own (hitl-stages.md, "The exits" and "The goal
+// check"); scripts/test-prompt-parity.js holds the three files to the same set.
+const EXITS = ["stop", "issue", "build", "plan"];
+const CHECK_KINDS = ["command", "reader", "owner", "none"];
+const REQUEST_HEADING = "The request, in the owner's words";
+// What the owner is asked when a goal stays unmet. Commands are not named: the
+// plugin build renames them in prompts, never in scripts.
+const THREE_ANSWERS = "Answer one of three ways: keep fixing (the work goes on and the goal check runs again), change the goal (back to exploration, which writes a new summary), or accept it unmet in your own words";
+
+// The `**Next step:**` line, read by its first word: { present, word, raw },
+// word null when the line is missing or names no exit.
+function nextStep(text) {
+  const m = text.match(/^\*\*Next step:\*\*[ \t]*([^\r\n]*)/im);
+  if (!m) return { present: false, word: null, raw: "" };
+  const raw = m[1].trim();
+  const first = (raw.match(/^[A-Za-z]+/) || [""])[0].toLowerCase();
+  return { present: true, word: EXITS.includes(first) ? first : null, raw };
+}
+
+// The `## Goal and check` section: null when there is none, else { goal, check,
+// kind, problem }. The check opens with its kind; a check of none needs its
+// reason after it, as a Reaches item does.
+function readGoal(text) {
+  const body = sectionBody(text, "Goal and check");
+  if (body === null) return null;
+  const goal = ((body.match(/^\*\*Goal:\*\*[ \t]*([^\r\n]*)/im) || [])[1] || "").trim();
+  const check = ((body.match(/^\*\*Check:\*\*[ \t]*([^\r\n]*)/im) || [])[1] || "").trim();
+  const first = (check.match(/^[A-Za-z]+/) || [""])[0].toLowerCase();
+  const kind = CHECK_KINDS.includes(first) ? first : null;
+  let problem = null;
+  if (!goal) problem = "the ## Goal and check section has no **Goal:** line";
+  else if (!check) problem = "the ## Goal and check section has no **Check:** line";
+  else if (!kind) problem = "the **Check:** line opens with \"" + check.slice(0, 40) + "\", not one of " + CHECK_KINDS.slice(0, 3).join(", ") + " or none";
+  else if (kind === "none" && /^none[\s.:;,-]*$/i.test(check)) problem = "the check reads none with no reason; write none - <reason>";
+  return { goal, check, kind, problem };
+}
+
+// The goal step of a command check, as the checks runner's tally reads the
+// summary: { status, reasons }, or { error } when the tally cannot read it as
+// a one-step plan.
+function goalStep(root, summaryAbs) {
+  const t = nodeCaptured([path.join(__dirname, "run-checks.js"), "--plan", summaryAbs, "--tally"], root);
+  let tj = null;
+  try { tj = JSON.parse(t.stdout); } catch { tj = null; }
+  if (!tj || !Array.isArray(tj.steps)) return { error: "run-checks.js --tally could not read it: " + (String(t.stderr || "").trim().split("\n")[0] || "no output") };
+  if (Array.isArray(tj.problems) && tj.problems.length) return { error: "its check lines do not lint: " + tj.problems.map((p) => (p.line ? "line " + p.line + ": " : "") + p.problem).join(" | ") };
+  if (tj.steps.length !== 1) return { error: "a command check is one step line, and it has " + tj.steps.length };
+  return { status: tj.steps[0].status, reasons: tj.steps[0].reasons || [] };
+}
+const stepReading = (s) => s.status + (s.reasons.length ? " (" + s.reasons.join("; ") + ")" : "");
+
+// The goal of the summary a plan names on its `**Exploration summary:**` line,
+// for the build's and the review's hand-offs. null when there is nothing to
+// check: no such line, no goal section, or a check of none. { error } when the
+// named summary cannot be read. Otherwise { summary, kind, ok, why }. With
+// commandOnly (the review), a reader or owner check is not run again, so it
+// reads null too.
+function planGoal(planText, root, commandOnly) {
+  const m = planText.match(/^\*\*Exploration summary:\*\*[ \t]*`?([^`\r\n]+?)`?[ \t]*$/im);
+  if (!m) return null;
+  const rel = m[1].trim();
+  const abs = path.resolve(root, rel);
+  const text = readText(abs);
+  if (text === null) return { error: "the plan's **Exploration summary:** line names " + rel + ", which could not be read" };
+  const goal = readGoal(text);
+  if (goal === null || goal.kind === "none") return null;
+  if (goal.problem) return { summary: rel, kind: goal.kind, ok: false, why: goal.problem };
+  if (goal.kind === "command") {
+    const s = goalStep(root, abs);
+    if (s.error) return { summary: rel, kind: "command", ok: false, why: s.error };
+    return { summary: rel, kind: "command", ok: s.status === "proved", why: "the goal step reads " + stepReading(s) };
+  }
+  if (commandOnly) return null;
+  // A reader or an owner check is met by its result line in the plan: the
+  // runner cannot run either, and the session that built the work types the
+  // line (a stated limit, M14). An accept in the owner's words never passes.
+  const lines = planText.split(/\r?\n/).filter((l) => /^\s*-\s+Goal check:/i.test(l));
+  const met = lines.find((l) => /^\s*-\s+Goal check:\s*met\b/i.test(l));
+  const accepted = lines.some((l) => /accepted unmet by the owner/i.test(l));
+  if (!met) {
+    return { summary: rel, kind: goal.kind, ok: false,
+      why: accepted ? "the plan records the goal as accepted unmet by the owner, which never passes on its own" : "the plan has no `- Goal check: met` line for its " + goal.kind + " check" };
+  }
+  if (goal.kind === "reader") {
+    const r = met.match(/\breport:\s*`?([^`\s]+)`?/i);
+    if (!r) return { summary: rel, kind: "reader", ok: false, why: "a reader check's met line names its report: `- Goal check: met - report: <path>`" };
+    let isFile = false;
+    try { isFile = fs.statSync(path.resolve(root, r[1])).isFile(); } catch { isFile = false; }
+    if (!isFile) return { summary: rel, kind: "reader", ok: false, why: "the `- Goal check: met` line names report " + r[1] + ", which does not exist" };
+  }
+  return { summary: rel, kind: goal.kind, ok: true, why: "met" };
+}
+
 // explore -> create-plan: the closing summary file, in the shape M14 gives
 // (**Mode:**, **Scope dial:**, **Models:**, ## Direction, ## Reaches,
 // ## Open questions).
@@ -2010,21 +2122,66 @@ function chainExplore(opts) {
     .filter((l) => l !== "" && !/^<!--.*-->$/.test(l) && !/^none\.?$/i.test(l));
   const failed = [];
   const notes = [];
-  if (questions.length) failed.push({ condition: "open-questions", detail: questions.length + " open question" + (questions.length === 1 ? "" : "s") + ": " + questions[0] });
-  const reach = reachItems(reachBody);
-  if (reach.length) failed.push({ condition: "reaches", detail: reach.length + " Reaches item" + (reach.length === 1 ? "" : "s") + " to answer: " + reach[0] });
-  // The dial is read by its first word (issue 325, ledger E3): "Expand." and
-  // "Expand (the 10-star version)" read as never offered.
-  const dialWord = (dial.match(/^[A-Za-z]+/) || [""])[0];
-  if (mode.toLowerCase() === "vision") {
-    if (/^(hold|reduce)$/i.test(dialWord)) notes.push("the scope dial reads " + dial);
-    else if (/^expand$/i.test(dialWord)) failed.push({ condition: "scope-dial", detail: "the scope dial reads Expand; the conversation has not narrowed" });
-    else if (directions.length === 1) notes.push("the dial was never offered and one direction is named, read as Hold");
-    else if (directions.length > 1) failed.push({ condition: "scope-dial", detail: "offer the dial: " + directions.length + " directions are named and the dial was never offered" });
-    else failed.push({ condition: "scope-dial", detail: "no direction is named and the dial was never offered" });
-  }
+  // The conditions a summary meets before a plan: the plan and build exits, and
+  // every summary written before the exits existed.
+  const planConditions = () => {
+    if (questions.length) failed.push({ condition: "open-questions", detail: questions.length + " open question" + (questions.length === 1 ? "" : "s") + ": " + questions[0] });
+    const reach = reachItems(reachBody);
+    if (reach.length) failed.push({ condition: "reaches", detail: reach.length + " Reaches item" + (reach.length === 1 ? "" : "s") + " to answer: " + reach[0] });
+    // The dial is read by its first word (issue 325, ledger E3): "Expand." and
+    // "Expand (the 10-star version)" read as never offered.
+    const dialWord = (dial.match(/^[A-Za-z]+/) || [""])[0];
+    if (mode.toLowerCase() === "vision") {
+      if (/^(hold|reduce)$/i.test(dialWord)) notes.push("the scope dial reads " + dial);
+      else if (/^expand$/i.test(dialWord)) failed.push({ condition: "scope-dial", detail: "the scope dial reads Expand; the conversation has not narrowed" });
+      else if (directions.length === 1) notes.push("the dial was never offered and one direction is named, read as Hold");
+      else if (directions.length > 1) failed.push({ condition: "scope-dial", detail: "offer the dial: " + directions.length + " directions are named and the dial was never offered" });
+      else failed.push({ condition: "scope-dial", detail: "no direction is named and the dial was never offered" });
+    }
+  };
   if (!models) notes.push("no **Models:** line; /create-plan writes fit");
-  return chainVerdict("explore", failed, { summary: opts.summary, mode: mode.toLowerCase(), dial, models: models ? models.toLowerCase() : null }, notes);
+  const handoff = { summary: opts.summary, mode: mode.toLowerCase(), dial, models: models ? models.toLowerCase() : null };
+  // Issues 333, 328 and 218. A summary with none of the three newer parts was
+  // written before the exits and hands off as plan with no goal; one with any of
+  // them must carry everything its exit needs, so a half-written one is refused.
+  const next = nextStep(text);
+  const goal = readGoal(text);
+  const requestBody = sectionBody(text, REQUEST_HEADING);
+  if (!next.present && goal === null && requestBody === null) {
+    planConditions();
+    notes.push("written before the exits (no **Next step:** line, no ## Goal and check, no owner's words), so it is read as plan with no goal");
+    return chainVerdict("explore", failed, Object.assign(handoff, { next: "plan" }), notes);
+  }
+  if (!next.word) {
+    failed.push({ condition: "next-step", detail: (next.present ? "the **Next step:** line reads \"" + next.raw.slice(0, 40) + "\", which is not an exit" : "there is no **Next step:** line")
+      + "; show the exits line (stop, issue, build or plan), wait for the owner's word, and write it as the **Next step:** line" });
+    return chainVerdict("explore", failed, handoff, notes);
+  }
+  handoff.next = next.word;
+  // Stop and issue end here or file the summary, so nothing in it has to be
+  // settled; the shape refusals above still apply.
+  if (next.word === "stop" || next.word === "issue") {
+    notes.push("the exit is " + next.word + ": the open questions, the Reaches items and the dial are not checked");
+    return chainVerdict("explore", failed, handoff, notes);
+  }
+  planConditions();
+  if (goal === null) failed.push({ condition: "goal", detail: "there is no ## Goal and check section; write **Goal:** and **Check:**, which opens with command, reader, owner or none" });
+  else if (goal.problem) failed.push({ condition: "goal", detail: goal.problem });
+  else if (goal.kind === "command") {
+    // The runner's before phase, run once by exploration, must be on record and
+    // have shown the check's stated failure: its tally then reads the one step
+    // unproved for the one reason that no after run exists yet.
+    const root = modelsRoot();
+    const s = root === null ? { error: "not inside a git working tree, so the checks runner cannot read it" } : goalStep(root, path.resolve(cwd, opts.summary));
+    if (s.error) failed.push({ condition: "goal", detail: "the command check could not be read: " + s.error });
+    else if (!(s.status === "unproved" && s.reasons.length === 1 && s.reasons[0] === "no after record")) {
+      failed.push({ condition: "goal", detail: "the goal step reads " + stepReading(s) + "; run its before phase once, before the work, and it must show its stated failure" });
+    }
+  }
+  if (goal !== null) Object.assign(handoff, { goal: goal.goal || null, check: goal.kind });
+  const said = requestBody === null ? [] : requestBody.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== "" && !/^<!--.*-->$/.test(l));
+  if (!said.length) failed.push({ condition: "request", detail: "build and plan need the ## " + REQUEST_HEADING + " section, each request quoted as the owner typed or dictated it, at least one line" });
+  return chainVerdict("explore", failed, handoff, notes);
 }
 
 // execute -> review: the plan at 100%, every step proved or noTarget in the
@@ -2092,6 +2249,15 @@ function chainExecute(opts) {
     if (other.length) notes.push("uncommitted tracked changes the plan never committed: " + other.join(", "));
     if (untracked) notes.push(untracked + " untracked file" + (untracked === 1 ? "" : "s"));
   }
+  // Issue 333: the goal of the summary the plan names must be met before the
+  // review is paid for. A plan with no summary line, a summary with no goal
+  // section, or a check of none changes nothing.
+  const goal = planGoal(text, root, false);
+  if (goal && goal.error) return refuse("execute", "not_found", goal.error);
+  if (goal && !goal.ok) {
+    failed.push({ condition: "goal-check", detail: "the " + goal.kind + " goal check of " + goal.summary + " is not met: " + goal.why + ". " + THREE_ANSWERS
+      + "; after an accept, you type the next stage yourself, the review of " + (start ? start.slice(0, 7) + "..HEAD" : "the plan's commits") });
+  } else if (goal) notes.push("the " + goal.kind + " goal check of " + goal.summary + " is met");
   return chainVerdict("execute", failed, { plan: path.basename(planRel), start, head, range: start ? start + "..HEAD" : null }, notes);
 }
 
@@ -2288,6 +2454,19 @@ function chainReview(opts) {
     if (last && last.dirty) notes.push("the last checkpoint " + String(last.sha).slice(0, 7) + " left " + last.dirty + " uncommitted tracked change" + (last.dirty === 1 ? "" : "s") + ", as M4 flags it");
     if (!ids.length) notes.push("the ledger names no finding");
   } else notes.push("no ledger given; its conditions were not checked");
+  // Issue 333: given the plan, a command goal check must still read proved after
+  // the review's fixes. The tally sees only the newest record, so it cannot tell
+  // a run after the fixes from one skipped; the review's own line runs it (M14).
+  if (opts.plan) {
+    const planText = readText(path.resolve(cwd, opts.plan));
+    if (planText === null) return refuse("review", "not_found", opts.plan + " could not be read");
+    const root = modelsRoot();
+    if (root === null) return refuse("review", "not_found", "not inside a git working tree, so the plan's goal check cannot be read");
+    const goal = planGoal(planText, root, true);
+    if (goal && goal.error) return refuse("review", "not_found", goal.error);
+    if (goal && !goal.ok) failed.push({ condition: "goal-check", detail: "the command goal check of " + goal.summary + " no longer reads proved: " + goal.why + ". " + THREE_ANSWERS + "; the hand-off to the write-up holds until then" });
+    else if (goal) notes.push("the command goal check of " + goal.summary + " still reads proved");
+  }
   return chainVerdict("review", failed, { report: opts.report, ledger: opts.ledger || null, lastGreen }, notes);
 }
 function chainCheck(argv) {
