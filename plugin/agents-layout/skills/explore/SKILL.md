@@ -323,4 +323,4 @@ Whether to render and where the file lands are governed by the shared rules frag
 
 Read `.agents/tk/skills/shared/html-outputs.md` in full now and follow it as part of this file.
 
-**Next:** `create-plan`. When this stage's handoff check prints `pass`, open that skill and follow it, as the rules block says. When it does not, or the user said "no chaining", stop here and tell the user to type `$create-plan` in Codex, or `/create-plan` in Antigravity and Gemini CLI.
+**Next:** the user's word at the exits decides: `create-plan` on plan, `create-issue` on issue, nothing more on stop or build. This stage never moves on by itself: show the exits, wait for the word, write it into the summary as its `**Next step:**` line, run the handoff check, and follow the rules block for the exit chosen.

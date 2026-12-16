@@ -691,8 +691,11 @@ function sharedText(raw, fileRel, ctx) {
 function nextLine(stage) {
   const next = STAGES[STAGES.indexOf(stage) + 1];
   if (!next) return '**Next:** none. This is the last stage of the cycle, so no command follows it.';
-  // The plan is approved by the user, in Claude Code too: the one stage that never moves on by itself.
-  if (stage === 'create-plan') return '**Next:** `' + next + '`, on the user\'s go. Present the plan and stop here: the plan is the one place a stage never moves on by itself.';
+  // Since issue 333 exploration always stops at its four exits, in Claude Code
+  // too, and the user's word there decides what follows (the owner's yes, 2026-12-16).
+  if (stage === 'explore') return '**Next:** the user\'s word at the exits decides: `create-plan` on plan, `create-issue` on issue, nothing more on stop or build. This stage never moves on by itself: show the exits, wait for the word, write it into the summary as its `**Next step:**` line, run the handoff check, and follow the rules block for the exit chosen.';
+  // The plan is approved by the user, in Claude Code too: the second place a stage never moves on by itself.
+  if (stage === 'create-plan') return '**Next:** `' + next + '`, on the user\'s go. Present the plan and stop here: the plan is the second place a stage never moves on by itself, after the exits at the end of exploration.';
   return '**Next:** `' + next + '`. When this stage\'s handoff check prints `pass`, open that skill and follow it, as the rules block says. When it does not, or the user said "no chaining", stop here and tell the user to type `$' + next + '` in Codex, or `/' + next + '` in Antigravity and Gemini CLI.';
 }
 

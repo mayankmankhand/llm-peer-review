@@ -284,4 +284,4 @@ Read `.agents/tk/skills/shared/html-outputs.md` in full now and follow it as par
 
 Read `.agents/tk/skills/shared/html-viewing.md` in full now and follow it as part of this file.
 
-**Next:** `execute`, on the user's go. Present the plan and stop here: the plan is the one place a stage never moves on by itself.
+**Next:** `execute`, on the user's go. Present the plan and stop here: the plan is the second place a stage never moves on by itself, after the exits at the end of exploration.

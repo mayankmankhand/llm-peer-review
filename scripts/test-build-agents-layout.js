@@ -319,8 +319,9 @@ const codexWording = {
 }
 
 // 5. Each stage ends by naming the next stage and its command, and the last
-//    stage names none. The plan stage names the next stage only: it waits for
-//    the user's go (issue #314; case 22 pins the lines word for word).
+//    stage names none. The plan stage and exploration name the next stage only:
+//    the plan waits for the user's go, and exploration for the user's word at
+//    its exits (issues #314 and 333; case 22 pins the lines word for word).
 {
   const bad = [];
   for (const stage of ['explore', 'create-plan', 'execute', 'review', 'document']) {
@@ -328,7 +329,7 @@ const codexWording = {
     const last = lines[lines.length - 1] || '';
     const next = STAGE_NEXT[stage];
     const ok = last.startsWith('**Next:**') && (!next ? /\bnone\b/.test(last) && !last.includes('`$')
-      : stage === 'create-plan' ? last.includes('`' + next + '`') && !last.includes('`$')
+      : stage === 'create-plan' || stage === 'explore' ? last.includes('`' + next + '`') && !last.includes('`$')
         : last.includes('`$' + next + '`') && last.includes('`/' + next + '`'));
     if (!ok) bad.push(stage + ': ' + last.slice(0, 120));
   }
@@ -670,11 +671,13 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
 // copy carries the script that decides a handoff. Literals, as approved.
 {
   const block = L('AGENTS.md');
-  const TEXT_1 = '- **Stages move on by themselves.** As in Claude Code, a stage that finishes cleanly starts the next one: run the stage\'s own handoff check first (`node .agents/tk/scripts/session-init.js --chain <stage>`, with the options the stage names), and when it prints `pass`, open the next stage\'s skill and follow it in this session. The plan is the one stop: after the plan stage, present the plan and wait for the user\'s go. When the user says "no chaining", or the check does not print `pass`, stop at the stage\'s `Next:` line and tell the user which command to type.';
+  const TEXT_1 = '- **Stages move on by themselves.** As in Claude Code, a stage that finishes cleanly starts the next one: run the stage\'s own handoff check first (`node .agents/tk/scripts/session-init.js --chain <stage>`, with the options the stage names), and when it prints `pass`, open the next stage\'s skill and follow it in this session. There are two stops. Exploration always stops at its exits: offer stop, issue, build or plan in one line, wait for the user\'s word, write it into the summary as its `**Next step:**` line, and only then run the handoff check; build makes the change in this session, runs the goal check and saves one checkpoint, and plan opens the plan stage. The plan is the second stop: after the plan stage, present the plan and wait for the user\'s go. When the user says "no chaining", or the check does not print `pass`, stop at the stage\'s `Next:` line and tell the user which command to type.';
   const moves = (next) => '**Next:** `' + next + '`. When this stage\'s handoff check prints `pass`, open that skill and follow it, as the rules block says. When it does not, or the user said "no chaining", stop here and tell the user to type `$' + next + '` in Codex, or `/' + next + '` in Antigravity and Gemini CLI.';
+  // Issue 333: exploration always stops at its exits, so its line names what each
+  // exit starts, and the plan's line is the second stop (the owner's yes, 2026-12-16).
   const LAST_LINE = {
-    explore: moves('create-plan'),
-    'create-plan': '**Next:** `execute`, on the user\'s go. Present the plan and stop here: the plan is the one place a stage never moves on by itself.',
+    explore: '**Next:** the user\'s word at the exits decides: `create-plan` on plan, `create-issue` on issue, nothing more on stop or build. This stage never moves on by itself: show the exits, wait for the word, write it into the summary as its `**Next step:**` line, run the handoff check, and follow the rules block for the exit chosen.',
+    'create-plan': '**Next:** `execute`, on the user\'s go. Present the plan and stop here: the plan is the second place a stage never moves on by itself, after the exits at the end of exploration.',
     execute: moves('review'),
     review: moves('document'),
     document: '**Next:** none. This is the last stage of the cycle, so no command follows it.',
@@ -687,6 +690,7 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   const stale = promptRels().filter(r => /Outside Claude Code no stage starts the next one by itself|Nothing starts the next stage by itself here/.test(L(r)));
   const parts = {
     text1: block.includes(TEXT_1),
+    readBack: block.split('\n').some(l => l.startsWith('- **Read the request back.** Before the first question or the first action on a request,')),
     oldGone: !block.includes('One stage at a time') && stale.length === 0,
     nextLines: wrong.length === 0,
     handoffScript: has('tk/scripts/session-init.js'),

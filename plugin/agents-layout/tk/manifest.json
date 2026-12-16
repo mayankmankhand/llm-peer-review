@@ -5,7 +5,7 @@
       "path": "AGENTS.md",
       "tool": "all",
       "block": true,
-      "sha256": "40bde2d9ded9ca1f8ac2b7d8f58770f16e11c41f8ef7ff2c8223dd4939a46256"
+      "sha256": "d0dae04c1f14056ecc325f6f1f355334d862ea8c1ee12eb3d86a610bd53dcb2a"
     },
     "antigravity/agents/audit-skeptic.md": {
       "path": ".agents/agents/audit-skeptic.md",
@@ -305,7 +305,7 @@
     "skills/create-plan/SKILL.md": {
       "path": ".agents/skills/create-plan/SKILL.md",
       "tool": "all",
-      "sha256": "8a1d6b507ccef1f533c83573051fadf60c2f95a1af1a7b08898e28353a20dd5d"
+      "sha256": "05e3e4c890808b5b8b690d4654468a17b2ae8a189108770fbdbefd4c3e0ae9b3"
     },
     "skills/design-rules/SKILL.md": {
       "path": ".agents/skills/design-rules/SKILL.md",
@@ -340,7 +340,7 @@
     "skills/explore/SKILL.md": {
       "path": ".agents/skills/explore/SKILL.md",
       "tool": "all",
-      "sha256": "2f51be9bcf1fcf1deb7b15e46f92081fd6afd05ebb4df6cdaed6aa081f8e9246"
+      "sha256": "33371e940c4612085392d67a6de4b94c1faebb24f9fa1e7bf2362e755ee44660"
     },
     "skills/html-viewing/SKILL.md": {
       "path": ".agents/skills/html-viewing/SKILL.md",
@@ -910,7 +910,7 @@
     "tk/skills/shared/toolkit-reference.md": {
       "path": ".agents/tk/skills/shared/toolkit-reference.md",
       "tool": "all",
-      "sha256": "8861ced970fc5ce5599d7e5218aac995a110c8911a08dad824ca0c4147411fad"
+      "sha256": "20ac5fed633378bf4190a73a0545f8a503ecd59db4e5f3fb2caf7a1f1ea393d8"
     },
     "tk/version.json": {
       "path": ".agents/tk/version.json",

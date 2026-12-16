@@ -10,8 +10,8 @@ The long manual: workflow, command table, plans, map, lessons, ledger, design, H
 
 <rules>
 
-1. **Auto by default** - The loop runs automatically per the toolkit's `hitl-loop` and `hitl-stages` fragments (rules M1 to M17), which each loop stage either inlines or cites by path; a human is paged only per M1, stages hand off to each other automatically (M14), and two per-run opt-outs restore manual behavior: "report only" for auto-fixing (M10), "no chaining" for the stage handoff (M14)
-2. **Ask questions** - If something is unclear, ask before assuming
+1. **Auto by default** - The loop runs automatically per the toolkit's `hitl-loop` and `hitl-stages` fragments (rules M1 to M17), which each loop stage either inlines or cites by path; a human is paged only per M1, stages hand off to each other automatically (M14) except that `/tk:explore` always stops at its exits (stop, issue, build or plan) and waits for my word, and two per-run opt-outs restore manual behavior: "report only" for auto-fixing (M10), "no chaining" for the stage handoff (M14)
+2. **Ask questions** - Before the first question or action on a request, in a command or typed outside one, read it back in one line: what will be done, what is in and out, where you will look, and where you will stop, counting back a list or several sources I gave. Ask only when two readings would lead to different work; otherwise state your reading and go on. If something else is unclear, ask before assuming
 3. **Explain simply** - Use plain English, avoid jargon. A rule or finding code (M3, C-21, R5) in anything written for me says in plain words what it is and what it means for me on its first mention, looked up in its own file rather than recalled; that sentence carries no file name, hash or code term, which belong in the receipt row or the step's file list
 4. **Show your work** - Tell me what you're doing and why. Before anything expected to take over a minute, say in one line what is coming, and answer every question I ask before moving on
 5. **Use the Skill tool for /tk:create-plan, /tk:review, and /tk:review-*** - Never manually replicate these commands or skills. If the user says "create plan" or "review", invoke the appropriate command or skill via the Skill tool so the template is followed.
@@ -29,9 +29,9 @@ The full loop mechanics live in `${CLAUDE_PLUGIN_ROOT}/skills/shared/hitl-loop.m
 
 We follow this flow for features. You type the steps marked **(you)**; the rest chain automatically per M14, and "no chaining" on any run stops after that stage:
 0. `/tk:worktree` - **(you, optional)** Create an isolated worktree for parallel work
-1. `/tk:explore` - **(you)** Understand the problem, ask clarifying questions
-2. `/tk:create-plan` - *chains from `/tk:explore` once the conversation converges* - Create a step-by-step plan with status tracking, then stop for approval
-3. `/tk:execute` - **(you: approve the plan)** Build it, updating the plan as we go
+1. `/tk:explore` - **(you)** Read the request back, agree the goal and its check, ask clarifying questions, then stop at the exits for your word: stop, issue, build or plan (M14). Build makes the change in that session, runs the goal check and saves a checkpoint, with no plan, review or write-up
+2. `/tk:create-plan` - *starts on your word "plan" at the exits* - Create a step-by-step plan with status tracking, then stop for approval
+3. `/tk:execute` - **(you: approve the plan)** Build it, updating the plan as we go, and end on the goal check from the exploration's summary
 4. `/tk:review` - *chains from `/tk:execute` on a clean finish* - it finds issues, dedups them, audits them (M2), auto-fixes the survivors, re-verifies, and exits each finding as page, digest, or log - see command table below. Use a specific `/tk:review-*` command instead when you know which lens you need
 5. `/tk:document` - *chains from `/tk:review` once the loop settles* - Update documentation; from a worktree it opens the PR, or, where the repo lands locally, saves the PR text for `/tk:merge`
 6. `/tk:merge` - **(you, for worktree PRs)** Land finished PRs on main in the order you name, each checked for lost work and contradicting decisions before it lands
@@ -89,7 +89,7 @@ Plans are saved in `plans/` at the project root as `PLAN-*.md` files. They are g
 
 ### Codebase Map
 
-`CODEBASE_MAP.md` is an auto-generated semantic map (module purposes, entry points, conventions, gotchas, navigation guide). It is produced by `/tk:index`, which orchestrates parallel Claude subagents over the codebase. `/tk:explore`, `/tk:create-plan`, and `/tk:pair-debug` read it at session start to save tokens. They regenerate it on their own when it is missing or 10 or more commits behind, `/tk:merge` offers a refresh after a landing, and `/tk:document` never touches it (M12). The file is gitignored (per-user, per-machine) and should not be edited manually - always use `/tk:index`.
+`CODEBASE_MAP.md` is an auto-generated semantic map (module purposes, entry points, conventions, gotchas, navigation guide). It is produced by `/tk:index`, which orchestrates parallel Claude subagents over the codebase. `/tk:explore`, `/tk:create-plan`, and `/tk:pair-debug` read it at session start to save tokens. They generate it on their own when it is missing. When it is 10 or more commits behind, `/tk:explore` and `/tk:create-plan` offer a refresh and wait for your word, and `/tk:pair-debug` refreshes it on its own. `/tk:merge` offers a refresh after a landing, and `/tk:document` never touches it (M12). The file is gitignored (per-user, per-machine) and should not be edited manually - always use `/tk:index`.
 
 ### Lessons
 
@@ -235,7 +235,7 @@ Each cycle picks how its helpers run. `/tk:explore` asks "Models: best, fit or c
 - **fit** (the default) - the review and map helpers run on the measured settings (review helpers on Opus, the map helper on Sonnet), never above your session model.
 - **cheap** - the review and map helpers run on Sonnet: cheaper, but in the toolkit's planted-bug test the Sonnet review helpers missed a bug the Opus ones caught.
 
-The judges (the audit, the fix check, the plan and design critics) and code-writing run on your session model in every mode. A `mode:best`, `mode:fit` or `mode:cheap` word on `/tk:review`, `/tk:review-full`, `/tk:index`, or a `/review-<kind>` skill that fans out (code, ux, copy, plan, commands) sets the mode for that one run; the single-pass kinds (security, deps, browser) dispatch no finder, so the word changes nothing there. A plan's mode lapses once its commits are pushed. Fit and cheap plans are built on Opus, in a fresh session unless yours already runs on Opus; `/tk:create-plan` gives the steps. The details are in `${CLAUDE_PLUGIN_ROOT}/skills/shared/model-routing.md`.
+The judges (the audit, the fix check, the plan and design critics) and code-writing run on your session model in every mode. A `mode:best`, `mode:fit` or `mode:cheap` word on `/tk:review`, `/tk:review-full`, `/tk:index`, or a `/review-<kind>` skill that fans out (code, ux, copy, plan, commands) sets the mode for that one run; the single-pass kinds (security, deps, browser) dispatch no finder, so the word changes nothing there. A plan's mode lapses once its commits are pushed. Nothing runs above the model your session started on: a fit or cheap plan moves to a fresh Opus session only when yours runs above Opus, and on Opus or below "go" builds in the same session in every mode; `/tk:create-plan` gives the steps. When two or three modes come to the same thing for your session's model, `/tk:explore` says so or does not ask. The details are in `${CLAUDE_PLUGIN_ROOT}/skills/shared/model-routing.md`.
 
 ---
 

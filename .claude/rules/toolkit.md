@@ -10,8 +10,8 @@ This project runs the LLM Peer Review toolkit. On the plugin its commands are ty
 
 <rules>
 
-1. **Auto by default** - The loop runs automatically per the toolkit's `hitl-loop` and `hitl-stages` fragments (rules M1 to M17), which each loop stage either inlines or cites by path; a human is paged only per M1, stages hand off to each other automatically (M14), and two per-run opt-outs restore manual behavior: "report only" for auto-fixing (M10), "no chaining" for the stage handoff (M14)
-2. **Ask questions** - If something is unclear, ask before assuming
+1. **Auto by default** - The loop runs automatically per the toolkit's `hitl-loop` and `hitl-stages` fragments (rules M1 to M17), which each loop stage either inlines or cites by path; a human is paged only per M1, stages hand off to each other automatically (M14) except that `/explore` always stops at its exits (stop, issue, build or plan) and waits for my word, and two per-run opt-outs restore manual behavior: "report only" for auto-fixing (M10), "no chaining" for the stage handoff (M14)
+2. **Ask questions** - Before the first question or action on a request, in a command or typed outside one, read it back in one line: what will be done, what is in and out, where you will look, and where you will stop, counting back a list or several sources I gave. Ask only when two readings would lead to different work; otherwise state your reading and go on. If something else is unclear, ask before assuming
 3. **Explain simply** - Use plain English, avoid jargon. A rule or finding code (M3, C-21, R5) in anything written for me says in plain words what it is and what it means for me on its first mention, looked up in its own file rather than recalled; that sentence carries no file name, hash or code term, which belong in the receipt row or the step's file list
 4. **Show your work** - Tell me what you're doing and why. Before anything expected to take over a minute, say in one line what is coming, and answer every question I ask before moving on
 5. **Use the Skill tool for /create-plan, /review, and /review-*** - Never manually replicate these commands or skills. If the user says "create plan" or "review", invoke the appropriate command or skill via the Skill tool so the template is followed.
@@ -23,7 +23,7 @@ This project runs the LLM Peer Review toolkit. On the plugin its commands are ty
 
 ### The Workflow
 
-You type `/explore`, approve the plan, and the rest chains (M14): `/explore` -> `/create-plan` -> `/execute` -> `/review` -> `/document`. `/worktree` first when you want an isolated parallel session. `/ask-gpt`, `/ask-gemini`, and `/peer-review` are human-triggered and never chained into.
+You type `/explore`, agree the goal and its check, and pick an exit: stop, issue, build or plan (M14). On build, the change is made, its goal is checked and it is saved, with no plan, review or write-up. On plan, the plan waits for your go, then the rest chains: `/explore` -> `/create-plan` -> `/execute` -> `/review` -> `/document`. `/worktree` first when you want an isolated parallel session. `/ask-gpt`, `/ask-gemini`, and `/peer-review` are human-triggered and never chained into.
 
 ## Git
 
