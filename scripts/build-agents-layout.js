@@ -307,7 +307,7 @@ const LAYOUT_OVERRIDES = {
   'commands/create-plan.md': [
     // The plan is ready on the user's go, in this session: no model mode decides where it is built.
     {
-      phrase: 'Close by telling the user the plan is ready, in the form its Models line asks for:\n\n- **best:** saying "go" runs `/execute` in this session.\n- **fit or cheap:** the plan is built on Opus. When this session already runs on Opus, saying "go" runs `/execute` here. Otherwise give the steps: start a new session, run `/model opus`, then `/execute`; the plan file carries everything the build needs, and a model switch inside this conversation would re-read all of it uncached, which costs more than the fresh start.',
+      phrase: 'Close by telling the user the plan is ready, in the form its Models line asks for:\n\n- **best:** saying "go" runs `/execute` in this session.\n- **fit or cheap:** saying "go" runs `/execute` in this session too, unless this session runs above Opus, because nothing runs above the model the session started on ("Model modes" in `.claude/skills/shared/model-routing.md`).\n- **fit or cheap, on a session above Opus:** the plan is built on Opus. Give the steps: start a new session, run `/model opus`, then `/execute`; the plan file carries everything the build needs, and a model switch inside this conversation would re-read all of it uncached, which costs more than the fresh start.',
       replace: 'Close by telling the user the plan is ready: saying "go" runs `/execute` in this session.',
     },
   ],

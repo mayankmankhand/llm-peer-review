@@ -16,7 +16,7 @@ Based on our full exchange, produce a markdown plan document.
 
 Check if `CODEBASE_MAP.md` exists (`map.exists` in the JSON; if the script was unavailable, look in the project root).
 
-**If it exists:** Read it. The module guide tells you which files are involved in the work, and the navigation guide helps you write task steps that match the project's structure. When `map.stale` in the session JSON is true (10 or more commits behind), run `/index mode:<m>` automatically per M12 (`.agents/tk/skills/shared/hitl-stages.md`), with `<m>` the exploration's Models answer (fit when it gave none), then read the fresh map.
+**If it exists:** Read it. The module guide tells you which files are involved in the work, and the navigation guide helps you write task steps that match the project's structure. When `map.stale` in the session JSON is true (10 or more commits behind), offer the refresh as M12 says (`.agents/tk/skills/shared/hitl-stages.md`), in one line, and wait for the owner's word, unless they already answered that offer in this conversation. On a yes, run `/index mode:<m>`, with `<m>` the exploration's Models answer (fit when it gave none), then read the fresh map; on a no, read the map as it is.
 
 **If it does not exist:** Tell the user "No codebase map found. Generating one now with `/index`. This is a one-time setup that may take a minute, and it runs several helpers at once." Then invoke `/index mode:<m>`, with `<m>` the exploration's Models answer (fit when it gave none). After it completes, read the new map and proceed.
 
@@ -55,7 +55,8 @@ If `.claude/toolkit/plan-gate.md` exists, read it in full now and apply it here;
   - 🟥 To Do
 - Include dynamic tracking of overall progress percentage (at top)
 - Write the exploration's Models answer (best, fit or cheap; fit when it gave none) as the `**Models:**` line under the progress line: while the plan is unfinished, `session-init.js` reads it to pick each helper's model
-- Open the plan with an `## In plain words` block right under the header lines, in place of a TLDR: the exploration summary's block, carried over and updated to the plan, with its five labels (**The problem:**, **The goal and how we will know:**, **The cost:**, **What is left out:**, **What changes for you:**) in everyday words someone who never saw the work can follow. The cost names money and time, or says nothing is spent. The block goes below the `**Models:**` line, which stays in the header
+- Write the exploration summary's path as the `**Exploration summary:**` line under the `**Models:**` line: the plan critic reads it, and `/execute` runs that summary's goal check when the build ends (M14), so the goal is named there and never copied into the plan
+- Open the plan with an `## In plain words` block right under the header lines, in place of a TLDR: the exploration summary's block, carried over and updated to the plan, with its five labels (**The problem:**, **The goal and how we will know:**, **The cost:**, **What is left out:**, **What changes for you:**) in everyday words someone who never saw the work can follow. The cost names money and time, or says nothing is spent. The block goes below the `**Exploration summary:**` line; the header lines stay above it
 - Add no scope or complexity beyond the details the conversation settled
 - Steps should be modular, elegant, minimal, and integrate seamlessly within the existing codebase
 - A rule or finding code in the plan carries what it means in plain words on its first mention, with the code in brackets, looked up in its own file rather than recalled: the plan is what the owner approves, and a bare code is one they cannot read (Rule 3 of the always-on rules file, applied to the plan)
@@ -128,6 +129,7 @@ An id is letters, digits, `.`, `_` and `-`. A command is one read-only line the 
 
 **Overall Progress:** `0%`
 **Models:** fit
+**Exploration summary:** `reports/explore/<stamp>-<slug>.md`
 
 ## In plain words
 - **The problem:** What goes wrong today, and for whom.
@@ -268,9 +270,9 @@ Then show it to the user per the **"Viewing the Artifact"** rules in `.agents/tk
 
 ## The Chain Stops Here (M14)
 
-Present the plan and stop. Plan approval is the cycle's one human gate, so **`/execute` is never invoked automatically**, however clear the plan looks (M14 in `.agents/tk/skills/shared/hitl-stages.md`).
+Present the plan and stop. The plan is the owner's second stop, after the exits, so **`/execute` is never invoked automatically**, however clear the plan looks (M14 in `.agents/tk/skills/shared/hitl-stages.md`).
 
-This is the loop's one deliberate non-chaining handoff. It is written down precisely because chaining is the norm everywhere else: an unstated exception drifts into a chain.
+This and the exits are the loop's deliberate stops. They are written down precisely because chaining is the norm everywhere else: an unstated exception drifts into a chain.
 
 Close by telling the user the plan is ready: saying "go" runs `/execute` in this session.
 

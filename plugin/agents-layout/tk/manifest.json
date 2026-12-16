@@ -45,7 +45,7 @@
     "antigravity/agents/plan-critic.md": {
       "path": ".agents/agents/plan-critic.md",
       "tool": "antigravity",
-      "sha256": "381acd4ae33e02a5d256437ea1a8013c1c75ac8ad690a9198f42044488874061"
+      "sha256": "8c2faf201e22837eb35c7a3dab6a1930b07642d5f156403246321797d80e028d"
     },
     "antigravity/agents/review-browser-finder.md": {
       "path": ".agents/agents/review-browser-finder.md",
@@ -125,7 +125,7 @@
     "codex/agents/plan-critic.toml": {
       "path": ".codex/agents/plan-critic.toml",
       "tool": "codex",
-      "sha256": "50acc23054fc52843c105a4aab1ecc5fb6428dccf57a8b7d549f7d75f2f27eb5"
+      "sha256": "c6bacab2e39f5d9e3510af5e4556e2931105d7a80413ad7994b0a157cf212697"
     },
     "codex/agents/review-browser-finder.toml": {
       "path": ".codex/agents/review-browser-finder.toml",
@@ -235,7 +235,7 @@
     "gemini/agents/plan-critic.md": {
       "path": ".gemini/agents/plan-critic.md",
       "tool": "gemini",
-      "sha256": "53793bc5a239750f26702b2b84d384ecb354051e7747852eb063d0f395072e24"
+      "sha256": "6ad57acce5b8f4ffcdb9fce9ffa597be092eb2bbea01cbeda46bce902e16cf7e"
     },
     "gemini/agents/review-browser-finder.md": {
       "path": ".gemini/agents/review-browser-finder.md",
@@ -305,7 +305,7 @@
     "skills/create-plan/SKILL.md": {
       "path": ".agents/skills/create-plan/SKILL.md",
       "tool": "all",
-      "sha256": "35f36047da627bbdd5f52c801edbd78d2ddaf2ced1e51727e076690671abdbfb"
+      "sha256": "8a1d6b507ccef1f533c83573051fadf60c2f95a1af1a7b08898e28353a20dd5d"
     },
     "skills/design-rules/SKILL.md": {
       "path": ".agents/skills/design-rules/SKILL.md",
