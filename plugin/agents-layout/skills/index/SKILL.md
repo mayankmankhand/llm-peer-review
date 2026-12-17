@@ -21,7 +21,7 @@ description: "Codebase Map Generator (Index)"
 <procedure>
 
 ### Step 1: Scan the codebase
-First resolve the model mode: run `node .agents/tk/scripts/session-init.js --models`, adding `--mode <m>` when the arguments carry a `mode:<m>` word, and say "Models: <models.mode>" as your first line. `models.perRole["index-mapper"]` decides the mapper's model for Steps 2 and 3, as `.agents/tk/skills/shared/model-routing.md` says under "Starting a helper"; call it `{mapperModel}`, reading `session` as this session's model and `cheaper` as the model that page names.
+First resolve the model mode: run `node .agents/tk/scripts/session-init.js --models`, adding `--mode <m>` when the arguments carry a `mode:<m>` word, and say "Models: <models.mode>" as your first line. `models.perRole["index-mapper"]` decides the mapper's model for Steps 2 and 3, as `.agents/tk/skills/shared/model-routing.md` says under "Starting a helper"; call it `{mapperModel}`, reading `session` as this session's model and a tier as the model that page's tier map gives it.
 
 Then run the deterministic scanner and capture its JSON output. When the arguments carry the word `full`, run the full scan:
 

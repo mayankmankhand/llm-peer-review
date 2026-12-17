@@ -255,7 +255,7 @@ const TOOLKIT_STAMP = /<!-- Toolkit version: [^|]+\|/;
 const COPY_ROSTER = '`.agents/tk/skills/shared/model-routing.md`';
 // Where that page says how a helper's start takes its model (issue #337).
 const COPY_STARTING = COPY_ROSTER + ' says under "Starting a helper"';
-const COPY_HELPER_MODEL = 'started as ' + COPY_STARTING + ' for its `models.perRole` value (in Codex, `cheaper` passes cheap\'s model and `session` passes none; when Codex refuses the name, start that helper once more with no model and say so in one line), at the thinking level its helper file names (the roster on the same page), inside the write-guard as `AGENTS.md` says: here a helper can change files.';
+const COPY_HELPER_MODEL = 'started as ' + COPY_STARTING + ' for its `models.perRole` value (in Codex, a tier passes the model the page\'s tier map gives it and `session` passes none; when Codex refuses the name, start that helper once more with no model and say so in one line), at the thinking level its helper file names (the roster on the same page), inside the write-guard as `AGENTS.md` says: here a helper can change files.';
 // Phrases the layout writes its own way, by source file.
 const LAYOUT_OVERRIDES = {
   // Issue #329, kinds b and c of the owner's approved wording (plan 1a, part 4).
@@ -393,7 +393,7 @@ const LINE_CUTS = {
   ],
   // Issue #329, kind c: the copy asks no Models question and picks no model.
   'commands/index.md': [
-    { opens: 'First resolve the model mode: run', replace: 'First resolve the model mode: run `node .agents/tk/scripts/session-init.js --models`, adding `--mode <m>` when the arguments carry a `mode:<m>` word, and say "Models: <models.mode>" as your first line. `models.perRole["index-mapper"]` decides the mapper\'s model for Steps 2 and 3, as ' + COPY_STARTING + '; call it `{mapperModel}`, reading `session` as this session\'s model and `cheaper` as the model that page names.' },
+    { opens: 'First resolve the model mode: run', replace: 'First resolve the model mode: run `node .agents/tk/scripts/session-init.js --models`, adding `--mode <m>` when the arguments carry a `mode:<m>` word, and say "Models: <models.mode>" as your first line. `models.perRole["index-mapper"]` decides the mapper\'s model for Steps 2 and 3, as ' + COPY_STARTING + '; call it `{mapperModel}`, reading `session` as this session\'s model and a tier as the model that page\'s tier map gives it.' },
   ],
 };
 for (const kind of ['code', 'copy', 'commands', 'plan', 'ux']) {
@@ -871,12 +871,19 @@ function buildLayout(opts) {
   if (fs.existsSync(lessonsSeed)) put('tk/seed/LESSONS-detail.md', rewrite(fs.readFileSync(lessonsSeed, 'utf8'), 'seed/LESSONS-detail.md', ctx));
   else ctx.unresolved.push('tk/seed/LESSONS-detail.md: missing source seed/LESSONS-detail.md');
 
+  // Each helper's tier as Claude Code's agent file names it (issue #337, the
+  // owner's tier map): the copy's startup script reads it to resolve a mode as
+  // Claude Code does, and the copy's page about models maps each tier to a model.
+  const roster = {};
   for (const agent of inv.agents) {
     const h = helperFiles(agent, ctx);
     put('codex/agents/' + agent.name + '.toml', h.codex);
     put('antigravity/agents/' + agent.name + '.md', h.antigravity);
     put('gemini/agents/' + agent.name + '.md', h.gemini);
+    const fm = parseFrontmatter(fs.readFileSync(agent.abs, 'utf8'));
+    roster[agent.name] = fm.fields.model !== undefined ? yamlScalar(fm.fields.model) : 'inherit';
   }
+  put('tk/roster.json', JSON.stringify(roster, null, 2) + '\n');
   put('codex/config.toml', CODEX_CONFIG);
   put('codex/rules/tk-checkpoint.rules', CODEX_RULES);
   put('codex/rules/tk-sends.rules', SENDS_RULES);

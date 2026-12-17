@@ -5,7 +5,7 @@
       "path": "AGENTS.md",
       "tool": "all",
       "block": true,
-      "sha256": "0f437bcbe5f9ddbe474482fd4d9c2d99f6c25bb91bb2ff7bb820edc1882373c7"
+      "sha256": "b3db4c7e74b55a57c2d3affac8c5711d62ea86ba91c6f6236e26bbecad965f9f"
     },
     "antigravity/agents/audit-skeptic.md": {
       "path": ".agents/agents/audit-skeptic.md",
@@ -355,7 +355,7 @@
     "skills/index/SKILL.md": {
       "path": ".agents/skills/index/SKILL.md",
       "tool": "all",
-      "sha256": "67e6bc0da06c6c5fb8af99f69922194cbcf8b511f974f7305dfdfd767200ba4b"
+      "sha256": "e8ff65893812784030ac0442ccffd00ac13800d7a7f1bda03734954548aacefc"
     },
     "skills/learning-opportunity/SKILL.md": {
       "path": ".agents/skills/learning-opportunity/SKILL.md",
@@ -550,7 +550,7 @@
     "skills/review/SKILL.md": {
       "path": ".agents/skills/review/SKILL.md",
       "tool": "all",
-      "sha256": "9bc565f81d1abc794a4eb3e91fa24b836612b88e4eb2ecd46ccb71e574bdb88d"
+      "sha256": "e14a213bc4cfd7e8909afda28fa50f83f5a7f3c4d197a52046b909abb66ac846"
     },
     "skills/security-audit/SKILL.md": {
       "path": ".agents/skills/security-audit/SKILL.md",
@@ -616,6 +616,11 @@
       "path": ".agents/tk/README.md",
       "tool": "all",
       "sha256": "a1de6ac4c4f039e4e76ead9c213d844bde2e1c28333de5b7df432e8da6361810"
+    },
+    "tk/roster.json": {
+      "path": ".agents/tk/roster.json",
+      "tool": "all",
+      "sha256": "13335f9b904f7011e650cecc8ad006c3c646b6b1556c91669eae0cea80c5d49a"
     },
     "tk/scripts/ask-gemini.js": {
       "path": ".agents/tk/scripts/ask-gemini.js",
@@ -710,7 +715,7 @@
     "tk/scripts/session-init.js": {
       "path": ".agents/tk/scripts/session-init.js",
       "tool": "all",
-      "sha256": "785e6caeb5ea858c805a15d30bd3fa45b6c752c49037f3d710de9cbb888179db"
+      "sha256": "47f2742aa55434f4d521d7048cec4e14e727961a594bc9e1c9cb061732bded7e"
     },
     "tk/scripts/write-guard.js": {
       "path": ".agents/tk/scripts/write-guard.js",
@@ -850,7 +855,7 @@
     "tk/skills/shared/model-routing.md": {
       "path": ".agents/tk/skills/shared/model-routing.md",
       "tool": "all",
-      "sha256": "c1ae5bd8f0d78671c7cc74aa9945eff26ea0776b862fbdc6193d52dd9930ff70"
+      "sha256": "8eb90775a140b1f78d0e55eeba7470249c17d3dfb373db8e04024ad6e65957d3"
     },
     "tk/skills/shared/reading-budget.md": {
       "path": ".agents/tk/skills/shared/reading-budget.md",

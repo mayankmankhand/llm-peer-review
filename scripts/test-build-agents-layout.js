@@ -263,7 +263,7 @@ const codexWording = {
     ['a', null, 'A missing file means this project has no gate.'],
     ['a', null, 'A missing file, or a file with no questions or labels in it, means the toolkit\'s lists apply.'],
     ['b1', 'skills/review/SKILL.md', 'those rows come from `.claude/toolkit/review-kinds.md`: when Phase 1 has not read it in this run, read it now (when it does not exist, this project has no kinds of its own), and run nothing else.'],
-    ['b2', 'skills/review/SKILL.md', 'started as `.agents/tk/skills/shared/model-routing.md` says under "Starting a helper" for its `models.perRole` value (in Codex, `cheaper` passes cheap\'s model and `session` passes none; when Codex refuses the name, start that helper once more with no model and say so in one line), at the thinking level its helper file names (the roster on the same page), inside the write-guard as `AGENTS.md` says: here a helper can change files.'],
+    ['b2', 'skills/review/SKILL.md', 'started as `.agents/tk/skills/shared/model-routing.md` says under "Starting a helper" for its `models.perRole` value (in Codex, a tier passes the model the page\'s tier map gives it and `session` passes none; when Codex refuses the name, start that helper once more with no model and say so in one line), at the thinking level its helper file names (the roster on the same page), inside the write-guard as `AGENTS.md` says: here a helper can change files.'],
     ['b2', 'skills/review/SKILL.md', 'dispatch `general-purpose` carrying the same `model` plus what'],
     ['c1', 'skills/review-code/SKILL.md', '**Model mode.** Not in a direct run here: every finder starts with no model, on the model this session uses, as "Model modes" in `.agents/tk/skills/shared/model-routing.md` says.'],
     ['c1', 'skills/review-copy/SKILL.md', '**Model mode.** Not in a direct run here: every finder starts with no model, on the model this session uses, as "Model modes" in `.agents/tk/skills/shared/model-routing.md` says.'],
@@ -275,7 +275,7 @@ const codexWording = {
     ['c2', 'skills/review-full/SKILL.md', 'first run `node .agents/tk/scripts/session-init.js --models`, adding `--mode <m>` when the arguments carry a `mode:<m>` word, and say "Models: <models.mode>" in one line; then run five'],
     ['c2', 'skills/review-full/SKILL.md', 'four per-kind finders, each started as `.agents/tk/skills/shared/model-routing.md` says under "Starting a helper" for its `models.perRole` value (the roster'],
     ['c2', 'skills/review-full/SKILL.md', '`general-purpose` carrying the same `model`, with the fragments'],
-    ['c3', 'skills/index/SKILL.md', '`models.perRole["index-mapper"]` decides the mapper\'s model for Steps 2 and 3, as `.agents/tk/skills/shared/model-routing.md` says under "Starting a helper"; call it `{mapperModel}`, reading `session` as this session\'s model and `cheaper` as the model that page names.'],
+    ['c3', 'skills/index/SKILL.md', '`models.perRole["index-mapper"]` decides the mapper\'s model for Steps 2 and 3, as `.agents/tk/skills/shared/model-routing.md` says under "Starting a helper"; call it `{mapperModel}`, reading `session` as this session\'s model and a tier as the model that page\'s tier map gives it.'],
     ['c5', 'skills/index/SKILL.md', 'spawn an Agent with the helper `index-mapper`, started as `.agents/tk/skills/shared/model-routing.md` says under "Starting a helper" for its `models.perRole` value.'],
     ['c5', 'skills/index/SKILL.md', 'use `subagent_type=general-purpose` carrying the same `model`. Use this prompt template'],
     ['c5', 'skills/index/SKILL.md', '(`subagent_type=general-purpose` with no model: a start with no model runs on this session\'s model)'],
@@ -312,7 +312,7 @@ const codexWording = {
   if (!P('skills/shared/hitl-loop.md').includes('no Edit, Write, or NotebookEdit, `effort: high`, session model')) bad.push('hitl-loop lost e');
   if (!pluginPrompts.some(r => P(r).includes('A note that the command printed nothing'))) bad.push('the empty-read note is gone from the plugin');
   for (const r of pluginPrompts) {
-    for (const phrase of ['A missing file means this project', 'Not in a direct run here', 'with no exception in this copy', 'view_image', 'Starting a helper', '`cheaper`', '(<the note>)']) {
+    for (const phrase of ['A missing file means this project', 'Not in a direct run here', 'with no exception in this copy', 'view_image', 'Starting a helper', 'tier map', '(<the note>)']) {
       if (P(r).includes(phrase)) bad.push(r + ' gained: ' + phrase);
     }
   }
@@ -740,7 +740,7 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   const TEXT_9 = 'Claude Code\'s tested model choices are left out of this copy. What Codex\'s scored runs measured is under "Model modes" above.';
   const MANUAL_NOTE = 'Models in this tool: what best, fit and cheap mean for each tool, and which helpers they move, is under "Model modes" in `.agents/tk/skills/shared/model-routing.md`. Claude Code\'s tested model choices are left out of this copy.';
   const TEXT_7 = '- **Models.** "Model modes" in `.agents/tk/skills/shared/model-routing.md` says, for each tool, what best, fit and cheap mean. Where it gives this tool modes that differ, the explore skill asks "Models: best, fit or cheap?", and the review, the full review and the map builder start the reviewers and the map helper as that page says under "Starting a helper"; every judge runs on the model this session uses. Where it gives none, never ask the question, write `fit` where a plan needs a `**Models:**` line, and start every helper with no model. Either way every stage runs on the model this session uses, a helper at the thinking level its helper file names, and a plan is ready when the user says go, in this session.';
-  const TEXT_8_ENDS = 'A Claude model name (`opus`, `sonnet`, `haiku`, `fable`) does not apply here, and a `models.perRole` value (`session` or `cheaper`) is read as the Models bullet above says.';
+  const TEXT_8_ENDS = 'A Claude model name (`opus`, `sonnet`, `haiku`, `fable`) names a tier here: where a `models.perRole` value gives one, the page about models maps it to this tool\'s model, as the Models bullet above says; anywhere else it does not apply.';
   const QUESTION = '   > Models: best, fit or cheap? [fit] (<the note>)';
   const RULE = '   The second line is the cycle\'s model mode ("Model modes" in `.agents/tk/skills/shared/model-routing.md`). In place of `<the note>`, give that page\'s line "The question\'s note" for this tool, as written there. Leave the line out when the arguments already carry a `mode:<m>` word, and use that mode. The page says which modes come to the same thing in this tool: when all three do, leave the second line out and write fit; when two do, add after the question which two are the same. Whenever the second line is asked, the two lines are a stop, not a routine choice: ask them in a message of their own before any other work, even when the request seems to answer the first, and wait for the answer; never pick the mode for the user.';
   const block = L('AGENTS.md');
@@ -764,8 +764,10 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   };
   check('337: the Codex copy asks the Models question', Object.values(question).every(Boolean), why(JSON.stringify(question) + ' ' + asking.join(', ')));
 
+  // Since #337 a Claude name may appear as a tier of the owner's tier map, never
+  // as a model to run: every line naming one also says "tier".
   const named = [];
-  for (const r of read) L(r).split('\n').forEach((line, i) => { if (/\b(Opus|Sonnet|Haiku|Fable)\b/.test(line)) named.push(r + ':' + (i + 1)); });
+  for (const r of read) L(r).split('\n').forEach((line, i) => { if (/\b(Opus|Sonnet|Haiku|Fable)\b/.test(line) && !/\btiers?\b/.test(line)) named.push(r + ':' + (i + 1)); });
   const names = {
     none: named.length === 0,
     modelCheckGone: !L('skills/execute/SKILL.md').includes('**Model check:**'),
@@ -787,7 +789,7 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   const table = L('tk/skills/shared/model-routing.md');
   const manual = L('tk/skills/shared/toolkit-reference.md');
   const HEADINGS = ['# Models and helpers in this tool', '## The rule', '## The roster', '## Model modes', '## Guardrails', '## Fallback', '## Tested and revoked', '## Decision models, tested'];
-  const KEPT = ['Every stage runs on the model this session uses. In Codex the cycle\'s model mode can start the reviewers and the map helper on a cheaper model', '- **A judge never sees this conversation.**', '| Helper | Thinking | Used by |', '| `audit-skeptic` | high |',
+  const KEPT = ['Every stage runs on the model this session uses. In Codex the cycle\'s model mode starts the reviewers and the map helper on the model Claude Code\'s mode would give them, read through the tier map', '- **A judge never sees this conversation.**', '| Helper | Thinking | Used by |', '| `audit-skeptic` | high |',
     '1. **Answers in a fixed form.**', '2. **One more start, at most.**', 'When a named helper has no file, start a plain helper with no helper file'];
   const section = (t, heading) => { const lines = t.split('\n'); const at = lines.indexOf(heading); if (at === -1) return null; let end = at + 1; while (end < lines.length && !/^#{1,6} /.test(lines[end])) end++; return lines.slice(at + 1, end).join('\n').trim(); };
   const kept = {
@@ -804,11 +806,13 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   // explore rule leaves the question out where all three come to the same.
   const modes = section(table, '## Model modes') || '';
   const only = {
-    codex: modes.includes('**Codex.** Best and fit are the same: the reviewers and `index-mapper` run on the model this session uses. Cheap starts them on cheap\'s model, named below; while that line names no model, cheap is the same as best and fit too.'),
+    codex: modes.includes('**Codex.** The modes are Claude Code\'s, read through the tier map below. Best starts the reviewers on the model this session uses, fit on the Opus tier, cheap on the Sonnet tier, and `index-mapper` runs on the Sonnet tier in every mode, as in Claude Code.'),
     others: modes.includes('**Antigravity and Gemini CLI.** All three modes come to the same thing: every helper runs as its helper file says, and no start passes a model.'),
-    oneCheapLine: modes.split('\n').filter(l => l.startsWith('**Cheap\'s model in Codex:**')).length === 1,
+    tierMap: modes.split('\n').filter(l => /^\*\*The tier map in Codex, strongest first:\*\* `fable` is `[^`]+`, `opus` is `[^`]+`, `sonnet` is `[^`]+`, `haiku` is `[^`]+`\./.test(l)).length === 1,
     theNote: modes.split('\n').filter(l => l.startsWith('**The question\'s note in Codex:**')).length === 1,
-    measuredList: /^\*\*Models measured in Codex, strongest first:\*\* `[^`]+`(, `[^`]+`)+\./m.test(modes),
+    // The roster the copy's startup script reads names each helper's tier as
+    // Claude Code's agent file does.
+    roster: (() => { try { const r = JSON.parse(L('tk/roster.json')); return agentNames.every(n => typeof r[n] === 'string') && r['index-mapper'] === 'sonnet'; } catch (e) { return false; } })(),
     noOtherToolNote: !/\*\*The question's note in (Antigravity|Gemini)/.test(modes),
     starting: modes.includes('**Starting a helper.**') && modes.includes('3. A judge never takes a model, in any mode.') && modes.includes('4. When Codex refuses the model name'),
     ruleAsksOnlyWhereTheyDiffer: explore.includes('when all three do, leave the second line out and write fit'),
@@ -1091,7 +1095,7 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   const page = has(REL) ? L(REL) : '';
   const seedFile = path.join(REPO, 'seed', 'agents-model-routing.md');
   const seed = fs.existsSync(seedFile) ? fs.readFileSync(seedFile, 'utf8') : null;
-  const named = (page.match(/\b(opus|sonnet|haiku)\b/gi) || []);
+  const named = page.split('\n').filter(l => /\b(opus|sonnet|haiku)\b/i.test(l) && !/\btiers?\b/.test(l));
   check('314: the copy\'s model page is written for Codex',
     seed !== null && page === seed && page.startsWith('# Models and helpers in this tool\n') && named.length === 0,
     why('seed file ' + (seed === null ? 'missing' : 'there') + '; same text ' + (page === seed) + '; opens ' + JSON.stringify(page.slice(0, 40)) + '; model words ' + named.length));

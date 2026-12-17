@@ -91,10 +91,9 @@
 //   Opus moves the build to an Opus session (#333). The script cannot see the
 //   session's model; the session applies the cap.
 //   Run from the copy for Codex, Antigravity and Gemini CLI (.agents/tk/scripts/,
-//   #337), the object names no model: perRole is "cheaper" for the finders and
-//   index-mapper in cheap and "session" everywhere else, buildModel is "session",
-//   and there is no buildModelApplies. The copy's page about models says which
-//   model "cheaper" is in each tool.
+//   #337), each helper's file model comes from the copy's roster.json, so perRole
+//   names the same tiers as in Claude Code; buildModel is "session" and there is
+//   no buildModelApplies. The copy's page about models maps each tier to a model.
 //
 // Session-start object, in this order: generatedAt, newestPlan, models, worktree,
 // map, lessons, plans, plansOmitted (only when plans were left out), cwd.
@@ -1436,15 +1435,21 @@ const FILE_PINNED_ROLES = ["correction-extractor"];
 const AGENTS_DIR = path.join(__dirname, "..", "agents");
 // Run from the copy for Codex, Antigravity and Gemini CLI (issue #337): the copy
 // keeps its scripts in .agents/tk/scripts/ with version.json beside that folder,
-// which neither the plugin nor the toolkit repo has. There a mode names no model
-// at all: perRole reads "cheaper" for the helpers cheap moves and "session" for
-// every other, and the build stays in the session. Which model "cheaper" is, in
-// each tool, is on the copy's page about models (Model modes), not here.
+// which neither the plugin nor the toolkit repo has. The copy carries no agent
+// files; its roster.json, written by the build from Claude Code's agent files,
+// gives each helper's tier, so a mode resolves to the same tiers as in Claude
+// Code, and the copy's page about models maps each tier to a model (the owner's
+// tier map). The build stays in the session there.
 const IN_COPY = path.basename(path.dirname(__dirname)) === "tk" && fs.existsSync(path.join(__dirname, "..", "version.json"));
+const COPY_ROSTER = IN_COPY ? (() => { try { return JSON.parse(fs.readFileSync(path.join(__dirname, "..", "roster.json"), "utf8")); } catch { return {}; } })() : null;
 
 // The model an agent file names, as a dispatch passes it. "inherit", no model
 // line, no file, or a value that is not an alias all read as "session".
 function agentFileModel(name) {
+  if (IN_COPY) {
+    const value = typeof COPY_ROSTER[name] === "string" ? COPY_ROSTER[name].toLowerCase() : null;
+    return ALIASES.includes(value) ? value : "session";
+  }
   try {
     const text = fs.readFileSync(path.join(AGENTS_DIR, name + ".md"), "utf8");
     const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
@@ -1516,13 +1521,6 @@ function resolveModels(requested, root) {
   }
   if (mode === null) mode = "fit";
   const perRole = {};
-  if (IN_COPY) {
-    for (const role of MOVING_ROLES) perRole[role] = mode === "cheap" ? "cheaper" : "session";
-    for (const role of FIXED_ROLES.concat(FILE_PINNED_ROLES)) perRole[role] = "session";
-    const copyOut = { mode, source, plan, buildModel: "session", perRole };
-    if (warnings.length) copyOut.warning = warnings.join(" ");
-    return copyOut;
-  }
   for (const role of MOVING_ROLES) {
     if (mode === "cheap") perRole[role] = "sonnet";
     else if (mode === "best" && !BEST_KEEPS_FILE_MODEL.includes(role)) perRole[role] = "session";
@@ -1534,7 +1532,7 @@ function resolveModels(requested, root) {
   // cannot see that model, so fit and cheap keep naming opus and say beside it
   // that the name applies only to a session above Opus; the session applies the
   // cap, as it already does for helpers (model-routing.md, "Model modes").
-  const out = mode === "best"
+  const out = mode === "best" || IN_COPY
     ? { mode, source, plan, buildModel: "session", perRole }
     : { mode, source, plan, buildModel: "opus", buildModelApplies: "above-opus", perRole };
   if (warnings.length) out.warning = warnings.join(" ");

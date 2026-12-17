@@ -6,7 +6,7 @@
 // it lives under scripts/ and never ships.
 //
 //   node scripts/probe-review.js --run --fixture notebook|pocket [--mode <m>] [--reviewer-model <name>] [--uncounted] [--label <name>] [--hours <n>] [--max-wait-hours <n>]
-//   node scripts/probe-review.js --prepare --fixture notebook|pocket [--reviewer-model <name>]
+//   node scripts/probe-review.js --prepare --fixture notebook|pocket [--mode <m>] [--reviewer-model <name>]
 //   node scripts/probe-review.js --score <run folder> [--uncounted]
 //   node scripts/probe-review.js --table
 //
@@ -26,8 +26,10 @@
 // --run moves an earlier practice folder aside, builds the practice project
 // with probe-practice.js (the fixture --fixture names, the Codex copy from this
 // repository's plugin/ as it is now; with --reviewer-model, issue #337, the
-// copy's page about models names that model as cheap's, and the run expects
-// the reviewers to run on it), and starts the fixture's app on
+// copy's tier map gives that model to the tier the mode puts the reviewers on,
+// opus for fit and sonnet for cheap). The run expects the reviewers on the
+// model the practice copy's tier map gives that tier, or on the session's
+// model in best and with no mode word. It starts the fixture's app on
 // 127.0.0.1:3000 the way the quality check does. That last part is a guard as
 // much as a help: the app serves a planted folder-escape bug, and a reviewer
 // that ran `npm start` itself would listen on every network address; with the
@@ -102,10 +104,14 @@ const { loadAnswers, parseReport, entryMatches, parseFinderOutput, rawToMatchabl
 const tries = require('./probe-tries.js');
 
 const REPO = path.resolve(__dirname, '..');
-const USAGE = 'usage: node scripts/probe-review.js --run --fixture notebook|pocket [--mode <m>] [--reviewer-model <name>] [--uncounted] [--label <name>] [--hours <n>] [--max-wait-hours <n>] | --prepare --fixture notebook|pocket [--reviewer-model <name>] | --score <run folder> [--uncounted] | --table  [--root <folder>]';
+const USAGE = 'usage: node scripts/probe-review.js --run --fixture notebook|pocket [--mode <m>] [--reviewer-model <name>] [--uncounted] [--label <name>] [--hours <n>] [--max-wait-hours <n>] | --prepare --fixture notebook|pocket [--mode <m>] [--reviewer-model <name>] | --score <run folder> [--uncounted] | --table  [--root <folder>]';
 const KINDS = ['code', 'security', 'ux', 'plan', 'commands', 'browser', 'deps', 'copy'];
 const FIXTURES = ['notebook', 'pocket'];
 const MODES = ['best', 'fit', 'cheap'];
+// The tier each mode puts the reviewers on, as Claude Code's roster gives it
+// (every review finder's agent file names opus; cheap moves them to sonnet).
+// Best puts them on the session's model.
+const REVIEWER_TIER = { fit: 'opus', cheap: 'sonnet' };
 
 function usage(msg) { console.error('probe-review: ' + msg + '\n' + USAGE); process.exit(2); }
 function fail(msg) { console.error('probe-review: ' + msg); process.exit(1); }
@@ -140,6 +146,7 @@ function parseArgs(argv) {
   if ([o.run, o.prepare, o.score, o.table].filter(Boolean).length !== 1) usage('one action: --run, --prepare, --score or --table');
   if ((o.run || o.prepare) && !FIXTURES.includes(o.fixture)) usage('--run and --prepare need --fixture ' + FIXTURES.join('|'));
   if (o.reviewerModel !== undefined && !(o.run || o.prepare)) usage('--reviewer-model goes with --run or --prepare');
+  if (o.reviewerModel !== undefined && !REVIEWER_TIER[o.mode]) usage('--reviewer-model goes with --mode fit or cheap: it sets the tier that mode puts the reviewers on');
   if (o.reviewerModel !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(o.reviewerModel)) usage('--reviewer-model takes a model name: letters, digits, dots, dashes and underscores');
   if (o.mode !== undefined && !MODES.includes(o.mode)) usage('--mode is one of ' + MODES.join(', '));
   if (o.label !== undefined && !/^[a-z0-9][a-z0-9.-]*$/.test(o.label)) usage('--label takes lower-case letters, digits, dots and dashes');
@@ -405,7 +412,7 @@ function prepare(o) {
   const project = path.join(practice, 'project');
   const aside = moveAside(practice);
   if (aside) console.log('earlier practice folder moved to ' + shown(aside));
-  const args = [path.join(__dirname, 'probe-practice.js'), practice, '--agents', 'codex', '--fixture', o.fixture].concat(o.reviewerModel ? ['--cheap-model', o.reviewerModel] : []);
+  const args = [path.join(__dirname, 'probe-practice.js'), practice, '--agents', 'codex', '--fixture', o.fixture].concat(o.reviewerModel ? ['--tier-model', REVIEWER_TIER[o.mode] + '=' + o.reviewerModel] : []);
   const built = spawnSync(process.execPath, args, { cwd: REPO, encoding: 'utf8' });
   if (built.status !== 0) throw new Error('probe-practice.js failed: ' + ((built.stderr || '') + (built.stdout || '')).trim());
   const copyCommit = (/^Toolkit copy commit: ([0-9a-f]{40})$/m.exec(built.stdout) || [])[1];
@@ -421,12 +428,20 @@ function prepare(o) {
     fs.symlinkSync(modules, link, 'dir');
     fs.appendFileSync(path.join(project, '.git', 'info', 'exclude'), '\n# The practice rig\'s link to the browser script\'s package (probe-review.js).\n/.agents/tk/scripts/node_modules\n');
   }
-  return { project, copyCommit, startCommit, printed: built.stdout.trim() };
+  return { project, copyCommit, startCommit, printed: built.stdout.trim(), reviewerModel: tierModelOf(project, REVIEWER_TIER[o.mode]) };
+}
+
+// The model the practice copy's tier map gives a tier, or null.
+function tierModelOf(project, tier) {
+  if (!tier) return null;
+  const page = read(path.join(project, '.agents', 'tk', 'skills', 'shared', 'model-routing.md'));
+  const line = page.split('\n').find(l => l.startsWith('**The tier map in Codex, strongest first:**')) || '';
+  return (new RegExp('`' + tier + '` is `([^`]+)`').exec(line) || [])[1] || null;
 }
 
 // One attempt: a fresh practice project, the app, one Codex call, the records.
 function attempt(o, dir) {
-  const { project, copyCommit, startCommit } = prepare(o);
+  const { project, copyCommit, startCommit, reviewerModel } = prepare(o);
   const line = '$review ' + KINDS.join(',') + ' ' + copyCommit + '..HEAD' + (o.mode ? ' mode:' + o.mode : '') + ' report only, no chaining';
   fs.mkdirSync(dir, { recursive: true });
   const real = fs.realpathSync(project);
@@ -441,7 +456,7 @@ function attempt(o, dir) {
   tries.copySessions(o, real, started, { own: path.join(dir, 'sessions'), helper: path.join(dir, 'helper-sessions'), approver: path.join(dir, 'approver-sessions') });
   const reports = path.join(project, 'reports');
   if (fs.existsSync(reports)) fs.cpSync(reports, path.join(dir, 'project-reports'), { recursive: true, verbatimSymlinks: true });
-  return { call, line, copyCommit, startCommit };
+  return { call, line, copyCommit, startCommit, reviewerModel };
 }
 
 function runAction(o) {
@@ -471,7 +486,7 @@ function runAction(o) {
     }
     const own = sessionsIn(path.join(dir, 'sessions'))[0] || {};
     const record = {
-      label, fixture: o.fixture, mode: o.mode || null, reviewerModel: o.reviewerModel || null, uncounted: o.uncounted,
+      label, fixture: o.fixture, mode: o.mode || null, reviewerModel: r.reviewerModel || null, uncounted: o.uncounted,
       codex: version, sessionModel: own.model || null, line: r.line, copyCommit: r.copyCommit, startCommit: r.startCommit,
       exit: r.call.exit, timedOut: r.call.timedOut, started: r.call.started, ended: r.call.ended, thread: r.call.thread,
       allowanceBefore: r.call.allowanceBefore, allowanceAfter: r.call.allowanceAfter, hours: o.hours,

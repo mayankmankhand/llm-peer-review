@@ -1,0 +1,18 @@
+{
+  "audit-skeptic": "inherit",
+  "correction-extractor": "haiku",
+  "decision-checker": "inherit",
+  "design-comparer": "inherit",
+  "design-critic": "inherit",
+  "fix-verifier": "inherit",
+  "index-mapper": "sonnet",
+  "plan-critic": "inherit",
+  "review-browser-finder": "opus",
+  "review-code-finder": "opus",
+  "review-commands-finder": "opus",
+  "review-copy-finder": "opus",
+  "review-deps-finder": "opus",
+  "review-plan-finder": "opus",
+  "review-security-finder": "opus",
+  "review-ux-finder": "opus"
+}

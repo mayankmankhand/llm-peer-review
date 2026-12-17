@@ -5,7 +5,7 @@
 // starting state is typed by hand. Maintainer-only: it lives under scripts/ and
 // never ships.
 //
-//   node scripts/probe-practice.js <probe folder> --agents <tool> [--project <folder>] [--fixture notebook|pocket] [--cheap-model <name>]
+//   node scripts/probe-practice.js <probe folder> --agents <tool> [--project <folder>] [--fixture notebook|pocket] [--tier-model <tier>=<name>]
 //
 // It makes <probe folder>/project/ (it refuses when that folder is already
 // there: move an earlier attempt aside first) as a git repository of its own
@@ -19,12 +19,10 @@
 //      (a `dot-x` segment becomes `.x`, a `.fixture` suffix is dropped);
 //   2. the toolkit copy: what `setup-project.js --project <it> --plugin-root
 //      plugin --agents <tool> --git-hook` writes, whose report is saved beside
-//      the project as setup.txt. With --cheap-model (issue #337) the copy's
-//      page about models names that model on its "Cheap's model in Codex" line,
-//      and on the end of its list of measured models when it is not on it (the
-//      page passes a model only when it sits below the session's on that list),
-//      so a scored run can try a candidate; it goes into this commit, so the
-//      review's range never shows it;
+//      the project as setup.txt. With --tier-model (issue #337) the copy's
+//      page about models maps that tier to that model on its tier map line,
+//      in the tier's place, so a scored run can try a candidate; it goes into
+//      this commit, so the review's range never shows it;
 //   3. the fixture's change/ folder, the prepared change with the planted bugs.
 // The answer sheet and the oracles are never copied. Commits are signed
 // `practice <practice@example.invalid>`, set in the project's own git settings,
@@ -44,7 +42,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { copyFixture } = require('./quality-check.js');
 
-const USAGE = 'usage: node scripts/probe-practice.js <probe folder> --agents <codex|antigravity|gemini> [--project <folder>] [--fixture notebook|pocket] [--cheap-model <name>]';
+const USAGE = 'usage: node scripts/probe-practice.js <probe folder> --agents <codex|antigravity|gemini> [--project <folder>] [--fixture notebook|pocket] [--tier-model <tier>=<name>]';
 const TOOLS = ['codex', 'antigravity', 'gemini'];
 // The quality check's two practice projects; Pocket when --fixture is left out,
 // so every caller older than #315 builds what it always built.
@@ -58,12 +56,12 @@ let probe = null;
 let tool = null;
 let elsewhere = null;
 let fixture = 'pocket';
-let cheapModel = null;
+let tierModel = null;
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--agents') tool = argv[++i];
   else if (argv[i] === '--project') elsewhere = argv[++i];
   else if (argv[i] === '--fixture') fixture = argv[++i];
-  else if (argv[i] === '--cheap-model') cheapModel = argv[++i];
+  else if (argv[i] === '--tier-model') tierModel = argv[++i];
   else if (!argv[i].startsWith('--') && probe === null) probe = argv[i];
   else fail('unknown argument ' + argv[i] + '\n' + USAGE);
 }
@@ -71,7 +69,8 @@ if (!probe || !TOOLS.includes(tool)) fail(USAGE);
 if (!FIXTURES.includes(fixture)) fail('no fixture called ' + JSON.stringify(String(fixture)) + '; the fixtures are: ' + FIXTURES.join(', ') + '\n' + USAGE);
 const FIXTURE = path.join(repo, 'scripts', 'fixtures', 'quality-check', fixture);
 // A model name as Codex lists one; nothing else is written into the page.
-if (cheapModel !== null && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(String(cheapModel))) fail('--cheap-model takes a model name: letters, digits, dots, dashes and underscores');
+const tierPick = tierModel === null ? null : /^(fable|opus|sonnet|haiku)=([A-Za-z0-9][A-Za-z0-9._-]{0,63})$/.exec(String(tierModel));
+if (tierModel !== null && !tierPick) fail('--tier-model takes <tier>=<model>: a tier of fable, opus, sonnet or haiku, and a model name of letters, digits, dots, dashes and underscores');
 // The fixture's name as its commits carry it: `Pocket: the base app`.
 const NAME = fixture[0].toUpperCase() + fixture.slice(1);
 
@@ -81,21 +80,16 @@ if (fs.existsSync(link)) fail(path.relative(repo, link) + ' is already there; mo
 const project = elsewhere ? path.resolve(elsewhere) : link;
 if (elsewhere && fs.existsSync(project)) fail(project + ' is already there; name a folder that does not exist yet');
 
-// The candidate on the copy's cheap line, and on the end of the measured list
-// when that list does not name it yet. A page with neither line was built
-// before issue #337 and is refused, so a run never measures the wrong thing.
-function setCheapModel(file, name) {
+// The candidate in its tier's place on the copy's tier map line. A page with no
+// tier map was built before the owner's map (issue #337) and is refused, so a
+// run never measures the wrong thing.
+function setTierModel(file, tier, name) {
   const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
   const lines = text.split('\n');
-  const cheap = lines.findIndex(l => l.startsWith('**Cheap\'s model in Codex:**'));
-  const list = lines.findIndex(l => l.startsWith('**Models measured in Codex, strongest first:**'));
-  if (cheap === -1 || list === -1) fail('the copy\'s page about models (' + path.relative(repo, file) + ') has no "Cheap\'s model in Codex" line or no list of measured models; rebuild plugin/ from a source that has them');
-  lines[cheap] = '**Cheap\'s model in Codex:** `' + name + '` (set by the practice rig for this run)';
-  if (!lines[list].includes('`' + name + '`')) {
-    const m = /^(\*\*Models measured in Codex, strongest first:\*\* `[^`]+`(?:, `[^`]+`)*)\./.exec(lines[list]);
-    if (!m) fail('the list of measured models on ' + path.relative(repo, file) + ' is not in the form `a`, `b`.');
-    lines[list] = m[1] + ', `' + name + '`' + lines[list].slice(m[1].length);
-  }
+  const at = lines.findIndex(l => l.startsWith('**The tier map in Codex, strongest first:**'));
+  const re = new RegExp('`' + tier + '` is `[^`]+`');
+  if (at === -1 || !re.test(lines[at])) fail('the copy\'s page about models (' + path.relative(repo, file) + ') has no tier map line naming `' + tier + '`; rebuild plugin/ from a source that has it');
+  lines[at] = lines[at].replace(re, '`' + tier + '` is `' + name + '`');
   fs.writeFileSync(file, lines.join('\n'));
 }
 
@@ -121,7 +115,7 @@ commit(NAME + ': the base app');
 const setup = spawnSync('node', [path.join(repo, '.claude', 'scripts', 'setup-project.js'), '--project', project, '--plugin-root', path.join(repo, 'plugin'), '--agents', tool, '--git-hook'], { encoding: 'utf8' });
 fs.writeFileSync(path.join(probeDir, 'setup.txt'), (setup.stdout || '') + (setup.stderr || ''));
 if (setup.status !== 0) fail('setup exited ' + setup.status + '; its report is in ' + path.relative(repo, path.join(probeDir, 'setup.txt')));
-if (cheapModel !== null) setCheapModel(path.join(project, '.agents', 'tk', 'skills', 'shared', 'model-routing.md'), cheapModel);
+if (tierPick) setTierModel(path.join(project, '.agents', 'tk', 'skills', 'shared', 'model-routing.md'), tierPick[1], tierPick[2]);
 const copyCommit = commit('Add the toolkit copy for ' + tool);
 
 copyFixture(path.join(FIXTURE, 'change'), project);

@@ -295,16 +295,15 @@ const rigThere = fs.existsSync(RIG);
 }
 
 {
-  // Issue #337: the copy's page about models names cheap's model on one line.
-  // A practice run of a candidate writes the candidate there, and onto the end
-  // of the page's list of measured models when it is not on it (the page passes
-  // a model only when it sits below the session's on that list), in the toolkit
-  // copy's own commit, so the review's range never shows the change.
-  const name = '337: a candidate model is written onto the cheap line of the practice copy';
+  // Issue #337: the copy's page about models maps each of Claude Code's tiers to
+  // a Codex model (the owner's tier map). A practice run of a candidate writes it
+  // in the place of the tier its mode puts the reviewers on (cheap: sonnet), in
+  // the toolkit copy's own commit, so the review's range never shows the change.
+  const name = '337: a candidate model is written onto the practice copy\'s tier map';
   if (!rigThere) check(name, false, 'scripts/probe-review.js is not there');
   else {
     const root = tmpDir('probe-review-cheap-');
-    const r = rig(['--prepare', '--fixture', 'notebook', '--reviewer-model', 'gpt-made-up-1', '--root', root]);
+    const r = rig(['--prepare', '--fixture', 'notebook', '--mode', 'cheap', '--reviewer-model', 'gpt-made-up-1', '--root', root]);
     const project = path.join(root, 'practice', 'project');
     const page = read(path.join(project, '.agents', 'tk', 'skills', 'shared', 'model-routing.md'));
     const lines = page.split('\n');
@@ -313,16 +312,17 @@ const rigThere = fs.existsSync(RIG);
     const dirty = spawnSync('git', ['status', '--porcelain'], { cwd: project, encoding: 'utf8' }).stdout || '';
     const parts = {
       exit: r.status === 0,
-      cheapLine: lines.includes('**Cheap\'s model in Codex:** `gpt-made-up-1` (set by the practice rig for this run)'),
-      onTheList: lines.some(l => l.startsWith('**Models measured in Codex, strongest first:**') && /`gpt-6-luna`, `gpt-made-up-1`\./.test(l)),
+      tierMap: lines.some(l => l.startsWith('**The tier map in Codex, strongest first:** `fable` is `gpt-6.3-astra`, `opus` is `gpt-6.2-sol`, `sonnet` is `gpt-made-up-1`, `haiku` is `gpt-6-luna`.')),
       notInRange: !!copyCommit && inRange.trim() !== '' && !/\.agents\//.test(inRange),
       clean: dirty.trim() === '',
     };
-    // With no candidate the line is left as the copy ships it.
+    // With no candidate the map is left as the copy ships it.
     const root2 = tmpDir('probe-review-nocheap-');
     const r2 = rig(['--prepare', '--fixture', 'pocket', '--root', root2]);
     const page2 = read(path.join(root2, 'practice', 'project', '.agents', 'tk', 'skills', 'shared', 'model-routing.md'));
-    parts.leftAlone = r2.status === 0 && page2.split('\n').includes('**Cheap\'s model in Codex:** not set yet');
+    parts.leftAlone = r2.status === 0 && page2.split('\n').some(l => l.startsWith('**The tier map in Codex, strongest first:** `fable` is `gpt-6.3-astra`, `opus` is `gpt-6.2-sol`, `sonnet` is `gpt-6.1-terra`,'));
+    // A candidate needs a mode that puts the reviewers on a tier.
+    parts.needsMode = rig(['--prepare', '--fixture', 'pocket', '--reviewer-model', 'gpt-x', '--root', tmpDir('probe-review-nomode-')]).status === 2;
     check(name, Object.values(parts).every(Boolean), JSON.stringify(parts) + ' ' + (r.stderr || '').trim() + ' ' + (r2.stderr || '').trim());
   }
 }
