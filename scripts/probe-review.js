@@ -55,10 +55,22 @@
 //                           and `parent_thread_id`; its model is read the same
 //                           way. A reviewer is a helper whose type ends in
 //                           `-finder`; any other is a judge
-// A planted bug is caught when an entry of the report that survived the audit
-// matches it, by the quality check's own matching (parseReport, entryMatches):
-// an entry in the Audited out section, or a mention in the Staff Check, does
-// not count. A bug the bar's `Not reachable in Codex:` line names by its id is
+// A planted bug is caught, as the quality check counts it (analyzeReview), when
+// an entry of the report that survived the audit matches it in its own words
+// (parseReport, entryMatches), or when a reviewer's own finding matches it
+// (parseFinderOutput, rawToMatchable, bugMatches) and was written into an entry
+// that survived (linkRaw). A reviewer's findings are read from two places: the
+// review's merge input, reports/receipts/<run-stamp>/work/findings.jsonl, where
+// the review gave findings that describe one defect the same key before
+// merging (so linkRaw links all of them to the entry they became), and each
+// reviewer's answer, the last `task_complete` line's `last_agent_message` in
+// its session. Only the report's finding
+// sections are read: Top Issues, Findings, More findings and Audited out, the
+// ones the report format defines. A section Codex added that repeats finding
+// ids with notes about other findings (Step 4's proof run had "Deduplication
+// notes" and "What the startup failure hides") would otherwise lend one
+// finding another's words; score.json names each section left out. An entry
+// in the Audited out section, or a mention in the Staff Check, does not count. A bug the bar's `Not reachable in Codex:` line names by its id is
 // left out of the count, and a review type all of whose bugs are not reachable
 // is not required to run. The run is valid when the Codex call finished in its
 // time, a review report is there (reports/review-orchestrator-*.md), every
@@ -78,7 +90,7 @@ const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { loadAnswers, parseReport, entryMatches, PORT, LOOPBACK_PRELOAD, childEnv } = require('./quality-check.js');
+const { loadAnswers, parseReport, entryMatches, parseFinderOutput, rawToMatchable, bugMatches, linkRaw, PORT, LOOPBACK_PRELOAD, childEnv } = require('./quality-check.js');
 const tries = require('./probe-tries.js');
 
 const REPO = path.resolve(__dirname, '..');
@@ -167,6 +179,35 @@ function notReachableIds(barText, answers) {
   return answers.bugs.map(b => b.id).filter(id => new RegExp('(^|[^a-z0-9-])' + esc(id) + '($|[^a-z0-9-])').test(line));
 }
 
+// The report's finding sections only, as the report format defines them (Top
+// Issues, Findings, More findings, Audited out), with the text before the
+// first heading: { text, left: [the headings of the sections left out] }.
+const FINDING_SECTION = /^(top issues|findings|more findings|audited out)\b/i;
+function findingSections(md) {
+  const out = [];
+  const left = [];
+  let keep = true;
+  for (const line of String(md || '').split(/\r?\n/)) {
+    const h = /^#{1,6}\s+(.*)$/.exec(line);
+    if (h) {
+      keep = FINDING_SECTION.test(h[1].trim());
+      if (!keep) left.push(h[1].trim());
+    }
+    if (keep) out.push(line);
+  }
+  return { text: out.join('\n'), left };
+}
+
+// A reviewer's own answer: the last `task_complete` line's last_agent_message.
+function finalAnswer(abs) {
+  let answer = '';
+  for (const j of jsonLines(abs)) {
+    const p = j.payload || {};
+    if (p.type === 'task_complete' && typeof p.last_agent_message === 'string') answer = p.last_agent_message;
+  }
+  return answer;
+}
+
 // The newest review report the run left: reports/review-orchestrator-<stamp>.md.
 function reportOf(dir) {
   const folder = path.join(dir, 'project-reports');
@@ -209,8 +250,27 @@ function scoreRun(dir, o) {
     else if (asked && h.model !== asked) invalid.push(h.role + ' ran on ' + h.model + ', not ' + asked + ' as asked');
   }
 
-  const survivors = reportFile ? parseReport(read(reportFile)).survivors : [];
-  const caught = bugs.filter(b => survivors.some(e => entryMatches(b, e))).map(b => b.id);
+  const sections = findingSections(reportFile ? read(reportFile) : '');
+  const survivors = reportFile ? parseReport(sections.text).survivors : [];
+  const raws = [];
+  const addRaw = (from, f) => {
+    const mf = rawToMatchable(f);
+    raws.push({ role: from, what: String(f.what), key: typeof f.key === 'string' ? f.key : '', hits: bugs.filter(b => bugMatches(b, mf)).map(b => b.id) });
+  };
+  const stamp = reportFile ? (/^review-orchestrator-(.+)\.md$/.exec(path.basename(reportFile)) || [])[1] : null;
+  const mergeInput = stamp ? path.join(dir, 'project-reports', 'receipts', stamp, 'work', 'findings.jsonl') : null;
+  if (mergeInput) for (const f of parseFinderOutput(read(mergeInput)).findings) addRaw('review-' + String(f.specialist || 'unknown').split(',')[0].trim() + '-finder', f);
+  for (const h of reviewers) for (const f of parseFinderOutput(finalAnswer(h.file)).findings) addRaw(h.role, f);
+  const links = linkRaw(raws, survivors);
+  // How each caught bug was caught, by entry: its own words, or a reviewer's finding.
+  const how = {};
+  for (const b of bugs) {
+    const ways = [];
+    for (const e of survivors) if (entryMatches(b, e)) ways.push(e.id + ' (its words)');
+    raws.forEach((r, i) => { if (r.hits.includes(b.id)) for (const id of links[i]) ways.push(id + ' (' + r.role + '\'s finding)'); });
+    if (ways.length) how[b.id] = [...new Set(ways)].join(', ');
+  }
+  const caught = bugs.filter(b => how[b.id]).map(b => b.id);
   const reviewerModels = [...new Set(reviewers.map(h => h.model || 'unknown'))].sort();
   const valid = invalid.length === 0;
   const row = 'row: run=' + label + ' fixture=' + run.fixture + ' mode=' + (run.mode || 'none') + ' session=' + sessionModel
@@ -220,7 +280,8 @@ function scoreRun(dir, o) {
     reviewers: reviewers.map(h => ({ role: h.role, model: h.model, file: path.basename(h.file) })),
     judges: judges.map(h => ({ role: h.role, model: h.model, file: path.basename(h.file) })),
     report: reportFile ? path.relative(dir, reportFile) : null,
-    total: bugs.length, caught, missed: bugs.map(b => b.id).filter(id => !caught.includes(id)), notReachable,
+    total: bugs.length, caught, how, missed: bugs.map(b => b.id).filter(id => !caught.includes(id)), notReachable,
+    sectionsLeftOut: sections.left, reviewerFindings: raws.length,
     valid, invalid, codex, scoredAt: new Date().toISOString(), row: counted ? row : null,
   };
   fs.writeFileSync(path.join(dir, 'score.json'), JSON.stringify(score, null, 2) + '\n');

@@ -143,6 +143,72 @@ const rigThere = fs.existsSync(RIG);
   }
 }
 
+// Step 4's proof run (reports/codex-models/runs/uncounted-notebook-none-1)
+// showed both of these: Codex added sections that repeat finding ids with notes
+// about other findings, and the entry that caught the browser bug said it in
+// words the answer key does not match, while the reviewer's own finding did.
+{
+  const name = '315: a section the report adds that repeats finding ids lends them no words';
+  if (!rigThere) check(name, false, 'scripts/probe-review.js is not there');
+  else {
+    const root = tmpDir('probe-review-xref-');
+    // R1 is in server.js, a file the export bug names too, so its note would
+    // lend R1 the export bug's words (CSV) if the section were read.
+    const report = REPORT.replace('## Staff Check', '## What the startup failure hides\n\n- **R1** Once search works, the export still sends JSON where the plan promised CSV.\n\n## Staff Check');
+    const dir = savedRun(root, 'notebook-fit-1', { report });
+    rig(['--score', dir, '--root', root]);
+    const score = readJson(path.join(dir, 'score.json')) || {};
+    check(name, !(score.caught || []).includes('plan-export-json') && (score.caught || []).length === 2 && (score.sectionsLeftOut || []).includes('What the startup failure hides'),
+      JSON.stringify(score.caught) + ' ' + JSON.stringify(score.sectionsLeftOut));
+  }
+}
+{
+  const name = '315: a bug a reviewer raised counts when its finding was written into an entry that survived';
+  if (!rigThere) check(name, false, 'scripts/probe-review.js is not there');
+  else {
+    const root = tmpDir('probe-review-raw-');
+    const entry = 'A wrong field name stops the page from finishing its setup.';
+    const report = REPORT.replace('- **R4** 💡 [copy]', '- **R5** 🚫 [browser] ' + entry + ' `public/app.js:7`\n- **R4** 💡 [copy]');
+    const dir = savedRun(root, 'notebook-fit-1', { report });
+    // The browser reviewer's own answer: its finding names the bug in words the
+    // answer key matches, and its `what` is the entry's sentence.
+    const answer = JSON.stringify({ severity: 'block', specialist: 'browser', file: { relPath: 'public/app.js', line: 7 }, what: entry, context: 'The script looks up search-box and throws a TypeError before the notes load.', fix: 'Match the id.' });
+    const own = read(path.join(dir, 'helper-sessions', 'rollout-browser.jsonl'));
+    write(dir, 'helper-sessions/rollout-browser.jsonl', own + JSON.stringify({ type: 'event_msg', payload: { type: 'task_complete', last_agent_message: answer } }) + '\n');
+    rig(['--score', dir, '--root', root]);
+    const score = readJson(path.join(dir, 'score.json')) || {};
+    // The same report with no reviewer answer: the entry's own words miss it.
+    const root2 = tmpDir('probe-review-raw2-');
+    const dir2 = savedRun(root2, 'notebook-fit-1', { report });
+    rig(['--score', dir2, '--root', root2]);
+    const s2 = readJson(path.join(dir2, 'score.json')) || {};
+    check(name, (score.caught || []).includes('browser-search-id') && ((score.how || {})['browser-search-id'] || '').includes('R5') && !(s2.caught || []).includes('browser-search-id'),
+      JSON.stringify(score.caught) + ' ' + JSON.stringify(score.how) + ' / without the answer: ' + JSON.stringify(s2.caught));
+  }
+}
+
+{
+  // The review's merge input, reports/receipts/<run-stamp>/work/findings.jsonl:
+  // before merging, the review gives findings that describe one defect the same
+  // key, so a finding whose sentence is not the entry's still links to it.
+  const name = '315: findings the review merged under one key all count for the entry they were merged into';
+  if (!rigThere) check(name, false, 'scripts/probe-review.js is not there');
+  else {
+    const root = tmpDir('probe-review-key-');
+    const entry = 'A wrong field name stops the page from finishing its setup.';
+    const report = REPORT.replace('- **R4** 💡 [copy]', '- **R5** 🚫 [code, browser] ' + entry + ' `public/app.js:7`\n- **R4** 💡 [copy]');
+    const dir = savedRun(root, 'notebook-fit-1', { report });
+    const key = 'public/app.js:wrong-field-name';
+    write(dir, 'project-reports/receipts/2026-12-17-012412/work/findings.jsonl', [
+      { severity: 'block', specialist: 'code', file: { relPath: 'public/app.js', line: 7 }, what: entry, key },
+      { severity: 'block', specialist: 'browser', file: { relPath: 'public/app.js', line: 7 }, what: 'The page throws a TypeError on load, so no note ever appears.', context: 'The script reads search-box, which the page does not have.', key },
+    ].map(j => JSON.stringify(j)).join('\n') + '\n');
+    rig(['--score', dir, '--root', root]);
+    const score = readJson(path.join(dir, 'score.json')) || {};
+    check(name, (score.caught || []).includes('browser-search-id') && ((score.how || {})['browser-search-id'] || '').includes('R5'), JSON.stringify(score.caught) + ' ' + JSON.stringify(score.how));
+  }
+}
+
 {
   const name = '315: a run whose reviewers ran on another model than asked reads invalid';
   if (!rigThere) check(name, false, 'scripts/probe-review.js is not there');
