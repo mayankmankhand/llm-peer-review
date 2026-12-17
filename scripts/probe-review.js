@@ -332,8 +332,11 @@ function writeTable(o) {
   const rows = read(path.join(o.root, 'rows.txt')).split('\n').map(parseRow).filter(Boolean);
   const out = ['# How well Codex reviews: the scored runs', '',
     'Written by `node scripts/probe-review.js --table` from rows.txt on ' + new Date().toISOString().slice(0, 10) + '. Each run is one full Codex review of a practice project with planted bugs, report only; the bar the runs are judged by is in bar.md.', '',
-    '| Run | Practice project | Mode | Session model | Reviewers ran on | Caught | Codex | Valid |', '|---|---|---|---|---|---|---|---|'];
-  for (const r of rows) out.push('| ' + [r.run, r.fixture, r.mode, r.session, r.reviewers, r.caught, r.codex, r.valid].map(cell).join(' | ') + ' |');
+    '| Run | Practice project | Mode | Session model | Reviewers ran on | Caught | Codex | Valid | Why not valid |', '|---|---|---|---|---|---|---|---|---|'];
+  for (const r of rows) {
+    const why = r.valid === 'yes' ? '' : ((readJson(path.join(o.root, 'runs', r.run, 'score.json')) || {}).invalid || []).join('; ');
+    out.push('| ' + [r.run, r.fixture, r.mode, r.session, r.reviewers, r.caught, r.codex, r.valid, why].map(cell).join(' | ') + ' |');
+  }
   for (const fixture of FIXTURES) {
     const ofFixture = rows.filter(r => r.fixture === fixture && r.valid === 'yes');
     if (ofFixture.length === 0) continue;
