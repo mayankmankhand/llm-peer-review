@@ -821,4 +821,8 @@ async function main() {
 }
 
 if (require.main === module) main();
-module.exports = { approvalRequestsIn, requestsOf, classify, routeStates, ownFiles, currentAgainst, loadFixtures, realRunVerdict, sessionFilesFor, ROUTES };
+// The Codex call and its records are shared with probe-review.js (issue #315),
+// so a scored review keeps this rig's time limit, allowance record and wait for
+// a reset instead of a copy of them.
+module.exports = { approvalRequestsIn, requestsOf, classify, routeStates, ownFiles, currentAgainst, loadFixtures, realRunVerdict, sessionFilesFor, ROUTES,
+  callCodex, copySessions, allowance, resetOf, codexVersion, MAX_REFUSALS };

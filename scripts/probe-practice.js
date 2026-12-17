@@ -5,15 +5,17 @@
 // starting state is typed by hand. Maintainer-only: it lives under scripts/ and
 // never ships.
 //
-//   node scripts/probe-practice.js <probe folder> --agents <tool> [--project <folder>]
+//   node scripts/probe-practice.js <probe folder> --agents <tool> [--project <folder>] [--fixture notebook|pocket]
 //
 // It makes <probe folder>/project/ (it refuses when that folder is already
 // there: move an earlier attempt aside first) as a git repository of its own
-// with three commits. With --project the repository is made in that folder
-// instead, which must not exist yet, and <probe folder>/project is a link to
+// with three commits, from the quality check's Pocket fixture, or the one
+// --fixture names (issue #315: a scored Codex review runs on both). With
+// --project the repository is made in that folder instead, which must not
+// exist yet, and <probe folder>/project is a link to
 // it: a person trying the toolkit by hand works in a folder with a short path
 // while the scoring script and the plan's checks still find it. The commits:
-//   1. the Pocket fixture's base/ folder, with the quality check's own renames
+//   1. the fixture's base/ folder, with the quality check's own renames
 //      (a `dot-x` segment becomes `.x`, a `.fixture` suffix is dropped);
 //   2. the toolkit copy: what `setup-project.js --project <it> --plugin-root
 //      plugin --agents <tool> --git-hook` writes, whose report is saved beside
@@ -37,10 +39,12 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { copyFixture } = require('./quality-check.js');
 
-const USAGE = 'usage: node scripts/probe-practice.js <probe folder> --agents <codex|antigravity|gemini> [--project <folder>]';
+const USAGE = 'usage: node scripts/probe-practice.js <probe folder> --agents <codex|antigravity|gemini> [--project <folder>] [--fixture notebook|pocket]';
 const TOOLS = ['codex', 'antigravity', 'gemini'];
+// The quality check's two practice projects; Pocket when --fixture is left out,
+// so every caller older than #315 builds what it always built.
+const FIXTURES = ['notebook', 'pocket'];
 const repo = path.resolve(__dirname, '..');
-const FIXTURE = path.join(repo, 'scripts', 'fixtures', 'quality-check', 'pocket');
 
 function fail(msg) { console.error('probe-practice: ' + msg); process.exit(1); }
 
@@ -48,13 +52,19 @@ const argv = process.argv.slice(2);
 let probe = null;
 let tool = null;
 let elsewhere = null;
+let fixture = 'pocket';
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--agents') tool = argv[++i];
   else if (argv[i] === '--project') elsewhere = argv[++i];
+  else if (argv[i] === '--fixture') fixture = argv[++i];
   else if (!argv[i].startsWith('--') && probe === null) probe = argv[i];
   else fail('unknown argument ' + argv[i] + '\n' + USAGE);
 }
 if (!probe || !TOOLS.includes(tool)) fail(USAGE);
+if (!FIXTURES.includes(fixture)) fail('no fixture called ' + JSON.stringify(String(fixture)) + '; the fixtures are: ' + FIXTURES.join(', ') + '\n' + USAGE);
+const FIXTURE = path.join(repo, 'scripts', 'fixtures', 'quality-check', fixture);
+// The fixture's name as its commits carry it: `Pocket: the base app`.
+const NAME = fixture[0].toUpperCase() + fixture.slice(1);
 
 const probeDir = path.resolve(repo, probe);
 const link = path.join(probeDir, 'project');
@@ -79,7 +89,7 @@ if (elsewhere) fs.symlinkSync(project, link, 'dir');
 copyFixture(path.join(FIXTURE, 'base'), project);
 git(['init', '-q']);
 for (const [key, value] of [['user.name', 'practice'], ['user.email', 'practice@example.invalid'], ['commit.gpgsign', 'false'], ['maintenance.auto', 'false']]) git(['config', key, value]);
-commit('Pocket: the base app');
+commit(NAME + ': the base app');
 
 const setup = spawnSync('node', [path.join(repo, '.claude', 'scripts', 'setup-project.js'), '--project', project, '--plugin-root', path.join(repo, 'plugin'), '--agents', tool, '--git-hook'], { encoding: 'utf8' });
 fs.writeFileSync(path.join(probeDir, 'setup.txt'), (setup.stdout || '') + (setup.stderr || ''));
@@ -87,7 +97,7 @@ if (setup.status !== 0) fail('setup exited ' + setup.status + '; its report is i
 const copyCommit = commit('Add the toolkit copy for ' + tool);
 
 copyFixture(path.join(FIXTURE, 'change'), project);
-const startCommit = commit('Pocket: the prepared change');
+const startCommit = commit(NAME + ': the prepared change');
 
 const copied = path.join(project, '.agents', 'tk', 'manifest.json');
 const shipped = path.join(repo, 'plugin', 'agents-layout', 'tk', 'manifest.json');
