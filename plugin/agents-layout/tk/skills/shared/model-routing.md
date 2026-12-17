@@ -39,7 +39,7 @@ Each cycle runs in one of three modes, best, fit or cheap. A mode moves only the
 
 **Models measured in Codex, strongest first:** `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6-luna`. The order is Codex's own (its model list, read 2026-12-16 on Codex 0.178.0-alpha.5: an astra model is its most capable for complex work, a sol model its go-to for coding, a luna model its fast and affordable one for easier tasks, and a newer number is newer).
 
-**The question's note in Codex:** best and fit: every helper on this session's model. cheap: the reviewers and the map helper on cheap's model, cheaper; what it missed in testing is in the scored runs below. Judges always run on this session's model.
+**The question's note in Codex:** best and fit are the same: every helper on this session's model. cheap: the reviewers and the map helper on cheap's model, cheaper; what it missed in testing is in the scored runs below. Judges always run on this session's model.
 
 **Starting a helper.** `node .agents/tk/scripts/session-init.js` resolves the mode as the skills say (a `mode:<m>` word, else the newest unfinished plan's `**Models:**` line, else fit) and prints, for each helper, `models.perRole` as `cheaper` or `session`; it never prints a model name. In Codex:
 

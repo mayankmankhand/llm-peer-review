@@ -39,7 +39,7 @@ Don't try to guess silently. Always ask, but pre-fill your best guess so it's a 
    > Scoping or vision? [scoping]
    > Models: best, fit or cheap? [fit] (<the note>)
 
-   The second line is the cycle's model mode ("Model modes" in `.agents/tk/skills/shared/model-routing.md`). In place of `<the note>`, give that page's line "The question's note" for this tool, as written there. Leave the line out when the arguments already carry a `mode:<m>` word, and use that mode. The page says which modes come to the same thing in this tool: when all three do, leave the second line out and write fit; when two do, add after the question which two are the same.
+   The second line is the cycle's model mode ("Model modes" in `.agents/tk/skills/shared/model-routing.md`). In place of `<the note>`, give that page's line "The question's note" for this tool, as written there. Leave the line out when the arguments already carry a `mode:<m>` word, and use that mode. The page says which modes come to the same thing in this tool: when all three do, leave the second line out and write fit; when two do, add after the question which two are the same. Whenever the second line is asked, the two lines are a stop, not a routine choice: ask them in a message of their own before any other work, even when the request seems to answer the first, and wait for the answer; never pick the mode for the user.
 4. Interpret the answer:
    - Empty input or just enter -> proceed with the bracketed guess
    - Anything that clearly maps to scoping or vision (the word itself, single letters `s`/`v`, or common synonyms like "narrow it down" / "big picture") -> use that mode

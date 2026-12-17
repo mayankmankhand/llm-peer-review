@@ -340,7 +340,7 @@
     "skills/explore/SKILL.md": {
       "path": ".agents/skills/explore/SKILL.md",
       "tool": "all",
-      "sha256": "f6d5f3f032a9865165db16ddb28be9b2a6b25f1db7913f6fd5397fc78311065e"
+      "sha256": "69f1d19d28875a1bc0c2e1e99e147a91fd852544641f182aeda58e572ffde972"
     },
     "skills/html-viewing/SKILL.md": {
       "path": ".agents/skills/html-viewing/SKILL.md",
@@ -850,7 +850,7 @@
     "tk/skills/shared/model-routing.md": {
       "path": ".agents/tk/skills/shared/model-routing.md",
       "tool": "all",
-      "sha256": "da2bc316672a9d731d8857ab9814cc5ba50044cb1ffcbdd4a62fbd5a1b5e95f0"
+      "sha256": "c1ae5bd8f0d78671c7cc74aa9945eff26ea0776b862fbdc6193d52dd9930ff70"
     },
     "tk/skills/shared/reading-budget.md": {
       "path": ".agents/tk/skills/shared/reading-budget.md",

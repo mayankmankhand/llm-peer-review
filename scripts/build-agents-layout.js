@@ -386,7 +386,7 @@ const LINE_CUTS = {
     // when to ask it are read from the copy's page about models (issue #337).
     // The answer rule and the summary's Models rows stay as the source has them.
     { opens: '   > Models: best, fit or cheap? [fit]', replace: '   > Models: best, fit or cheap? [fit] (<the note>)' },
-    { opens: '   The second line is the cycle\'s model mode', replace: '   The second line is the cycle\'s model mode ("Model modes" in ' + COPY_ROSTER + '). In place of `<the note>`, give that page\'s line "The question\'s note" for this tool, as written there. Leave the line out when the arguments already carry a `mode:<m>` word, and use that mode. The page says which modes come to the same thing in this tool: when all three do, leave the second line out and write fit; when two do, add after the question which two are the same.' },
+    { opens: '   The second line is the cycle\'s model mode', replace: '   The second line is the cycle\'s model mode ("Model modes" in ' + COPY_ROSTER + '). In place of `<the note>`, give that page\'s line "The question\'s note" for this tool, as written there. Leave the line out when the arguments already carry a `mode:<m>` word, and use that mode. The page says which modes come to the same thing in this tool: when all three do, leave the second line out and write fit; when two do, add after the question which two are the same. Whenever the second line is asked, the two lines are a stop, not a routine choice: ask them in a message of their own before any other work, even when the request seems to answer the first, and wait for the answer; never pick the mode for the user.' },
   ],
   'commands/execute.md': [
     { opens: '**Model check:** ' },
