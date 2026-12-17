@@ -244,21 +244,18 @@ const codexWording = {
     ['a', null, 'A note that the command printed nothing'],
     ['b1', 'skills/review/SKILL.md', 'because the harness expands the inline read when the command loads'],
     ['b2', 'skills/review/SKILL.md', 'a project kind\'s own agent has no entry there and takes no model'],
-    ['b2', 'skills/review/SKILL.md', 'carrying the same `model` plus what'],
-    ['c', null, 'session-init.js --models'],
     ['c', 'skills/index/SKILL.md', '{mapperModel} via the index-mapper agent'],
-    ['c', 'skills/review-full/SKILL.md', 'carrying the same `model`'],
+    // Issue #337: no copy file tells a helper's start to pass a Claude model family.
+    ['c', null, 'means your own model family\'s alias'],
     ['d1', 'tk/skills/shared/hitl-stages.md', 'a pull request opened by `/document` at the end of a chained cycle - its plan was human-approved'],
-    ['d2', 'tk/skills/shared/hitl-stages.md', '`**Models:** best|fit|cheap`'],
+    ['d2', 'tk/skills/shared/hitl-stages.md', '`**Models:** fit` (written as is: this copy has no model modes)'],
     ['e', 'tk/skills/shared/hitl-loop.md', 'no Edit, Write, or NotebookEdit, `effort: high`, session model'],
     // The review of issues 329 and 330 (the owner's yes, 2026-12-15): the roster
     // the fallback names is kept, the map command keeps no model leftover, and
     // the bigger review gives no false reason for editing nothing.
     ['b2', 'skills/review/SKILL.md', 'at the thinking level its helper file names, inside the write-guard'],
     ['e', 'tk/skills/shared/hitl-loop.md', 'at the thinking level its helper file names, inside the write-guard'],
-    ['c3', 'skills/index/SKILL.md', '{mapperModel}'],
-    ['c5', 'skills/index/SKILL.md', 'models.perRole'],
-    ['c5', 'skills/index/SKILL.md', 'carrying the same `model`'],
+    ['c3', 'skills/index/SKILL.md', 'there is no model mode to resolve'],
     ['e2', 'skills/review-full/SKILL.md', 'editing tools the typed finders lack'],
   ],
   present: [
@@ -266,23 +263,27 @@ const codexWording = {
     ['a', null, 'A missing file means this project has no gate.'],
     ['a', null, 'A missing file, or a file with no questions or labels in it, means the toolkit\'s lists apply.'],
     ['b1', 'skills/review/SKILL.md', 'those rows come from `.claude/toolkit/review-kinds.md`: when Phase 1 has not read it in this run, read it now (when it does not exist, this project has no kinds of its own), and run nothing else.'],
-    ['b2', 'skills/review/SKILL.md', 'on the model this session uses, at the thinking level its helper file names (the roster in `.agents/tk/skills/shared/model-routing.md`), inside the write-guard as `AGENTS.md` says: here a helper can change files.'],
-    ['b2', 'skills/review/SKILL.md', 'dispatch `general-purpose` carrying what'],
-    ['c1', 'skills/review-code/SKILL.md', '**Model mode.** Not in this copy: every finder runs on the model this session uses, as `AGENTS.md` says.'],
-    ['c1', 'skills/review-copy/SKILL.md', '**Model mode.** Not in this copy: every finder runs on the model this session uses, as `AGENTS.md` says.'],
-    ['c1', 'skills/review-commands/SKILL.md', '**Model mode.** Not in this copy: every finder runs on the model this session uses, as `AGENTS.md` says.'],
-    ['c1', 'skills/review-plan/SKILL.md', '**Model mode.** Not in this copy: every finder runs on the model this session uses, as `AGENTS.md` says.'],
-    ['c1', 'skills/review-ux/SKILL.md', '**Model mode.** Not in this copy: every finder runs on the model this session uses, as `AGENTS.md` says.'],
-    ['c2', 'skills/review-full/SKILL.md', 'four per-kind finders, each on the model this session uses (the roster'],
-    ['c2', 'skills/review-full/SKILL.md', '`general-purpose` with the fragments'],
-    ['c3', 'skills/index/SKILL.md', 'Every helper in this command runs on the model this session uses, so there is no model mode to resolve.'],
-    ['c5', 'skills/index/SKILL.md', 'spawn an Agent with the helper `index-mapper`, on the model this session uses.'],
-    ['c5', 'skills/index/SKILL.md', 'use `subagent_type=general-purpose`. Use this prompt template'],
+    ['b2', 'skills/review/SKILL.md', 'started as `.agents/tk/skills/shared/model-routing.md` says under "Starting a helper" for its `models.perRole` value (in Codex, `cheaper` passes cheap\'s model and `session` passes none; when Codex refuses the name, start that helper once more with no model and say so in one line), at the thinking level its helper file names (the roster on the same page), inside the write-guard as `AGENTS.md` says: here a helper can change files.'],
+    ['b2', 'skills/review/SKILL.md', 'dispatch `general-purpose` carrying the same `model` plus what'],
+    ['c1', 'skills/review-code/SKILL.md', '**Model mode.** Not in a direct run here: every finder starts with no model, on the model this session uses, as "Model modes" in `.agents/tk/skills/shared/model-routing.md` says.'],
+    ['c1', 'skills/review-copy/SKILL.md', '**Model mode.** Not in a direct run here: every finder starts with no model, on the model this session uses, as "Model modes" in `.agents/tk/skills/shared/model-routing.md` says.'],
+    ['c1', 'skills/review-commands/SKILL.md', '**Model mode.** Not in a direct run here: every finder starts with no model, on the model this session uses, as "Model modes" in `.agents/tk/skills/shared/model-routing.md` says.'],
+    ['c1', 'skills/review-plan/SKILL.md', '**Model mode.** Not in a direct run here: every finder starts with no model, on the model this session uses, as "Model modes" in `.agents/tk/skills/shared/model-routing.md` says.'],
+    ['c1', 'skills/review-ux/SKILL.md', '**Model mode.** Not in a direct run here: every finder starts with no model, on the model this session uses, as "Model modes" in `.agents/tk/skills/shared/model-routing.md` says.'],
+    ['c1', 'tk/skills/shared/criteria-code.md', 'started with no model, on the model this session uses, as "Model modes" in `.agents/tk/skills/shared/model-routing.md` says for a direct run;'],
+    ['c1', 'tk/skills/shared/criteria-ux.md', 'started with no model, on the model this session uses, as "Model modes" in `.agents/tk/skills/shared/model-routing.md` says for a direct run;'],
+    ['c2', 'skills/review-full/SKILL.md', 'first run `node .agents/tk/scripts/session-init.js --models`, adding `--mode <m>` when the arguments carry a `mode:<m>` word, and say "Models: <models.mode>" in one line; then run five'],
+    ['c2', 'skills/review-full/SKILL.md', 'four per-kind finders, each started as `.agents/tk/skills/shared/model-routing.md` says under "Starting a helper" for its `models.perRole` value (the roster'],
+    ['c2', 'skills/review-full/SKILL.md', '`general-purpose` carrying the same `model`, with the fragments'],
+    ['c3', 'skills/index/SKILL.md', '`models.perRole["index-mapper"]` decides the mapper\'s model for Steps 2 and 3, as `.agents/tk/skills/shared/model-routing.md` says under "Starting a helper"; call it `{mapperModel}`, reading `session` as this session\'s model and `cheaper` as the model that page names.'],
+    ['c5', 'skills/index/SKILL.md', 'spawn an Agent with the helper `index-mapper`, started as `.agents/tk/skills/shared/model-routing.md` says under "Starting a helper" for its `models.perRole` value.'],
+    ['c5', 'skills/index/SKILL.md', 'use `subagent_type=general-purpose` carrying the same `model`. Use this prompt template'],
+    ['c5', 'skills/index/SKILL.md', '(`subagent_type=general-purpose` with no model: a start with no model runs on this session\'s model)'],
     ['e2', 'skills/review-full/SKILL.md', 'the prompt also tells it to edit no file), then combine their results:'],
-    ['c4', 'skills/index/SKILL.md', '(the index-mapper helper, on this session\'s model)'],
+    ['c4', 'skills/index/SKILL.md', '(the index-mapper helper, on {mapperModel})'],
     ['d1', 'tk/skills/shared/hitl-stages.md', 'with no exception in this copy: a pull request opened by `/document` asks like any other send, and no page is published)'],
-    ['d2', 'tk/skills/shared/hitl-stages.md', '`**Models:** fit` (written as is: this copy has no model modes)'],
-    ['e', 'tk/skills/shared/hitl-loop.md', '(the helper `audit-skeptic`), on the model this session uses, at the thinking level its helper file names, per the roster in `.agents/tk/skills/shared/model-routing.md`, inside the write-guard as `AGENTS.md` says: here a helper can change files, and the guard puts back any change it makes.'],
+    ['d2', 'tk/skills/shared/hitl-stages.md', '`**Models:** best|fit|cheap` (the Models answer; `fit` where `.agents/tk/skills/shared/model-routing.md` gives this tool no modes that differ)'],
+    ['e', 'tk/skills/shared/hitl-loop.md', '(the helper `audit-skeptic`), started with no model in every mode, so on the model this session uses, at the thinking level its helper file names, per the roster in `.agents/tk/skills/shared/model-routing.md`, inside the write-guard as `AGENTS.md` says: here a helper can change files, and the guard puts back any change it makes.'],
     ['f', 'codex/agents/design-critic.toml', 'To see an image in Codex, open it with the image viewer tool, `view_image`, given the image\'s path, never with `cat`: where these instructions say to read an image with the Read tool, they mean that viewer.'],
     ['f', 'codex/agents/design-comparer.toml', 'To see an image in Codex, open it with the image viewer tool, `view_image`, given the image\'s path, never with `cat`: where these instructions say to read an image with the Read tool, they mean that viewer.'],
   ],
@@ -311,7 +312,7 @@ const codexWording = {
   if (!P('skills/shared/hitl-loop.md').includes('no Edit, Write, or NotebookEdit, `effort: high`, session model')) bad.push('hitl-loop lost e');
   if (!pluginPrompts.some(r => P(r).includes('A note that the command printed nothing'))) bad.push('the empty-read note is gone from the plugin');
   for (const r of pluginPrompts) {
-    for (const phrase of ['A missing file means this project', 'Not in this copy: every finder', 'with no exception in this copy', 'view_image', 'written as is: this copy has no model modes']) {
+    for (const phrase of ['A missing file means this project', 'Not in a direct run here', 'with no exception in this copy', 'view_image', 'Starting a helper', '`cheaper`', '(<the note>)']) {
       if (P(r).includes(phrase)) bad.push(r + ' gained: ' + phrase);
     }
   }
@@ -724,46 +725,51 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   check('314: the rules block describes a batch', Object.values(parts).every(Boolean), why(JSON.stringify(parts)));
 }
 
-// 24. Models outside Claude Code (issue #314). Codex is never asked "best, fit
-// or cheap", and the copy names no Claude model: every stage and every helper
-// runs on the model the session uses. The question, its answer handling and
-// the summary's Models rows are gone from the explore skill, the model check
-// from the build skill, and the plan skill closes with "say go" alone. The
-// sections written for Claude Code's models (the manual's Model Modes, and the
-// model table's tiers, modes and tested choices) keep their headings, so every
-// pointer at them still lands, and hold one note in place of their text. The
-// rules block says the same in the two texts the owner approved. Literals.
+// 24. Models outside Claude Code (issues #314 and #337). The copy names no
+// Claude model, and every stage runs on the model the session uses. Since #337
+// the copy's page about models says, for each tool, what best, fit and cheap
+// mean: Codex's cheap starts the reviewers and the map helper on a cheaper
+// Codex model, passed when the helper starts; Antigravity and Gemini CLI get no
+// modes. So the explore skill asks the Models question with its opening words
+// and a note read from that page, asks it only where the page gives the tool
+// modes that differ, and carries the answer into the summary and the map
+// refresh. The model check stays out of the build skill and the plan skill
+// still closes with "say go" alone: the build never moves to another session.
+// The rules block says the same in the texts the owner approved. Literals.
 {
-  const TEXT_9 = 'Models in this tool: every stage and every helper runs on the model this session uses. Claude Code\'s model modes (best, fit, cheap) and its tested model choices are left out of this copy.';
-  const TEXT_7 = '- **Models.** Never ask "Models: best, fit or cheap?" here, and skip every step that picks a Claude model: every stage and every helper runs on the model this session uses, a helper at the thinking level its helper file names. Where a plan needs a `**Models:**` line, write `fit` and do not act on it. A plan is ready when the user says go, in this session.';
-  const TEXT_8_ENDS = 'does not apply: every helper runs on the model this session uses.';
+  const TEXT_9 = 'Claude Code\'s tested model choices are left out of this copy. What Codex\'s scored runs measured is under "Model modes" above.';
+  const MANUAL_NOTE = 'Models in this tool: what best, fit and cheap mean for each tool, and which helpers they move, is under "Model modes" in `.agents/tk/skills/shared/model-routing.md`. Claude Code\'s tested model choices are left out of this copy.';
+  const TEXT_7 = '- **Models.** "Model modes" in `.agents/tk/skills/shared/model-routing.md` says, for each tool, what best, fit and cheap mean. Where it gives this tool modes that differ, the explore skill asks "Models: best, fit or cheap?", and the review, the full review and the map builder start the reviewers and the map helper as that page says under "Starting a helper"; every judge runs on the model this session uses. Where it gives none, never ask the question, write `fit` where a plan needs a `**Models:**` line, and start every helper with no model. Either way every stage runs on the model this session uses, a helper at the thinking level its helper file names, and a plan is ready when the user says go, in this session.';
+  const TEXT_8_ENDS = 'A Claude model name (`opus`, `sonnet`, `haiku`, `fable`) does not apply here, and a `models.perRole` value (`session` or `cheaper`) is read as the Models bullet above says.';
+  const QUESTION = '   > Models: best, fit or cheap? [fit] (<the note>)';
+  const RULE = '   The second line is the cycle\'s model mode ("Model modes" in `.agents/tk/skills/shared/model-routing.md`). In place of `<the note>`, give that page\'s line "The question\'s note" for this tool, as written there. Leave the line out when the arguments already carry a `mode:<m>` word, and use that mode. The page says which modes come to the same thing in this tool: when all three do, leave the second line out and write fit; when two do, add after the question which two are the same.';
   const block = L('AGENTS.md');
   const explore = L('skills/explore/SKILL.md');
   const read = promptRels().filter(r => r === 'AGENTS.md' || r.startsWith('skills/') || r.startsWith('tk/skills/') || r.startsWith('codex/'));
 
   const asking = read.filter(r => r !== 'AGENTS.md' && /Models: best, fit or cheap\?/.test(L(r)));
   const question = {
-    noQuestion: asking.length === 0 && !/^\s*> Models:/m.test(explore),
+    onlyExplore: asking.join(',') === 'skills/explore/SKILL.md',
+    question: explore.split('\n').includes(QUESTION),
+    rule: explore.split('\n').includes(RULE),
     stillAsksTheMode: /^ {3}> Scoping or vision\? \[scoping\]$/m.test(explore),
-    // The rule for reading the answer and the summary's two Models rows.
-    noAnswerRule: !explore.includes('**Models:** empty -> fit') && !/^- \*\*Models\*\* - the Models answer|^- Models: the Models answer/m.test(explore),
-    // The two lines about the map name no answer either: with no question asked
-    // there is none to pass on, so the index command runs with no mode word
-    // (the owner's yes, 2026-11-30). Since issue 333 a stale map is offered and
-    // refreshed on the owner's yes, not rebuilt by itself.
-    noAnswerNamed: !/Models answer|mode:<m>/.test(explore) && explore.includes('On a yes, run `/index`, then read the fresh map') && explore.includes('Then invoke `/index` to generate the map.'),
+    // The rule for reading the answer and the summary's two Models rows, as the source has them.
+    answerRule: explore.includes('   - **Models:** empty -> fit; `best`, `fit` or `cheap` (or `b`, `f`, `c`) -> that mode; anything else -> fit, said out loud.'),
+    summaryRows: /^- \*\*Models\*\* - the Models answer \(best, fit or cheap\)/m.test(explore) && /^- Models: the Models answer \(best, fit or cheap\)$/m.test(explore),
+    // The map is refreshed with the answer, as in Claude Code.
+    mapGetsTheMode: explore.includes('On a yes, run `/index mode:<m>`, with `<m>` the Models answer, then read the fresh map') && explore.includes('Then invoke `/index mode:<m>`, with `<m>` the Models answer, to generate the map.'),
+    noClaudeNote: !/Sonnet for the review|Fit and cheap build on Opus/.test(explore),
     rulesBlock: block.split('\n').includes(TEXT_7),
     before: block.indexOf(TEXT_7) !== -1 && block.indexOf(TEXT_7) < block.indexOf('- **Words written for Claude Code.**'),
   };
-  check('314: the copy asks no Models question', Object.values(question).every(Boolean), why(JSON.stringify(question) + ' ' + asking.join(', ')));
+  check('337: the Codex copy asks the Models question', Object.values(question).every(Boolean), why(JSON.stringify(question) + ' ' + asking.join(', ')));
 
   const named = [];
   for (const r of read) L(r).split('\n').forEach((line, i) => { if (/\b(Opus|Sonnet|Haiku|Fable)\b/.test(line)) named.push(r + ':' + (i + 1)); });
   const names = {
     none: named.length === 0,
     modelCheckGone: !L('skills/execute/SKILL.md').includes('**Model check:**'),
-    text8: block.includes(TEXT_8_ENDS) && !block.includes('each helper runs on the model its helper file names'),
-    ignoresLowerCase: block.includes('(`opus`, `sonnet`, `haiku`, `fable`, `session`)'),
+    text8: block.includes(TEXT_8_ENDS) && !block.includes('does not apply: every helper runs on the model this session uses.'),
   };
   check('314: the copy names no Claude model', Object.values(names).every(Boolean), why(JSON.stringify(names) + ' ' + named.length + ' line(s): ' + named.slice(0, 6).join(', ')));
 
@@ -775,25 +781,59 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
   };
   check('314: the copy\'s plan stage closes with say go', Object.values(closing).every(Boolean), why(JSON.stringify(closing)));
 
-  // The model table. Pass 1 shipped Claude Code's page with three sections cut;
-  // pass 2 replaced it with a page of the copy's own (its cases are further
-  // down). What this case still holds: every heading the source has is a
-  // heading here, the rules other files point at are there in the new page's
-  // words, and the three sections that were cut hold the note and nothing else.
+  // The model table: every heading the source has is a heading here, the rules
+  // other files point at are there in the page's words, and the two sections on
+  // Claude Code's tested choices hold one note each.
   const table = L('tk/skills/shared/model-routing.md');
   const manual = L('tk/skills/shared/toolkit-reference.md');
   const HEADINGS = ['# Models and helpers in this tool', '## The rule', '## The roster', '## Model modes', '## Guardrails', '## Fallback', '## Tested and revoked', '## Decision models, tested'];
-  const KEPT = ['Every stage and every helper runs on the model this session uses. Nothing here picks a model', '- **A judge never sees this conversation.**', '| Helper | Thinking | Used by |', '| `audit-skeptic` | high |',
+  const KEPT = ['Every stage runs on the model this session uses. In Codex the cycle\'s model mode can start the reviewers and the map helper on a cheaper model', '- **A judge never sees this conversation.**', '| Helper | Thinking | Used by |', '| `audit-skeptic` | high |',
     '1. **Answers in a fixed form.**', '2. **One more start, at most.**', 'When a named helper has no file, start a plain helper with no helper file'];
   const section = (t, heading) => { const lines = t.split('\n'); const at = lines.indexOf(heading); if (at === -1) return null; let end = at + 1; while (end < lines.length && !/^#{1,6} /.test(lines[end])) end++; return lines.slice(at + 1, end).join('\n').trim(); };
   const kept = {
     headings: table.split('\n').filter(l => /^#{1,2} /.test(l)).join('|') === HEADINGS.join('|'),
     rules: KEPT.every(k => table.includes(k)),
-    cutHoldTheNote: ['## Model modes', '## Tested and revoked', '## Decision models, tested'].every(h => section(table, h) === TEXT_9),
-    tiersGone: !table.includes('Why these tiers') && table.split('\n').filter(l => l === TEXT_9).length === 3,
-    manual: section(manual, '### Model Modes') === TEXT_9 && manual.includes('### Subagent Strategy') && manual.includes('## Git Workflow'),
+    cutHoldTheNote: ['## Tested and revoked', '## Decision models, tested'].every(h => section(table, h) === TEXT_9),
+    tiersGone: !table.includes('Why these tiers') && table.split('\n').filter(l => l === TEXT_9).length === 2,
+    manual: section(manual, '### Model Modes') === MANUAL_NOTE && manual.includes('### Subagent Strategy') && manual.includes('## Git Workflow'),
   };
   check('314: the copy\'s model table keeps the rules other files point at', Object.values(kept).every(Boolean), why(JSON.stringify(kept)));
+
+  // Only Codex gets modes: the page gives Codex a cheap that differs once its
+  // model line names one, and gives Antigravity and Gemini CLI none; the
+  // explore rule leaves the question out where all three come to the same.
+  const modes = section(table, '## Model modes') || '';
+  const only = {
+    codex: modes.includes('**Codex.** Best and fit are the same: the reviewers and `index-mapper` run on the model this session uses. Cheap starts them on cheap\'s model, named below; while that line names no model, cheap is the same as best and fit too.'),
+    others: modes.includes('**Antigravity and Gemini CLI.** All three modes come to the same thing: every helper runs as its helper file says, and no start passes a model.'),
+    oneCheapLine: modes.split('\n').filter(l => l.startsWith('**Cheap\'s model in Codex:**')).length === 1,
+    theNote: modes.split('\n').filter(l => l.startsWith('**The question\'s note in Codex:**')).length === 1,
+    measuredList: /^\*\*Models measured in Codex, strongest first:\*\* `[^`]+`(, `[^`]+`)+\./m.test(modes),
+    noOtherToolNote: !/\*\*The question's note in (Antigravity|Gemini)/.test(modes),
+    starting: modes.includes('**Starting a helper.**') && modes.includes('3. A judge never takes a model, in any mode.') && modes.includes('4. When Codex refuses the model name'),
+    ruleAsksOnlyWhereTheyDiffer: explore.includes('when all three do, leave the second line out and write fit'),
+  };
+  check('337: only Codex gets modes on the page', Object.values(only).every(Boolean), why(JSON.stringify(only)));
+
+  // No line that starts a judge names a model or a way to pass one. Table rows
+  // only name helpers. The scan is tried on two planted lines first.
+  const JUDGE_NAMES = ['audit-skeptic', 'fix-verifier', 'plan-critic', 'design-critic', 'design-comparer', 'decision-checker'];
+  const JUDGE_LINE = new RegExp('subagent_type=(?:' + JUDGE_NAMES.join('|') + ')\\b|the helper `(?:' + JUDGE_NAMES.join('|') + ')`|`(?:' + JUDGE_NAMES.join('|') + ')` (?:agent|helper)');
+  const PASSES_A_MODEL = /\b(sonnet|opus|haiku|fable)\b|\bmodel\s*[=:]\s*["'`]?[a-z]|`model` set|model set to|cheap's model|`cheaper`|models\.perRole/i;
+  const judgeStarts = (files) => {
+    const out = { lines: 0, bad: [] };
+    for (const [rel, t] of files) t.split('\n').forEach((line, i) => {
+      if (/^\s*\|/.test(line) || !JUDGE_LINE.test(line)) return;
+      out.lines++;
+      if (PASSES_A_MODEL.test(line)) out.bad.push(rel + ':' + (i + 1));
+    });
+    return out;
+  };
+  const planted = judgeStarts([['a.md', 'Start the helper `fix-verifier` with `model` set to cheap\'s model.'], ['b.md', 'Send the shard to the helper `audit-skeptic` and wait.']]);
+  const live24 = judgeStarts(promptRels().map(r => [r, L(r)]));
+  check('337: no judge start in the copy names a model',
+    planted.lines === 2 && planted.bad.join(',') === 'a.md:1' && live24.lines >= 8 && live24.bad.length === 0,
+    why('planted ' + JSON.stringify(planted) + '; live ' + live24.lines + ' judge lines, naming a model: ' + live24.bad.slice(0, 5).join(', ')));
 }
 
 // 25. The small holes of issue #314.

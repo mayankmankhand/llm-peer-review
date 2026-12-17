@@ -20,7 +20,7 @@ description: "UX quality review - usability, accessibility, user flows, and how 
 
 </rules>
 
-**Model mode.** Not in this copy: every finder runs on the model this session uses, as `AGENTS.md` says.
+**Model mode.** Not in a direct run here: every finder starts with no model, on the model this session uses, as "Model modes" in `.agents/tk/skills/shared/model-routing.md` says.
 
 Read `.agents/tk/skills/shared/criteria-ux.md` in full now and follow it as part of this file.
 

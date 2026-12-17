@@ -37,11 +37,14 @@ Don't try to guess silently. Always ask, but pre-fill your best guess so it's a 
    - A bare number on its own (e.g. just `88`) -> ask "Is that an issue number?" before fetching, since a bare number can mean other things
 3. Open with the read-back line ("Read the request back first" under Phase 1), then ask the user with this exact wording, substituting your guess in the first brackets:
    > Scoping or vision? [scoping]
+   > Models: best, fit or cheap? [fit] (<the note>)
 
+   The second line is the cycle's model mode ("Model modes" in `.agents/tk/skills/shared/model-routing.md`). In place of `<the note>`, give that page's line "The question's note" for this tool, as written there. Leave the line out when the arguments already carry a `mode:<m>` word, and use that mode. The page says which modes come to the same thing in this tool: when all three do, leave the second line out and write fit; when two do, add after the question which two are the same.
 4. Interpret the answer:
    - Empty input or just enter -> proceed with the bracketed guess
    - Anything that clearly maps to scoping or vision (the word itself, single letters `s`/`v`, or common synonyms like "narrow it down" / "big picture") -> use that mode
    - Truly ambiguous input -> proceed with the bracketed guess but acknowledge it out loud: "Couldn't tell from that, so I'm going with scoping. Say 'switch to vision mode' anytime."
+   - **Models:** empty -> fit; `best`, `fit` or `cheap` (or `b`, `f`, `c`) -> that mode; anything else -> fit, said out loud. The answer holds for the whole cycle: it goes into the closing summary, and `/create-plan` writes it into the plan.
 
 Once the mode is picked, announce it briefly and tell the user how to switch. Example:
 > "Going with **vision mode**. Say 'switch to scoping mode' anytime if you'd rather narrow down."
@@ -207,6 +210,7 @@ If they say skip, present a vision-mode closing summary:
 - **Key decisions made** - premises challenged, ideas scrapped or kept (these become Critical Decisions in the plan)
 - **Design direction** - when the design step fired: load level, design system (state and where), direction name, brief, seed, the two unpicked directions' names and seeds, divergence allowed. `/create-plan` copies this line into its UI/UX Design section.
 - **Reaches** - the three items M14 names (other installs; other sessions and unreleased work; what the user gets back), each answered or written `none - <reason>`; this is the summary's `## Reaches` section, and an item the conversation did not settle is asked now, since the gate fails on it
+- **Models** - the Models answer (best, fit or cheap); `/create-plan` writes it as the plan's Models line
 - **Open questions** - anything still unresolved, one bullet per question, or `- none`
 - **ASCII diagram** - if the direction involves flows or multi-step processes, include a lightweight diagram (see Phase 2 for style guidance)
 - **HTML option comparison (when 2+ options are being compared).** The gate: the exploration surfaced **two or more distinct, named directions the user is actively deciding between**, each with at least one tradeoff or consideration. It does NOT fire for a single recommendation, a set you have already narrowed to one, or open discussion with no competing options. When fewer than 2 options are on the table, skip this entirely. When it fires, work through these steps:
@@ -225,9 +229,9 @@ If they say yes, continue with the analysis below.
 ### Start with the codebase map
 Before exploring manually, check if `CODEBASE_MAP.md` exists in the project root.
 
-**If it exists:** Read it for the directory tree, module purposes, conventions, gotchas, and navigation guide - your starting point before any glob/grep. For staleness, use the session-init JSON instead of running git yourself: `map.commitsBehind` is the count and `map.stale` is true when it is >= 10, or when `map.commitFound` is false because the map names a commit this history does not have (single-commit drift is noisy and not actionable). If the script was unavailable, compute it manually: compare the `<!-- Commit: -->` hash with `git rev-parse HEAD` and run `git rev-list --count <map_commit>..HEAD`. When `map.stale` is true (10 or more commits behind, or its commit not found), offer the refresh as M12 says (`.agents/tk/skills/shared/hitl-stages.md`), in one line with how far behind it is, and wait for the owner's word. On a yes, run `/index`, then read the fresh map and proceed; on a no, read the map as it is and say it may be out of date. When the map is not stale, proceed without comment. If `map.generatedWhileDirty` is true (the header notes `generated_while_dirty`), mention that to the user regardless of commit count - it signals the map was built from uncommitted state.
+**If it exists:** Read it for the directory tree, module purposes, conventions, gotchas, and navigation guide - your starting point before any glob/grep. For staleness, use the session-init JSON instead of running git yourself: `map.commitsBehind` is the count and `map.stale` is true when it is >= 10, or when `map.commitFound` is false because the map names a commit this history does not have (single-commit drift is noisy and not actionable). If the script was unavailable, compute it manually: compare the `<!-- Commit: -->` hash with `git rev-parse HEAD` and run `git rev-list --count <map_commit>..HEAD`. When `map.stale` is true (10 or more commits behind, or its commit not found), offer the refresh as M12 says (`.agents/tk/skills/shared/hitl-stages.md`), in one line with how far behind it is, and wait for the owner's word. On a yes, run `/index mode:<m>`, with `<m>` the Models answer, then read the fresh map and proceed; on a no, read the map as it is and say it may be out of date. When the map is not stale, proceed without comment. If `map.generatedWhileDirty` is true (the header notes `generated_while_dirty`), mention that to the user regardless of commit count - it signals the map was built from uncommitted state.
 
-**If it does not exist (first-time use or fresh setup):** Tell the user: "No codebase map found. Generating one now with `/index`. This is a one-time setup that may take a minute, and it runs several helpers at once." Then invoke `/index` to generate the map. After it completes, read the new map and proceed.
+**If it does not exist (first-time use or fresh setup):** Tell the user: "No codebase map found. Generating one now with `/index`. This is a one-time setup that may take a minute, and it runs several helpers at once." Then invoke `/index mode:<m>`, with `<m>` the Models answer, to generate the map. After it completes, read the new map and proceed.
 
 **If it exists but is malformed:** `map.malformed` in the session-init JSON is the verdict (false passes; M16), and only if the script was unavailable run the byte tests yourself: `wc -c CODEBASE_MAP.md; head -1 CODEBASE_MAP.md; grep -c '^# Codebase Map' CODEBASE_MAP.md` (a byte count above 200, a first line starting `<!-- Generated:` and a count of `1` mean the map is sound; anything else is malformed). Skip it, tell the user "Codebase map looked malformed, falling back to manual exploration. You may want to run `/index` to regenerate.", and continue with glob/grep.
 
@@ -255,6 +259,7 @@ Give the user a brief summary of what you found:
 - Any technical concerns or trade-offs
 - Design direction, when the design step fired (load level, design system, direction name, brief, seed, the two unpicked directions' names and seeds, divergence allowed)
 - Reaches: the three items M14 names (other installs; other sessions and unreleased work; what the user gets back), each answered or written `none - <reason>`; an item the conversation did not settle is asked now, since the gate fails on it
+- Models: the Models answer (best, fit or cheap)
 - Remaining questions (if any)
 
 **The exits (M14).** Write the summary above to `reports/explore/<stamp>-<slug>.md` in the shape M14 gives (`.agents/tk/skills/shared/hitl-stages.md`; **Remaining questions** above is its open-questions section, and the mode is the sticky one from Mode Detection, since a vision-mode run that accepted Phase 2 arrives here too), then follow The Exits below. An unanswered question is the cheapest thing to fix at this point and the most expensive to fix after a plan is built on it.

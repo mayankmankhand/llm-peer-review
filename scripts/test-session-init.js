@@ -976,6 +976,54 @@ section('14. the model mode: flag, then an unfinished plan, then fit (#205)', fu
   check('outside a git checkout: still one JSON object, the flag still applies', loose.status === 0 && loose.m.mode === 'cheap' && loose.m.source === 'argument', JSON.stringify(loose.json));
 });
 
+// --- 14b. the model mode, run from the copy (#337) -----------------------------
+// The copy for Codex, Antigravity and Gemini CLI carries this script in
+// .agents/tk/scripts/, with version.json beside that folder. There a mode names
+// no model: cheap gives the finders and the mapper "cheaper", every other helper
+// and every other mode give "session", and the build stays in the session. The
+// copy's page about models says which model "cheaper" is in each tool. Agent
+// files naming Claude models sit where the plugin's would, so a leak would show.
+section('14b. the model mode, run from the copy (#337)', function () {
+  const FINDERS = ['review-code-finder', 'review-security-finder', 'review-ux-finder', 'review-plan-finder',
+    'review-commands-finder', 'review-deps-finder', 'review-browser-finder', 'review-copy-finder'];
+  const OTHERS = ['audit-skeptic', 'fix-verifier', 'plan-critic', 'design-critic', 'design-comparer', 'decision-checker', 'correction-extractor'];
+  const ALIASES = /"(sonnet|opus|haiku|fable)"/;
+  const tk = path.join(TMP, 'copy layout', '.agents', 'tk');
+  const copy = path.join(tk, 'scripts', 'session-init.js');
+  fs.mkdirSync(path.dirname(copy), { recursive: true });
+  fs.copyFileSync(SCRIPT, copy);
+  fs.writeFileSync(path.join(tk, 'version.json'), JSON.stringify({ toolkit: 'llm-peer-review', version: '0.0.0' }) + '\n');
+  for (const name of FINDERS.concat(['index-mapper'])) write(tk, 'agents/' + name + '.md', '---\nname: ' + name + '\nmodel: sonnet\n---\n\nBody.\n');
+  function models(repo, args) {
+    const r = spawnSync(process.execPath, [copy].concat(args), { cwd: repo, env: ENV, encoding: 'utf-8' });
+    let json = null;
+    try { json = JSON.parse(r.stdout); } catch (e) { json = null; }
+    return { status: r.status, json: json || {}, m: (json && json.models) || {} };
+  }
+  const repo = newRepo('copy models');
+  write(repo, 'base.txt', 'base\n');
+  commitAll(repo, 'base');
+
+  const cheap = models(repo, ['--models', '--mode', 'cheap']);
+  check('337: run from the copy, cheap names no Claude model',
+    cheap.status === 0 && cheap.m.mode === 'cheap' && cheap.m.buildModel === 'session' && !('buildModelApplies' in cheap.m) &&
+    FINDERS.concat(['index-mapper']).every(function (r) { return cheap.m.perRole[r] === 'cheaper'; }) &&
+    OTHERS.every(function (r) { return cheap.m.perRole[r] === 'session'; }) && !ALIASES.test(JSON.stringify(cheap.json)),
+    JSON.stringify(cheap.m));
+  const fit = models(repo, ['--models']);
+  const best = models(repo, ['--models', '--mode', 'best']);
+  check('337: run from the copy, best and fit start every helper with no model',
+    [fit, best].every(function (x) {
+      return x.status === 0 && x.m.buildModel === 'session' && FINDERS.concat(['index-mapper'], OTHERS).every(function (r) { return x.m.perRole[r] === 'session'; }) && !ALIASES.test(JSON.stringify(x.json));
+    }) && fit.m.mode === 'fit' && best.m.mode === 'best',
+    JSON.stringify(fit.m) + ' ' + JSON.stringify(best.m));
+  // The plan's Models line still decides when no mode word is given.
+  write(repo, 'plans/PLAN-issue-9.md', '# Plan\n\n**Overall Progress:** `0%`\n**Models:** cheap\n\n## Tasks\n');
+  const fromPlan = models(repo, ['--models']);
+  check('337: run from the copy, an unfinished plan\'s Models line still decides',
+    fromPlan.m.mode === 'cheap' && fromPlan.m.source === 'plan' && fromPlan.m.perRole['review-code-finder'] === 'cheaper', JSON.stringify(fromPlan.m));
+});
+
 // --- 15. scopeLine: the one line /review prints first (#208) ---------------------
 // The script builds the line, so /review only prints it: every shape, each source's
 // why-clause, the capped note, and the Models part, which the quality check's mode

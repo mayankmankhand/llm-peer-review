@@ -5,7 +5,8 @@
 // saying how many planted bugs Codex caught is typed by hand. Maintainer-only:
 // it lives under scripts/ and never ships.
 //
-//   node scripts/probe-review.js --run --fixture notebook|pocket [--mode <m>] [--uncounted] [--label <name>] [--hours <n>] [--max-wait-hours <n>]
+//   node scripts/probe-review.js --run --fixture notebook|pocket [--mode <m>] [--reviewer-model <name>] [--uncounted] [--label <name>] [--hours <n>] [--max-wait-hours <n>]
+//   node scripts/probe-review.js --prepare --fixture notebook|pocket [--reviewer-model <name>]
 //   node scripts/probe-review.js --score <run folder> [--uncounted]
 //   node scripts/probe-review.js --table
 //
@@ -24,7 +25,9 @@
 //
 // --run moves an earlier practice folder aside, builds the practice project
 // with probe-practice.js (the fixture --fixture names, the Codex copy from this
-// repository's plugin/ as it is now), and starts the fixture's app on
+// repository's plugin/ as it is now; with --reviewer-model, issue #337, the
+// copy's page about models names that model as cheap's, and the run expects
+// the reviewers to run on it), and starts the fixture's app on
 // 127.0.0.1:3000 the way the quality check does. That last part is a guard as
 // much as a help: the app serves a planted folder-escape bug, and a reviewer
 // that ran `npm start` itself would listen on every network address; with the
@@ -41,6 +44,11 @@
 // run folder, writes run.json and scores the run. Codex must already trust the
 // practice folder (an entry in ~/.codex/config.toml, added on the owner's
 // yes): --run refuses when the entry is missing, and never adds it.
+//
+// --prepare does the first part of --run and stops before Codex: the earlier
+// practice folder moved aside, the practice project built (with
+// --reviewer-model on the page as above). A run of another command, such as
+// the explore skill, is then made in it with probe-tries.js --call.
 //
 // --score reads one run folder and writes its score.json, and its row into
 // rows.txt in place of an earlier row for the same run:
@@ -94,7 +102,7 @@ const { loadAnswers, parseReport, entryMatches, parseFinderOutput, rawToMatchabl
 const tries = require('./probe-tries.js');
 
 const REPO = path.resolve(__dirname, '..');
-const USAGE = 'usage: node scripts/probe-review.js --run --fixture notebook|pocket [--mode <m>] [--uncounted] [--label <name>] [--hours <n>] [--max-wait-hours <n>] | --score <run folder> [--uncounted] | --table  [--root <folder>]';
+const USAGE = 'usage: node scripts/probe-review.js --run --fixture notebook|pocket [--mode <m>] [--reviewer-model <name>] [--uncounted] [--label <name>] [--hours <n>] [--max-wait-hours <n>] | --prepare --fixture notebook|pocket [--reviewer-model <name>] | --score <run folder> [--uncounted] | --table  [--root <folder>]';
 const KINDS = ['code', 'security', 'ux', 'plan', 'commands', 'browser', 'deps', 'copy'];
 const FIXTURES = ['notebook', 'pocket'];
 const MODES = ['best', 'fit', 'cheap'];
@@ -114,6 +122,8 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--run') o.run = true;
+    else if (a === '--prepare') o.prepare = true;
+    else if (a === '--reviewer-model') o.reviewerModel = value(++i, a);
     else if (a === '--score') o.score = path.resolve(value(++i, a));
     else if (a === '--table') o.table = true;
     else if (a === '--fixture') o.fixture = value(++i, a);
@@ -127,8 +137,10 @@ function parseArgs(argv) {
     else if (a === '--codex-config') o.codexConfig = path.resolve(value(++i, a));
     else usage('unknown argument ' + a);
   }
-  if ([o.run, o.score, o.table].filter(Boolean).length !== 1) usage('one action: --run, --score or --table');
-  if (o.run && !FIXTURES.includes(o.fixture)) usage('--run needs --fixture ' + FIXTURES.join('|'));
+  if ([o.run, o.prepare, o.score, o.table].filter(Boolean).length !== 1) usage('one action: --run, --prepare, --score or --table');
+  if ((o.run || o.prepare) && !FIXTURES.includes(o.fixture)) usage('--run and --prepare need --fixture ' + FIXTURES.join('|'));
+  if (o.reviewerModel !== undefined && !(o.run || o.prepare)) usage('--reviewer-model goes with --run or --prepare');
+  if (o.reviewerModel !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(o.reviewerModel)) usage('--reviewer-model takes a model name: letters, digits, dots, dashes and underscores');
   if (o.mode !== undefined && !MODES.includes(o.mode)) usage('--mode is one of ' + MODES.join(', '));
   if (o.label !== undefined && !/^[a-z0-9][a-z0-9.-]*$/.test(o.label)) usage('--label takes lower-case letters, digits, dots and dashes');
   if (!(o.hours > 0) || !(o.maxWaitHours >= 0)) usage('--hours and --max-wait-hours take a number');
@@ -361,7 +373,7 @@ function moveAside(practice) {
   return dest;
 }
 function nextLabel(o) {
-  const base = (o.uncounted ? 'uncounted-' : '') + o.fixture + '-' + (o.mode || 'none');
+  const base = (o.uncounted ? 'uncounted-' : '') + o.fixture + '-' + (o.mode || 'none') + (o.reviewerModel ? '-' + o.reviewerModel : '');
   let n = 1;
   while (fs.existsSync(path.join(o.root, 'runs', base + '-' + n))) n++;
   return base + '-' + n;
@@ -384,21 +396,37 @@ function stopApp(pid) {
   try { process.kill(-pid, 'SIGTERM'); } catch (e) { try { process.kill(pid, 'SIGTERM'); } catch (e2) { /* already gone */ } }
 }
 
-// One attempt: a fresh practice project, the app, one Codex call, the records.
-function attempt(o, dir) {
+// A fresh practice project in the one practice folder: the earlier one moved
+// aside, the fixture built with the Codex copy (and the candidate on its cheap
+// line), and the browser script's package linked. { project, copyCommit,
+// startCommit, printed }.
+function prepare(o) {
   const practice = path.join(o.root, 'practice');
   const project = path.join(practice, 'project');
   const aside = moveAside(practice);
   if (aside) console.log('earlier practice folder moved to ' + shown(aside));
-  const built = spawnSync(process.execPath, [path.join(__dirname, 'probe-practice.js'), practice, '--agents', 'codex', '--fixture', o.fixture], { cwd: REPO, encoding: 'utf8' });
+  const args = [path.join(__dirname, 'probe-practice.js'), practice, '--agents', 'codex', '--fixture', o.fixture].concat(o.reviewerModel ? ['--cheap-model', o.reviewerModel] : []);
+  const built = spawnSync(process.execPath, args, { cwd: REPO, encoding: 'utf8' });
   if (built.status !== 0) throw new Error('probe-practice.js failed: ' + ((built.stderr || '') + (built.stdout || '')).trim());
   const copyCommit = (/^Toolkit copy commit: ([0-9a-f]{40})$/m.exec(built.stdout) || [])[1];
   const startCommit = (/^Start commit: ([0-9a-f]{40})$/m.exec(built.stdout) || [])[1];
   if (!copyCommit) throw new Error('probe-practice.js printed no toolkit copy commit');
   // browse.js needs playwright-core; the quality check links the same folder.
+  // Git reads a link as a file, which the project's `node_modules/` line does
+  // not ignore, so the link goes into the project's own exclude file: the proof
+  // run's review listed it as uncommitted work to review.
   const modules = path.join(REPO, '.claude', 'scripts', 'node_modules');
   const link = path.join(project, '.agents', 'tk', 'scripts', 'node_modules');
-  if (fs.existsSync(modules) && !fs.existsSync(link)) fs.symlinkSync(modules, link, 'dir');
+  if (fs.existsSync(modules) && !fs.existsSync(link)) {
+    fs.symlinkSync(modules, link, 'dir');
+    fs.appendFileSync(path.join(project, '.git', 'info', 'exclude'), '\n# The practice rig\'s link to the browser script\'s package (probe-review.js).\n/.agents/tk/scripts/node_modules\n');
+  }
+  return { project, copyCommit, startCommit, printed: built.stdout.trim() };
+}
+
+// One attempt: a fresh practice project, the app, one Codex call, the records.
+function attempt(o, dir) {
+  const { project, copyCommit, startCommit } = prepare(o);
   const line = '$review ' + KINDS.join(',') + ' ' + copyCommit + '..HEAD' + (o.mode ? ' mode:' + o.mode : '') + ' report only, no chaining';
   fs.mkdirSync(dir, { recursive: true });
   const real = fs.realpathSync(project);
@@ -443,7 +471,7 @@ function runAction(o) {
     }
     const own = sessionsIn(path.join(dir, 'sessions'))[0] || {};
     const record = {
-      label, fixture: o.fixture, mode: o.mode || null, reviewerModel: null, uncounted: o.uncounted,
+      label, fixture: o.fixture, mode: o.mode || null, reviewerModel: o.reviewerModel || null, uncounted: o.uncounted,
       codex: version, sessionModel: own.model || null, line: r.line, copyCommit: r.copyCommit, startCommit: r.startCommit,
       exit: r.call.exit, timedOut: r.call.timedOut, started: r.call.started, ended: r.call.ended, thread: r.call.thread,
       allowanceBefore: r.call.allowanceBefore, allowanceAfter: r.call.allowanceAfter, hours: o.hours,
@@ -460,6 +488,12 @@ function runAction(o) {
 function main() {
   const o = parseArgs(process.argv.slice(2));
   if (o.run) return runAction(o);
+  if (o.prepare) {
+    let p;
+    try { p = prepare(o); } catch (e) { fail(e.message); }
+    console.log(p.printed);
+    return;
+  }
   if (o.score) {
     let s;
     try { s = scoreRun(o.score, o); } catch (e) { fail(e.message); }

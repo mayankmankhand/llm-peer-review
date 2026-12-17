@@ -21,7 +21,7 @@ description: "Codebase Map Generator (Index)"
 <procedure>
 
 ### Step 1: Scan the codebase
-Every helper in this command runs on the model this session uses, so there is no model mode to resolve.
+First resolve the model mode: run `node .agents/tk/scripts/session-init.js --models`, adding `--mode <m>` when the arguments carry a `mode:<m>` word, and say "Models: <models.mode>" as your first line. `models.perRole["index-mapper"]` decides the mapper's model for Steps 2 and 3, as `.agents/tk/skills/shared/model-routing.md` says under "Starting a helper"; call it `{mapperModel}`, reading `session` as this session's model and `cheaper` as the model that page names.
 
 Then run the deterministic scanner and capture its JSON output. When the arguments carry the word `full`, run the full scan:
 
@@ -63,7 +63,7 @@ If the JSON has an `error` field, show the message to the user and stop.
 If `manifest.needsConfirm === true`, prompt before spending API tokens. The exact message depends on why confirmation is needed:
 
 **If `readTokens > 500_000` (a large read):**
-> "This {mode} map run reads ~{readTokens} tokens of your {totalFiles}-file project. It will spawn {chunks.length} parallel subagents (the index-mapper helper, on this session's model). Estimated one-time cost: a few dollars. Proceed?"
+> "This {mode} map run reads ~{readTokens} tokens of your {totalFiles}-file project. It will spawn {chunks.length} parallel subagents (the index-mapper helper, on {mapperModel}). Estimated one-time cost: a few dollars. Proceed?"
 
 **If `anyChunkOverflows === true` (a chunk is oversized despite chunking):**
 > "Your largest chunk is ~{largestChunkTokens} tokens, which exceeds the per-chunk target of {chunkTargetTokens}. This usually means one or more files slipped past the size filter. The oversized subagent may truncate or fail. You can proceed (risky), or stop and add the offending files to the skip list. Proceed?"
@@ -71,7 +71,7 @@ If `manifest.needsConfirm === true`, prompt before spending API tokens. The exac
 If `needsConfirm === false`, skip this step silently.
 
 ### Step 3: Spawn parallel analysis subagents
-For each chunk in `manifest.chunks`, spawn an Agent with the helper `index-mapper`, on the model this session uses. It is the mapper agent, whose effort comes from its agent frontmatter, per the roster in `.agents/tk/skills/shared/model-routing.md` (which also says why). Step 4 (synthesis) runs in the main session, on the session model. Fallback per that rule: if the `index-mapper` agent type is not found, use `subagent_type=general-purpose`. Use this prompt template, substituting the chunk's file list:
+For each chunk in `manifest.chunks`, spawn an Agent with the helper `index-mapper`, started as `.agents/tk/skills/shared/model-routing.md` says under "Starting a helper" for its `models.perRole` value. It is the mapper agent, whose effort comes from its agent frontmatter, per the roster in `.agents/tk/skills/shared/model-routing.md` (which also says why). Step 4 (synthesis) runs in the main session, on the session model. Fallback per that rule: if the `index-mapper` agent type is not found, use `subagent_type=general-purpose` carrying the same `model`. Use this prompt template, substituting the chunk's file list:
 
 <template>
 
@@ -123,7 +123,7 @@ You are updating part of an existing codebase map. Read-only - do not modify any
 
 Launch all subagents in parallel (one Agent tool call per chunk in a single message). Wait for all to return.
 
-If any subagent fails or returns an empty response, re-dispatch that chunk once on the session model (`subagent_type=general-purpose` with `model` set to your own model family's alias: a call with no model parameter follows `CLAUDE_CODE_SUBAGENT_MODEL` when a user has set it, measured on Claude Code 2.1.289, and could land the retry on the model that just failed) per guardrail 2 in `.agents/tk/skills/shared/model-routing.md`, which bounds a retry at one extra spawn - do not interrupt the user for a first failure. Exception: do not auto-retry an oversized chunk (one whose id is in `manifest.overflowChunkIds`, M16) - a retry fails the same way, so ask the user directly. If that one re-dispatch also fails or comes back malformed, ask the user whether to retry again or continue with partial coverage, and note the gap for Step 6. If every chunk failed, do not offer partial coverage: follow the "All subagents fail" edge case instead.
+If any subagent fails or returns an empty response, re-dispatch that chunk once on the session model (`subagent_type=general-purpose` with no model: a start with no model runs on this session's model) per guardrail 2 in `.agents/tk/skills/shared/model-routing.md`, which bounds a retry at one extra spawn - do not interrupt the user for a first failure. Exception: do not auto-retry an oversized chunk (one whose id is in `manifest.overflowChunkIds`, M16) - a retry fails the same way, so ask the user directly. If that one re-dispatch also fails or comes back malformed, ask the user whether to retry again or continue with partial coverage, and note the gap for Step 6. If every chunk failed, do not offer partial coverage: follow the "All subagents fail" edge case instead.
 
 ### Step 4: Synthesize the map content
 Combine the subagent responses into a single map content string (do not write the file yet - Step 5 handles the write atomically). Use this structure:

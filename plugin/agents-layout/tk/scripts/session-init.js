@@ -90,6 +90,11 @@
 //   nothing runs above the model the session started on, so only a session above
 //   Opus moves the build to an Opus session (#333). The script cannot see the
 //   session's model; the session applies the cap.
+//   Run from the copy for Codex, Antigravity and Gemini CLI (.agents/tk/scripts/,
+//   #337), the object names no model: perRole is "cheaper" for the finders and
+//   index-mapper in cheap and "session" everywhere else, buildModel is "session",
+//   and there is no buildModelApplies. The copy's page about models says which
+//   model "cheaper" is in each tool.
 //
 // Session-start object, in this order: generatedAt, newestPlan, models, worktree,
 // map, lessons, plans, plansOmitted (only when plans were left out), cwd.
@@ -1429,6 +1434,13 @@ const FILE_PINNED_ROLES = ["correction-extractor"];
 // The agent files the dispatch uses: beside this script's own folder, so a plugin
 // install reads the plugin's agents and the toolkit repo reads .claude/agents/.
 const AGENTS_DIR = path.join(__dirname, "..", "agents");
+// Run from the copy for Codex, Antigravity and Gemini CLI (issue #337): the copy
+// keeps its scripts in .agents/tk/scripts/ with version.json beside that folder,
+// which neither the plugin nor the toolkit repo has. There a mode names no model
+// at all: perRole reads "cheaper" for the helpers cheap moves and "session" for
+// every other, and the build stays in the session. Which model "cheaper" is, in
+// each tool, is on the copy's page about models (Model modes), not here.
+const IN_COPY = path.basename(path.dirname(__dirname)) === "tk" && fs.existsSync(path.join(__dirname, "..", "version.json"));
 
 // The model an agent file names, as a dispatch passes it. "inherit", no model
 // line, no file, or a value that is not an alias all read as "session".
@@ -1504,6 +1516,13 @@ function resolveModels(requested, root) {
   }
   if (mode === null) mode = "fit";
   const perRole = {};
+  if (IN_COPY) {
+    for (const role of MOVING_ROLES) perRole[role] = mode === "cheap" ? "cheaper" : "session";
+    for (const role of FIXED_ROLES.concat(FILE_PINNED_ROLES)) perRole[role] = "session";
+    const copyOut = { mode, source, plan, buildModel: "session", perRole };
+    if (warnings.length) copyOut.warning = warnings.join(" ");
+    return copyOut;
+  }
   for (const role of MOVING_ROLES) {
     if (mode === "cheap") perRole[role] = "sonnet";
     else if (mode === "best" && !BEST_KEEPS_FILE_MODEL.includes(role)) perRole[role] = "session";

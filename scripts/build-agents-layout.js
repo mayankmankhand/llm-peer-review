@@ -80,14 +80,19 @@
 //   * The manual. toolkit-reference.md travels without its two Claude Code
 //     sections (versions and updates, permissions); conventions.md, the
 //     upgrade's data, stays in the plugin.
-//   * Models (issue #314). Outside Claude Code every stage and every helper
-//     runs on the model the session uses, so nothing here asks "best, fit or
-//     cheap" or names a Claude model: the Models question and its answer
-//     handling leave the explore skill, the model check leaves the build
-//     skill, the plan skill closes with "say go" alone, and the sections
-//     written for Claude Code's models (the manual's Model Modes; the model
-//     table's tiers, modes and tested choices) keep their headings, so every
-//     pointer at them still lands, and hold one note in place of their text.
+//   * Models (issues #314 and #337). Every stage runs on the model the session
+//     uses, and the copy names no Claude model. The copy's page about models
+//     (seed/agents-model-routing.md) says, for each tool, what best, fit and
+//     cheap mean: in Codex cheap starts the reviewers and the map helper on a
+//     cheaper Codex model, passed when the helper starts; in Antigravity and
+//     Gemini CLI the three come to the same thing. So the explore skill keeps
+//     the Models question, with a note read from that page in place of
+//     Claude Code's, and asks it only where the page gives the tool modes
+//     that differ; the review, the full review and the map builder start
+//     their helpers as the page says; a judge never takes a model. The model
+//     check leaves the build skill and the plan skill closes with "say go"
+//     alone, because the build never moves to another session. The manual's
+//     Model Modes holds one note pointing at the page.
 //   * Helpers. Each .claude/agents/ file becomes one helper file per tool: its
 //     body, with the skills it preloads named first and, for a judge, the
 //     canary rule; its tools in the tool's own names, never a write tool (for
@@ -240,14 +245,17 @@ const PATH_TOKEN = /(?<![~\w]\/)\.claude\/[A-Za-z0-9_./*<>-]*[A-Za-z0-9_*>-]/g;
 const INCLUDE_LINE = /^([ \t]*)!`([^`\n]*)`[ \t]*$/gm;
 const TOOLKIT_STAMP = /<!-- Toolkit version: [^|]+\|/;
 
-// The copy's model sentence for a helper a skill starts (issue #329, the
-// owner's approved wording, plan 1a part 4): no model mode here, and a helper
-// can change files, which is why the write-guard exists. It names the roster,
-// as the sentence it replaces did, because the next sentence's fallback is
-// that roster's (the review of issues 329 and 330, the owner's yes). Text an
+// The copy's model sentence for a reviewer the review starts (issue #329, the
+// owner's approved wording, plan 1a part 4; issue #337 gave it the mode): the
+// model comes from the copy's page about models, and a helper can change
+// files, which is why the write-guard exists. It names the roster, as the
+// sentence it replaces did, because the next sentence's fallback is that
+// roster's (the review of issues 329 and 330, the owner's yes). Text an
 // override puts in is not path-mapped, so the path is the copy's own.
 const COPY_ROSTER = '`.agents/tk/skills/shared/model-routing.md`';
-const COPY_HELPER_MODEL = 'on the model this session uses, at the thinking level its helper file names (the roster in ' + COPY_ROSTER + '), inside the write-guard as `AGENTS.md` says: here a helper can change files.';
+// Where that page says how a helper's start takes its model (issue #337).
+const COPY_STARTING = COPY_ROSTER + ' says under "Starting a helper"';
+const COPY_HELPER_MODEL = 'started as ' + COPY_STARTING + ' for its `models.perRole` value (in Codex, `cheaper` passes cheap\'s model and `session` passes none; when Codex refuses the name, start that helper once more with no model and say so in one line), at the thinking level its helper file names (the roster on the same page), inside the write-guard as `AGENTS.md` says: here a helper can change files.';
 // Phrases the layout writes its own way, by source file.
 const LAYOUT_OVERRIDES = {
   // Issue #329, kinds b and c of the owner's approved wording (plan 1a, part 4).
@@ -260,28 +268,26 @@ const LAYOUT_OVERRIDES = {
       phrase: 'with `model` set to its `models.perRole` value, where `session`, or a model above your own, means your own model family\'s alias; a project kind\'s own agent has no entry there and takes no model. Its effort and tool set (no file-editing tools) come from its frontmatter per the roster in `.claude/skills/shared/model-routing.md`.',
       replace: COPY_HELPER_MODEL,
     },
-    { phrase: 'dispatch `general-purpose` carrying the same `model` plus what', replace: 'dispatch `general-purpose` carrying what' },
   ],
   'skills/review-full/SKILL.md': [
-    { phrase: 'first run `node .claude/scripts/session-init.js --models`, adding `--mode <m>` when the arguments carry a `mode:<m>` word, and say "Models: <models.mode>" in one line; then run five', replace: 'run five' },
-    { phrase: 'four per-kind finders, each with `model` set to its `models.perRole` value, where `session`, or a model above your own, means your own model family\'s alias (the roster', replace: 'four per-kind finders, each on the model this session uses (the roster' },
-    { phrase: '`general-purpose` carrying the same `model`, with the fragments', replace: '`general-purpose` with the fragments' },
+    { phrase: 'four per-kind finders, each with `model` set to its `models.perRole` value, where `session`, or a model above your own, means your own model family\'s alias (the roster', replace: 'four per-kind finders, each started as ' + COPY_STARTING + ' for its `models.perRole` value (the roster' },
     // Here every helper can change files, so the reason given is dropped; the
     // instruction to edit nothing stays (the review of issues 329 and 330).
     { phrase: ', since a general worker holds the editing tools the typed finders lack', replace: '' },
   ],
   'commands/index.md': [
-    { phrase: '({mapperModel} via the index-mapper agent)', replace: '(the index-mapper helper, on this session\'s model)' },
-    // The helper step and its fallback pick no model either (the review of
-    // issues 329 and 330, the owner's yes).
-    { phrase: ' with `model` set to its `models.perRole` value, where `session`, or a model above your own, means your own model family\'s alias.', replace: ', on the model this session uses.' },
-    { phrase: '`subagent_type=general-purpose` carrying the same `model`.', replace: '`subagent_type=general-purpose`.' },
+    { phrase: '({mapperModel} via the index-mapper agent)', replace: '(the index-mapper helper, on {mapperModel})' },
+    // The helper step takes its model as the page says (issue #337); its
+    // fallback carries the same model, as in the source.
+    { phrase: ' with `model` set to its `models.perRole` value, where `session`, or a model above your own, means your own model family\'s alias.', replace: ', started as ' + COPY_STARTING + ' for its `models.perRole` value.' },
+    // A retry on the session's model is a start with no model here.
+    { phrase: 'with `model` set to your own model family\'s alias: a call with no model parameter follows `CLAUDE_CODE_SUBAGENT_MODEL` when a user has set it, measured on Claude Code 2.1.289, and could land the retry on the model that just failed)', replace: 'with no model: a start with no model runs on this session\'s model)' },
   ],
   // Kind e: the double-check helper can change files here.
   'skills/shared/hitl-loop.md': [
     {
       phrase: '(`subagent_type=audit-skeptic`): no Edit, Write, or NotebookEdit, `effort: high`, session model, per the roster in `.claude/skills/shared/model-routing.md`.',
-      replace: '(the helper `audit-skeptic`), on the model this session uses, at the thinking level its helper file names, per the roster in ' + COPY_ROSTER + ', inside the write-guard as `AGENTS.md` says: here a helper can change files, and the guard puts back any change it makes.',
+      replace: '(the helper `audit-skeptic`), started with no model in every mode, so on the model this session uses, at the thinking level its helper file names, per the roster in ' + COPY_ROSTER + ', inside the write-guard as `AGENTS.md` says: here a helper can change files, and the guard puts back any change it makes.',
     },
   ],
   'commands/document.md': [
@@ -314,12 +320,6 @@ const LAYOUT_OVERRIDES = {
   'commands/explore.md': [
     // The C-codes are the upgrade's, whose conventions stay in the plugin.
     { phrase: 'C-<n> in `.claude/skills/shared/conventions.md`', replace: 'C-<n> in the plugin\'s upgrade conventions, read in Claude Code' },
-    // The map is refreshed with no mode word: this copy asks no Models
-    // question, so there is no answer to pass on (the owner's yes, 2026-11-30).
-    // Since issue 333 a stale map is offered and the refresh runs on a yes.
-    { phrase: 'On a yes, run `/index mode:<m>`', replace: 'On a yes, run `/index`' },
-    { phrase: ', with `<m>` the Models answer, then read the fresh map', replace: ', then read the fresh map' },
-    { phrase: 'Then invoke `/index mode:<m>`, with `<m>` the Models answer, to generate the map.', replace: 'Then invoke `/index` to generate the map.' },
   ],
   // Issue #325, the owner's wording 12: the push rule's Codex copy fetches
   // through the host-read script (the network is off), drops the fallback to
@@ -337,7 +337,7 @@ const LAYOUT_OVERRIDES = {
       phrase: 'except two named cases: a pull request opened by `/document` at the end of a chained cycle - its plan was human-approved and its push already cleared M11 - and an artifact rendered by `render-html.js` and published to a private `claude.ai` page, per "Publishing the Artifact" in `.claude/skills/shared/html-viewing.md`: the page is private by default and the toolkit never changes its sharing setting, so it reaches no one the user has not chosen themselves; sharing that page, or sending to any other destination, still asks)',
       replace: 'with no exception in this copy: a pull request opened by `/document` asks like any other send, and no page is published)',
     },
-    { phrase: '`**Scope dial:** Expand|Hold|Reduce|not offered` and `**Models:** best|fit|cheap`', replace: '`**Scope dial:** Expand|Hold|Reduce|not offered` and `**Models:** fit` (written as is: this copy has no model modes)' },
+    { phrase: '`**Scope dial:** Expand|Hold|Reduce|not offered` and `**Models:** best|fit|cheap`', replace: '`**Scope dial:** Expand|Hold|Reduce|not offered` and `**Models:** best|fit|cheap` (the Models answer; `fit` where ' + COPY_ROSTER + ' gives this tool no modes that differ)' },
   ],
   // Issue #325, the owner's wording 13: a side copy is worked in from this
   // session, where its toolkit packages are not installed.
@@ -354,6 +354,15 @@ const LAYOUT_OVERRIDES = {
     },
   ],
 };
+// A direct run of one review skill keeps every finder on the session's model
+// (issue #337): its fan-out sentence in the criteria starts the finder with no
+// model, as the copy's page about models says.
+for (const kind of ['code', 'copy', 'commands', 'plan', 'ux']) {
+  LAYOUT_OVERRIDES['skills/shared/criteria-' + kind + '.md'] = [{
+    phrase: 'with `model` set to its `models.perRole` value, where `session`, or a model above your own, means your own model family\'s alias;',
+    replace: 'started with no model, on the model this session uses, as "Model modes" in ' + COPY_ROSTER + ' says for a direct run;',
+  }];
+}
 // The rules file's version comment after its version (the stamp pass sets the
 // version), as the source says it and as the layout's AGENTS.md block says it.
 const RULES_STAMP_TAIL = ' | Managed by LLM Peer Review. On the plugin, setup seeds this file once and a plugin update never overwrites it; a copy-install update replaces it. -->';
@@ -365,31 +374,30 @@ const RULES_PUSH_LINE = ' A push you type into a terminal yourself is not checke
 const LAYOUT_PUSH_LINE = ' Setup also put the same check in a git pre-push hook, unless the project already had one, so a push typed into a terminal is checked too.';
 // The rules file's opening paragraph, as the layout ships it in AGENTS.md.
 const LAYOUT_INSTALL_PARAGRAPH ='This project runs the LLM Peer Review toolkit. Codex, Antigravity and Gemini CLI run it from the copy under `.agents/` that the section above describes, and Claude Code runs it from the `tk` plugin. This file is the short, always-on part. The full manual (workflow, command table, git and worktree conventions) is `.agents/tk/skills/shared/toolkit-reference.md`, written for Claude Code, so read its terms as the section above says. Open it there when a question is not answered here.';
-// The note that stands where a section written for Claude Code's models was
-// (issue #314; the owner approved the text).
-const MODELS_NOTE = 'Models in this tool: every stage and every helper runs on the model this session uses. Claude Code\'s model modes (best, fit, cheap) and its tested model choices are left out of this copy.';
+// The note that stands where the manual's section on Claude Code's models was
+// (issue #314; issue #337 pointed it at the page, the owner approved the text).
+const MODELS_NOTE = 'Models in this tool: what best, fit and cheap mean for each tool, and which helpers they move, is under "Model modes" in `.agents/tk/skills/shared/model-routing.md`. Claude Code\'s tested model choices are left out of this copy.';
 // Single lines cut by source file, each found by the words it opens with: the
 // line goes, or gives its place to `replace`. A cut that does not find exactly
 // one line goes to `unresolved`, so a reworded source never ships half cut.
 const LINE_CUTS = {
   'commands/explore.md': [
-    // The Models question, what its answer means, and its rows in the closing summary.
-    { opens: '   > Models: best, fit or cheap? [fit]' },
-    { opens: '   The second line is the cycle\'s model mode' },
-    { opens: '   - **Models:** empty -> fit;' },
-    { opens: '- **Models** - the Models answer' },
-    { opens: '- Models: the Models answer' },
+    // The Models question keeps its opening words; its note and the rule for
+    // when to ask it are read from the copy's page about models (issue #337).
+    // The answer rule and the summary's Models rows stay as the source has them.
+    { opens: '   > Models: best, fit or cheap? [fit]', replace: '   > Models: best, fit or cheap? [fit] (<the note>)' },
+    { opens: '   The second line is the cycle\'s model mode', replace: '   The second line is the cycle\'s model mode ("Model modes" in ' + COPY_ROSTER + '). In place of `<the note>`, give that page\'s line "The question\'s note" for this tool, as written there. Leave the line out when the arguments already carry a `mode:<m>` word, and use that mode. The page says which modes come to the same thing in this tool: when all three do, leave the second line out and write fit; when two do, add after the question which two are the same.' },
   ],
   'commands/execute.md': [
     { opens: '**Model check:** ' },
   ],
   // Issue #329, kind c: the copy asks no Models question and picks no model.
   'commands/index.md': [
-    { opens: 'First resolve the model mode: run', replace: 'Every helper in this command runs on the model this session uses, so there is no model mode to resolve.' },
+    { opens: 'First resolve the model mode: run', replace: 'First resolve the model mode: run `node .agents/tk/scripts/session-init.js --models`, adding `--mode <m>` when the arguments carry a `mode:<m>` word, and say "Models: <models.mode>" as your first line. `models.perRole["index-mapper"]` decides the mapper\'s model for Steps 2 and 3, as ' + COPY_STARTING + '; call it `{mapperModel}`, reading `session` as this session\'s model and `cheaper` as the model that page names.' },
   ],
 };
 for (const kind of ['code', 'copy', 'commands', 'plan', 'ux']) {
-  LINE_CUTS['skills/review-' + kind + '/SKILL.md'] = [{ opens: '**Model mode.** When this skill runs directly and fans out', replace: '**Model mode.** Not in this copy: every finder runs on the model this session uses, as `AGENTS.md` says.' }];
+  LINE_CUTS['skills/review-' + kind + '/SKILL.md'] = [{ opens: '**Model mode.** When this skill runs directly and fans out', replace: '**Model mode.** Not in a direct run here: every finder starts with no model, on the model this session uses, as "Model modes" in ' + COPY_ROSTER + ' says.' }];
 }
 // Sections replaced whole, by source file: from the heading to the next
 // heading of its level or above, outside fenced blocks.

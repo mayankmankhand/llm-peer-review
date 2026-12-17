@@ -18,7 +18,7 @@ description: "Code quality review - security, logic, performance, maintainabilit
 
 </rules>
 
-**Model mode.** Not in this copy: every finder runs on the model this session uses, as `AGENTS.md` says.
+**Model mode.** Not in a direct run here: every finder starts with no model, on the model this session uses, as "Model modes" in `.agents/tk/skills/shared/model-routing.md` says.
 
 **The rebuild count on a direct run.** When you work the Rebuilt render paths count below yourself, first run `node .agents/tk/scripts/session-init.js --scope` (M16), adding any range you were given, and print its `scopeLine`. In that count, `<base>` and `<end>` are `range.base` and `range.end`, and uncommitted work takes a second run of the same count with `HEAD` in place of `<base>..<end>`, added to N, the only run when `range` is null. No diff shows `uncommitted.untracked.files`, so search those with the pattern minus its `^\+.*` too and add the hits to N; when `head.unborn` is true, skip the diffs and search `uncommitted.staged.files` that way as well. A `scopeLine` that does not start "Reviewing" means nothing was searched, not that no rebuild exists: say so and ask for a range to pass to `--scope`.
 

@@ -225,7 +225,7 @@ A project adds its own rules to the toolkit through nine files in `.claude/toolk
 
 ### Model Modes
 
-Models in this tool: every stage and every helper runs on the model this session uses. Claude Code's model modes (best, fit, cheap) and its tested model choices are left out of this copy.
+Models in this tool: what best, fit and cheap mean for each tool, and which helpers they move, is under "Model modes" in `.agents/tk/skills/shared/model-routing.md`. Claude Code's tested model choices are left out of this copy.
 
 ## Git Workflow
 

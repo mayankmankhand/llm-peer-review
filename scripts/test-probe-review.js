@@ -294,6 +294,39 @@ const rigThere = fs.existsSync(RIG);
   'exit ' + r.status + ' ' + (r.stderr || '').trim() + '; log ' + JSON.stringify(log) + '; bad exit ' + bad.status + ' ' + (bad.stderr || '').trim());
 }
 
+{
+  // Issue #337: the copy's page about models names cheap's model on one line.
+  // A practice run of a candidate writes the candidate there, and onto the end
+  // of the page's list of measured models when it is not on it (the page passes
+  // a model only when it sits below the session's on that list), in the toolkit
+  // copy's own commit, so the review's range never shows the change.
+  const name = '337: a candidate model is written onto the cheap line of the practice copy';
+  if (!rigThere) check(name, false, 'scripts/probe-review.js is not there');
+  else {
+    const root = tmpDir('probe-review-cheap-');
+    const r = rig(['--prepare', '--fixture', 'notebook', '--reviewer-model', 'gpt-made-up-1', '--root', root]);
+    const project = path.join(root, 'practice', 'project');
+    const page = read(path.join(project, '.agents', 'tk', 'skills', 'shared', 'model-routing.md'));
+    const lines = page.split('\n');
+    const copyCommit = (/^Toolkit copy commit: ([0-9a-f]{40})$/m.exec(r.stdout || '') || [])[1];
+    const inRange = copyCommit ? (spawnSync('git', ['diff', '--name-only', copyCommit + '..HEAD'], { cwd: project, encoding: 'utf8' }).stdout || '') : '';
+    const dirty = spawnSync('git', ['status', '--porcelain'], { cwd: project, encoding: 'utf8' }).stdout || '';
+    const parts = {
+      exit: r.status === 0,
+      cheapLine: lines.includes('**Cheap\'s model in Codex:** `gpt-made-up-1` (set by the practice rig for this run)'),
+      onTheList: lines.some(l => l.startsWith('**Models measured in Codex, strongest first:**') && /`gpt-6-luna`, `gpt-made-up-1`\./.test(l)),
+      notInRange: !!copyCommit && inRange.trim() !== '' && !/\.agents\//.test(inRange),
+      clean: dirty.trim() === '',
+    };
+    // With no candidate the line is left as the copy ships it.
+    const root2 = tmpDir('probe-review-nocheap-');
+    const r2 = rig(['--prepare', '--fixture', 'pocket', '--root', root2]);
+    const page2 = read(path.join(root2, 'practice', 'project', '.agents', 'tk', 'skills', 'shared', 'model-routing.md'));
+    parts.leftAlone = r2.status === 0 && page2.split('\n').includes('**Cheap\'s model in Codex:** not set yet');
+    check(name, Object.values(parts).every(Boolean), JSON.stringify(parts) + ' ' + (r.stderr || '').trim() + ' ' + (r2.stderr || '').trim());
+  }
+}
+
 console.log('\n' + passed + ' passed, ' + failures.length + ' failed');
 if (failures.length) {
   for (const f of failures) console.log('FAIL ' + f);
