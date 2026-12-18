@@ -57,7 +57,7 @@ Five reviewers raised 20 findings. After merging, with 4 notes carried from earl
 | Tool | Status | How to turn it on |
 |---|---|---|
 | Claude Code | Works | The plugin: [Try it in two minutes](#try-it-in-two-minutes) |
-| Codex | Works, tested on Codex CLI 0.172.0; review quality not measured yet | Answer `codex` at `/tk:setup` in Claude Code: [Other agents](docs/INSTALL.md#other-agents-codex-antigravity-and-gemini-cli) |
+| Codex | Works, tested on Codex CLI 0.178.0-alpha.5; review quality [partly measured](docs/INSTALL.md#how-well-codex-reviews) | Answer `codex` at `/tk:setup` in Claude Code: [Other agents](docs/INSTALL.md#other-agents-codex-antigravity-and-gemini-cli) |
 | Antigravity and Gemini CLI | Generated, never run | The same answer at `/tk:setup` writes their copy |
 | Cursor and other editors | Supported through the copy-install | [docs/INSTALL.md](docs/INSTALL.md) |
 
