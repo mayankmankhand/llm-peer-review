@@ -255,30 +255,32 @@ The tries ran on the build that became v8.1.0 and were not run again. Fifteen of
 
 One try of each is a small sample: it shows the command runs to its end in Codex, not how it does on your project. The review commands were tried with the words "report only", so their tries show the reviewers, the double-check and the report; the fixing is shown by the full cycles. A command that showed a page sometimes asked to open it and sometimes printed its path.
 
+### Best, fit or cheap in Codex
+
+`$explore` asks "Models: best, fit or cheap?", as `/explore` does in Claude Code, and the answer goes into the plan. A `mode:` word on `$review`, `$review-full` or `$index` (`$review mode:cheap`) changes it for one run. Codex's models stand in for Claude's tiers: `gpt-6.3-astra` for Fable, `gpt-6.2-sol` for Opus, `gpt-6.1-terra` for Sonnet and `gpt-6-luna` for Haiku. So best runs the reviewers on your session's model, fit (the default) on `gpt-6.2-sol`, and cheap on `gpt-6.1-terra`. The map helper runs on `gpt-6.1-terra` in every mode, and the judges always run on your session's model, as in Claude Code. No helper runs above your session's model, and a model your account does not have falls back to your session's model, with one line saying so. This map was set by hand on 2026-12-17, not chosen by the scored runs below. In those runs `gpt-6.2-sol`'s browser reviewer was redone every time, so expect fit's browser review to run on your session's model. Antigravity and Gemini CLI have no modes, and they never ask the question.
+
 ### How well Codex reviews
 
-A full Codex review was scored on Notebook, the toolkit's practice app with nine planted bugs, on 2026-12-17, in Codex CLI 0.178.0-alpha.5 with the session on `gpt-6.3-astra` at high thinking. Each run reviewed the prepared change with all eight review types, report only, and a script scored the report against the answer key, so nobody typed a result. A run counts only when every reviewer ran on the model it was asked for.
+A full Codex review was scored on Notebook, the toolkit's practice app with nine planted bugs, on 2026-12-17, in Codex CLI 0.178.0-alpha.5 with the session on `gpt-6.3-astra` at high thinking. Each run reviewed the prepared change with all eight review types, report only, and a script scored the report against the answer key, so nobody typed a result. A run counts only when every reviewer ran on the model it was asked for. The runs came before the tier map above, so they are numbered, not named by mode: runs 1 and 2 kept the reviewers on the session's model, as best does now, and runs 3 to 5 tried `gpt-6.2-sol`, which fit now uses.
 
 | Run | Reviewers asked to run on | Caught | Counts | Why it does not count |
 |---|---|---|---|---|
-| fit 1 | `gpt-6.3-astra`, the session's model | 8 of 9 | yes | |
-| fit 2 | `gpt-6.3-astra` | 7 of 9 | yes | |
-| cheap 1 | `gpt-6.2-sol` | 8 of 9 | no | the browser reviewer's answer could not be read, so the review redid it on `gpt-6.3-astra` |
-| cheap 2 | `gpt-6.2-sol` | 9 of 9 | no | the same |
-| cheap 3 | `gpt-6.2-sol` | 8 of 9 | no | the same |
-| cheap 4 | `gpt-6-luna` | 9 of 9 | no | the copy reviewer's answer was redone on `gpt-6.3-astra` |
-| cheap 5 | `gpt-6-luna` | 6 of 9 | no | three reviewers' answers were redone on `gpt-6.3-astra` |
+| 1 | `gpt-6.3-astra`, the session's model | 8 of 9 | yes | |
+| 2 | `gpt-6.3-astra` | 7 of 9 | yes | |
+| 3 | `gpt-6.2-sol` | 8 of 9 | no | the browser reviewer's answer could not be read, so the review redid it on `gpt-6.3-astra` |
+| 4 | `gpt-6.2-sol` | 9 of 9 | no | the same |
+| 5 | `gpt-6.2-sol` | 8 of 9 | no | the same |
+| 6 | `gpt-6-luna` | 9 of 9 | no | the copy reviewer's answer was redone on `gpt-6.3-astra` |
+| 7 | `gpt-6-luna` | 6 of 9 | no | three reviewers' answers were redone on `gpt-6.3-astra` |
 
-The two fit runs missed the README's unclear headline, and one also missed the backup script's empty-folder bug. Each full review used about 43% of a ChatGPT Plus 5-hour allowance window and 6 to 7% of the week's.
+Runs 1 and 2 missed the README's unclear headline, and run 2 also missed the backup script's empty-folder bug. Each full review used about 43% of a ChatGPT Plus 5-hour allowance window and 6 to 7% of the week's.
 
 What this does not show:
 
 - **Pocket was not scored.** The second practice app, kept back to check a choice made on Notebook, was never run: measuring stopped after Notebook.
-- **Two runs is a small sample.** The two fit runs differed by one bug, so a difference of one bug says little.
-- **No cheaper model is proven.** Neither `gpt-6.2-sol` nor `gpt-6-luna` produced a run that counts. Where their reviewers answered, the reviews still caught most bugs, but part of every review was redone on the session's model.
+- **Two runs is a small sample.** Runs 1 and 2 differed by one bug, so a difference of one bug says little.
+- **No cheaper model is proven.** Neither `gpt-6.2-sol`, which fit now uses, nor `gpt-6-luna` produced a run that counts. Where their reviewers answered, the reviews still caught most bugs, but part of every review was redone on the session's model.
 - **`gpt-6.1-terra` was not scored,** though cheap now uses it.
-
-**Best, fit or cheap in Codex.** `$explore` asks "Models: best, fit or cheap?", as `/explore` does in Claude Code, and the answer goes into the plan. A `mode:` word on `$review`, `$review-full` or `$index` (`$review mode:cheap`) changes it for one run. Codex's models stand in for Claude's tiers: `gpt-6.3-astra` for Fable, `gpt-6.2-sol` for Opus, `gpt-6.1-terra` for Sonnet and `gpt-6-luna` for Haiku. So best runs the reviewers on your session's model, fit (the default) on `gpt-6.2-sol`, and cheap on `gpt-6.1-terra`. The map helper runs on `gpt-6.1-terra` in every mode, and the judges always run on your session's model, as in Claude Code. No helper runs above your session's model, and a model your account does not have falls back to your session's model, with one line saying so. This map was set by hand on 2026-12-17, not chosen by the runs above. In those runs `gpt-6.2-sol`'s browser reviewer was redone every time, so expect fit's browser review to run on your session's model. Antigravity and Gemini CLI have no modes, and they never ask the question.
 
 ### What Codex's sandbox refuses, and what happens then
 

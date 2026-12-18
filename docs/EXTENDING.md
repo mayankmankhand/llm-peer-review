@@ -238,7 +238,14 @@ node scripts/probe-tries.js --real-run host-reads --repo <owner/name>
 
 When Codex refuses a call because its allowance ran out, the rig waits for the reset of the window that is spent, the weekly one included, when that is within `--max-wait-hours` (6 by default), and stops after three refusals in a row. A try whose row reads `worked after N yes` lists what Codex asked for. A request that one of the shipped scripts should have carried stops the final table: fix the script, or record the request with its reason in `scripts/fixtures/codex-tries.json`. The two real runs and any command that reads from the host need a practice repository on the host, named with `--repo <owner/name>`.
 
-**Then score a Codex review, when it matters.** A third script runs a full Codex review of a practice app with planted bugs and scores the report against the app's answer key, the way the quality check scores Claude Code's. Each full review uses about 43% of a ChatGPT Plus 5-hour allowance window and 6 to 7% of the week's. Codex must trust the one practice folder, `reports/codex-models/practice/project`, through an entry in `~/.codex/config.toml` that you add yourself; the script refuses without it and never adds it:
+**Then score a Codex review, when it matters.** A third script runs a full Codex review of a practice app with planted bugs and scores the report against the app's answer key, the way the quality check scores Claude Code's. Each full review uses about 43% of a ChatGPT Plus 5-hour allowance window and 6 to 7% of the week's. Codex must trust the one practice folder, `reports/codex-models/practice/project`, through an entry in `~/.codex/config.toml` that you add yourself; the script refuses without it and never adds it. The entry is two lines, with the folder's full path (your copy of this project in place of `/path/to/llm-peer-review`):
+
+```toml
+[projects."/path/to/llm-peer-review/reports/codex-models/practice/project"]
+trust_level = "trusted"
+```
+
+Then run the reviews and write the table:
 
 ```bash
 node scripts/probe-review.js --run --fixture notebook --mode fit

@@ -815,6 +815,10 @@ check('287: the AGENTS block says to read the project\'s CLAUDE.md',
     roster: (() => { try { const r = JSON.parse(L('tk/roster.json')); return agentNames.every(n => typeof r[n] === 'string') && r['index-mapper'] === 'sonnet'; } catch (e) { return false; } })(),
     noOtherToolNote: !/\*\*The question's note in (Antigravity|Gemini)/.test(modes),
     starting: modes.includes('**Starting a helper.**') && modes.includes('3. A judge never takes a model, in any mode.') && modes.includes('4. When Codex refuses the model name'),
+    // No helper starts above the session's model: the tier's model is passed
+    // only when it sits below this session's model in the map (review of
+    // 4d001ea..e7d453d, R11).
+    neverAbove: modes.includes('Pass it only when that model sits below this session\'s model in the map. When this session\'s model is that model, sits below it, or is not in the map, start the helper with no model'),
     ruleAsksOnlyWhereTheyDiffer: explore.includes('when all three do, leave the second line out and write fit'),
   };
   check('337: only Codex gets modes on the page', Object.values(only).every(Boolean), why(JSON.stringify(only)));

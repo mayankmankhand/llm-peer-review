@@ -327,6 +327,21 @@ const rigThere = fs.existsSync(RIG);
   }
 }
 
+{
+  // With no mode word the copy's startup script picks fit (a practice project
+  // has no plan), so the scorer must expect the reviewers on fit's tier, not on
+  // the session's model, or every such run reads invalid (review of 4d001ea..e7d453d, R1).
+  const name = '337: a run with no mode word expects the reviewers on fit\'s model';
+  if (!rigThere) check(name, false, 'scripts/probe-review.js is not there');
+  else {
+    const { reviewerModelFor } = require(RIG);
+    const project = tmpDir('probe-review-nomodeword-');
+    write(project, '.agents/tk/skills/shared/model-routing.md', '**The tier map in Codex, strongest first:** `fable` is `gpt-6.3-astra`, `opus` is `gpt-6.2-sol`, `sonnet` is `gpt-6.1-terra`, `haiku` is `gpt-6-luna`.\n');
+    const got = { none: reviewerModelFor(project, undefined), fit: reviewerModelFor(project, 'fit'), cheap: reviewerModelFor(project, 'cheap'), best: reviewerModelFor(project, 'best') };
+    check(name, got.none === 'gpt-6.2-sol' && got.fit === 'gpt-6.2-sol' && got.cheap === 'gpt-6.1-terra' && got.best === null, JSON.stringify(got));
+  }
+}
+
 console.log('\n' + passed + ' passed, ' + failures.length + ' failed');
 if (failures.length) {
   for (const f of failures) console.log('FAIL ' + f);

@@ -29,7 +29,8 @@
 // copy's tier map gives that model to the tier the mode puts the reviewers on,
 // opus for fit and sonnet for cheap). The run expects the reviewers on the
 // model the practice copy's tier map gives that tier, or on the session's
-// model in best and with no mode word. It starts the fixture's app on
+// model in best. With no mode word it expects fit's tier, as the copy's
+// startup script picks fit when no plan names a mode. It starts the fixture's app on
 // 127.0.0.1:3000 the way the quality check does. That last part is a guard as
 // much as a help: the app serves a planted folder-escape bug, and a reviewer
 // that ran `npm start` itself would listen on every network address; with the
@@ -431,7 +432,15 @@ function prepare(o) {
     fs.symlinkSync(modules, link, 'dir');
     fs.appendFileSync(path.join(project, '.git', 'info', 'exclude'), '\n# The practice rig\'s link to the browser script\'s package (probe-review.js).\n/.agents/tk/scripts/node_modules\n');
   }
-  return { project, copyCommit, startCommit, printed: built.stdout.trim(), reviewerModel: tierModelOf(project, REVIEWER_TIER[o.mode]) };
+  return { project, copyCommit, startCommit, printed: built.stdout.trim(), reviewerModel: reviewerModelFor(project, o.mode) };
+}
+
+// The model a run's mode puts the reviewers on, from the practice copy's tier
+// map, or null for the session's model. No mode word means fit, as the copy's
+// startup script resolves it: a practice project has no plan to name a mode.
+// Best keeps the reviewers on the session's model.
+function reviewerModelFor(project, mode) {
+  return tierModelOf(project, REVIEWER_TIER[mode || 'fit']);
 }
 
 // The model the practice copy's tier map gives a tier, or null.
@@ -524,4 +533,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { scoreRun, writeTable, sessionFacts, notReachableIds, parseRow, KINDS };
+module.exports = { scoreRun, writeTable, sessionFacts, notReachableIds, parseRow, reviewerModelFor, KINDS };

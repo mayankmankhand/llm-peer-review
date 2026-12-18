@@ -14,6 +14,7 @@
 - **The goal and its check come first.** Exploration asks for the goal and how it will be checked: a command (run once before any work, and it must fail), a reader (the copy review on a file, given the goal sentence), you as the owner, or none with a reason.
 - **Your own words in the summary.** Each request and answer that set the scope is quoted as you typed or dictated it, and the plan critic reads them beside the plan.
 - **The goal check ends the work,** after build and at the end of `/tk:execute`. A failed check goes round again at most two more times; then you keep fixing, change the goal, or accept it unmet in your own words, and an unmet goal never moves on by itself. After `/tk:review`, a command check runs once more when the review's fixes changed a file.
+- **Codex asks best, fit or cheap too (issues #337 and #315).** `$explore` asks "Models: best, fit or cheap?" as `/tk:explore` does, and a `mode:` word such as `$review mode:cheap` changes it for one run. Codex's models stand in for Claude's tiers, so fit, the default, starts the reviewers on `gpt-6.2-sol`, cheap starts them on `gpt-6.1-terra`, and the judges stay on your session's model. The map was set by hand: no cheaper model produced a scored Codex review that counts ([How well Codex reviews](docs/INSTALL.md#how-well-codex-reviews)).
 
 ### Changed
 
