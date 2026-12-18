@@ -31,6 +31,10 @@
 //                                     runner's recheck results, in the ledger
 //   node merge-findings.js --checkpoint --ledger <ledger.json> [--root <dir>]
 //                                     records HEAD as the last green checkpoint (M4)
+//   node merge-findings.js --settle --ledger <ledger.json> --id <R-id> --left-open-file <file>
+//                                     records that the owner settled a finding whose
+//                                     latest result is NOT FIXED, with what stays
+//                                     open (issue 334; M5; below)
 //
 // <file> holds one JSON object per line in the dispatch format (severity,
 // specialist, file, what, context, fix, fields, key, receipt). The runner
@@ -1099,6 +1103,7 @@ function main(argv) {
   if (argv[0] === '--verdicts') return verdictsMain(argv.slice(1), fail);
   if (argv[0] === '--verify') return verifyMain(argv.slice(1), fail);
   if (argv[0] === '--checkpoint') return checkpointMain(argv.slice(1), fail);
+  if (argv[0] === '--settle') return settleMain(argv.slice(1), fail);
   const opts = {};
   const positional = [];
   for (let i = 0; i < argv.length; i++) {
@@ -1666,6 +1671,16 @@ function buildVerify(parsed, scope, opts) {
   }
   ledger.findings = kept;
   if (Object.keys(retired).length) ledger.retired = retired;
+  // Issue 334: a finding the owner settled opens no further round (M5), with
+  // --owner-try or without, and no fresh verifier judges it again. The entry
+  // moved with its finding above, so the IDs checked are this call's.
+  const settledNamed = named.filter((id) => ledger.findings[id] && ledger.findings[id].settled);
+  if (settledNamed.length) {
+    const said = settledNamed.map((id) => id + ' was settled by the owner at round ' + ledger.findings[id].settled.round).join('; ');
+    const e = badInput('settled', null, said + ', so no further round opens for ' + (settledNamed.length === 1 ? 'it' : 'them') + ' (M5): leave ' + settledNamed.join(', ') + ' out of this call; nothing was written');
+    e.ids = settledNamed;
+    throw e;
+  }
   // The call the record step prints when a recheck could not settle a fix: a fresh
   // verifier on that same fix. It spends no fix round, so M5's two stand in either
   // round, and it runs once (judgeOpen).
@@ -2224,12 +2239,74 @@ function checkpointMain(argv, fail) {
   const dirty = status.stdout.split('\n').filter((l) => l.trim() !== '').length;
   const ids = Object.keys(ledger.findings).sort(byNumber);
   const fixed = ids.filter((id) => latestVerdict(ledger.findings[id]) === 'FIXED');
-  const notFixed = ids.filter((id) => latestVerdict(ledger.findings[id]) === 'NOT FIXED');
+  // A finding the owner settled (issue 334) is listed under its own name, never
+  // under not fixed; a ledger with none prints what it always printed.
+  const settled = ids.filter((id) => ledger.findings[id].settled);
+  const notFixed = ids.filter((id) => !ledger.findings[id].settled && latestVerdict(ledger.findings[id]) === 'NOT FIXED');
   const checkpoint = { sha: head.stdout.trim(), at: new Date().toISOString(), call: ledger.calls, fixed, notFixed, dirty };
+  if (settled.length) checkpoint.settled = settled;
   ledger.checkpoints.push(checkpoint);
   ledger.lastGreen = checkpoint.sha;
   writeLedger(opts.ledger, ledger);
   process.stdout.write(JSON.stringify({ checkpoint, lastGreen: ledger.lastGreen, ledger: opts.ledger }) + '\n');
+}
+
+// --settle --ledger <ledger.json> --id <R-id> --left-open-file <file> (issue 334):
+// records that the owner settled a finding (M5). They chose a smaller fix than
+// it asked for, or said "leave it as it is" after two failed rounds, and in
+// both cases the separate check has already said NOT FIXED. So the call is
+// accepted only for a finding whose latest verdict in its current round is NOT
+// FIXED and, when the record step left the fix to a fresh verifier, only once
+// that verifier has answered. The words for what stays open, with the owner's
+// answer in quotes, come from a file the runner wrote, at most 1,000
+// characters: a long quoted text typed into the command could stop for
+// approval, and the file keeps the answer on disk beside the ledger. The entry
+// goes on the finding as `settled`: who settled it (the owner), the round, the
+// words, the file and the time. The verdict list is left as it is, so the
+// ledger still says what the check found. Afterwards no --verify call may name
+// the finding (buildVerify), the checkpoint lists it under `settled`, and the
+// review hand-off passes it with a note (session-init.js, chainReview), once
+// a checkpoint is recorded after the entry. A script cannot tell who said yes:
+// the rule text and the note in the hand-off line are what keep it honest.
+// Every refusal writes nothing.
+const MAX_LEFT_OPEN = 1000;
+function settleMain(argv, fail) {
+  const usage = 'usage: node merge-findings.js --settle --ledger <ledger.json> --id <R-id> --left-open-file <file>';
+  const opts = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--ledger' || a === '--id' || a === '--left-open-file') {
+      const v = argv[i + 1];
+      if (v === undefined || v.startsWith('--') || opts[a.slice(2)] !== undefined) fail('usage', null, usage);
+      opts[a.slice(2)] = v;
+      i++;
+    } else fail('usage', null, usage);
+  }
+  if (!opts.ledger || !opts.id || !opts['left-open-file']) fail('usage', null, usage);
+  if (!/^R\d+$/.test(opts.id)) fail('usage', null, '--id takes one R-id. ' + usage);
+  let ledger;
+  try { ledger = readLedger(opts.ledger, true); } catch (e) { fail(e.error || 'bad_ledger', null, e.message); }
+  const id = opts.id;
+  const f = ledger.findings[id];
+  if (!f) fail('unknown_id', null, id + ' is not in the ledger at ' + opts.ledger + '; only a finding the fix loop has verified can be settled, so check the ID; nothing was written');
+  if (f.settled) fail('already_settled', null, id + ' was already settled by the owner at round ' + f.settled.round + ' (' + f.settled.at + '); nothing was written');
+  const latest = latestVerdict(f);
+  if (latest !== 'NOT FIXED') fail('not_open', null, id + '\'s latest result in round ' + f.round + ' is ' + (latest || 'not recorded yet') + '; only a finding whose latest result in its round reads NOT FIXED can be settled (M5); nothing was written');
+  if (judgeOpen(f)) fail('judge_open', null, id + ' waits for the fresh verifier the record step printed for round ' + f.round + ': record that reply first, and settle only if it reads NOT FIXED; nothing was written');
+  const file = opts['left-open-file'];
+  let words;
+  try { words = fs.readFileSync(file, 'utf8'); } catch (e) { fail('left_open', null, file + ' could not be read (' + (e.code || e.message) + '): write what stays open, in plain words, with the owner\'s answer in quotes, into that file first; nothing was written'); }
+  words = words.replace(/^\uFEFF/, '').trim();
+  if (!words) fail('left_open', null, file + ' is empty: write what stays open, in plain words, with the owner\'s answer in quotes; nothing was written');
+  if (words.length > MAX_LEFT_OPEN) fail('left_open', null, file + ' holds ' + words.length + ' characters, over ' + MAX_LEFT_OPEN + ': say what stays open in fewer words; nothing was written');
+  const entry = { by: 'owner', round: f.round, leftOpen: words, from: file, at: new Date().toISOString() };
+  f.settled = entry;
+  writeLedger(opts.ledger, ledger);
+  process.stdout.write(JSON.stringify({
+    settled: Object.assign({ id }, entry),
+    ledger: opts.ledger,
+    next: [{ do: 'run', what: 'record the checkpoint after the settled entry (M4), so the checkpoint lists ' + id + ' as settled', command: 'node ' + shellWord(selfPath()) + ' --checkpoint --ledger ' + shellWord(opts.ledger) }],
+  }) + '\n');
 }
 
 // --verdicts <shard file> <return>...   or   --verdicts --tier <2|3|verify> --ids <R1,R2> <return>...

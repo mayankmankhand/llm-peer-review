@@ -675,7 +675,7 @@
     "tk/scripts/merge-findings.js": {
       "path": ".agents/tk/scripts/merge-findings.js",
       "tool": "all",
-      "sha256": "258f1ccd88d2d32599047ea3dba30d7781bc2b4e1b9fe39351b14dd5b053f9b2"
+      "sha256": "b92717a81b9680244703c2802705dbee00db36d9d5561c254a3eab4b10a870c9"
     },
     "tk/scripts/open-artifact.sh": {
       "path": ".agents/tk/scripts/open-artifact.sh",
@@ -710,12 +710,12 @@
     "tk/scripts/run-checks.js": {
       "path": ".agents/tk/scripts/run-checks.js",
       "tool": "all",
-      "sha256": "60b1bcd63c6ac2b92b700925bdf8ff483fe3a047572a6172dc3844edb4de502f"
+      "sha256": "657b67a176fbc3819676f920396d9246b159e520f291f3338c4cfbb799a8b9bb"
     },
     "tk/scripts/session-init.js": {
       "path": ".agents/tk/scripts/session-init.js",
       "tool": "all",
-      "sha256": "47f2742aa55434f4d521d7048cec4e14e727961a594bc9e1c9cb061732bded7e"
+      "sha256": "c02e814e6ddb4e38c3c808f03f3d205840276afd10c2342c083a5c06cc066a63"
     },
     "tk/scripts/write-guard.js": {
       "path": ".agents/tk/scripts/write-guard.js",

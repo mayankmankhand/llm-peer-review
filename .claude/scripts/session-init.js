@@ -2393,6 +2393,12 @@ function digestLine(line) {
 // The checkpoint's dirty count is a note, as M4 flags it. A line that opens
 // with a finding number and is no verdict is a note (#316, `digestLine` above):
 // skipped, with its finding numbers listed in the notes.
+// Issue 334: a finding the owner settled (M5) keeps NOT FIXED as its latest
+// verdict, as the separate check found it, and passes with a note when the
+// ledger holds the owner's settled entry for that same round, a Digest verdict
+// line names it and is not FIXED, and the last checkpoint came after the entry.
+// The note and the handoff's `settled` list name it and what stays open, for
+// the line that announces the write-up.
 function chainReview(opts) {
   if (!opts.report) return refuse("review", "usage", "--chain review needs --report <file>. " + CHAIN_USAGE);
   const text = readText(path.resolve(cwd, opts.report));
@@ -2405,6 +2411,7 @@ function chainReview(opts) {
   let otherLines = 0;
   const noteIds = [];
   let findingLines = 0;
+  const digestVerdict = {};
   for (const raw of digest.split("\n")) {
     // The review prompt shows the line as `R<n>: <VERDICT>` and the rule as a
     // dash bullet; both carry the verdict, so both are read (R7 of the #272
@@ -2434,6 +2441,7 @@ function chainReview(opts) {
     // the words a settled finding takes pass (issue 325, ledger E2): NOT YET
     // FIXED, STILL PAGED and REVERTED passed when only two words blocked.
     const head = (verdict.match(/^[A-Z]+(?: (?:[A-Z]+|\d\/\d))*(?![A-Za-z0-9])/) || [""])[0];
+    for (const id of m[1].split(/,\s*/)) digestVerdict[id] = head;
     if (head === "PAGED") failed.push({ condition: "digest", detail: m[1] + ": PAGED, a page is waiting on the human" });
     else if (head === "NOT FIXED") failed.push({ condition: "digest", detail: m[1] + ": NOT FIXED in the digest" });
     else if (head === "FIXED") fixedLines++;
@@ -2447,6 +2455,7 @@ function chainReview(opts) {
   notes.push("digest: " + fixedLines + " FIXED line" + (fixedLines === 1 ? "" : "s") + ", " + otherLines + " other");
   if (noteIds.length) notes.push("digest lines read as notes, not verdicts: " + noteIds.join("; "));
   let lastGreen = null;
+  let handoffSettled = null;
   if (opts.ledger) {
     let ledger;
     try { ledger = require(path.join(__dirname, "merge-findings.js")).readLedger(path.resolve(cwd, opts.ledger), true); }
@@ -2454,12 +2463,21 @@ function chainReview(opts) {
     lastGreen = ledger.lastGreen || null;
     const ids = Object.keys(ledger.findings).sort((a, b) => parseInt(a.slice(1), 10) - parseInt(b.slice(1), 10));
     let lastVerdictAt = null;
+    let lastSettled = null;
+    const settled = [];
     for (const id of ids) {
       const f = ledger.findings[id];
       const inRound = (f.verdicts || []).filter((v) => v.round === f.round);
       const latest = inRound[inRound.length - 1] || null;
       for (const v of f.verdicts || []) if (v.at && (lastVerdictAt === null || v.at > lastVerdictAt)) lastVerdictAt = v.at;
+      // The owner's settled entry counts only for the round the finding is in.
+      const own = f.settled && f.settled.by === "owner" && f.settled.round === f.round ? f.settled : null;
+      if (own) {
+        settled.push({ id, round: own.round, leftOpen: String(own.leftOpen || "").replace(/\s+/g, " ").trim() });
+        if (own.at && (lastSettled === null || own.at > lastSettled.at)) lastSettled = { id, at: own.at };
+      }
       if (!latest) failed.push({ condition: "ledger", detail: id + " has no verdict in round " + f.round });
+      else if (latest.verdict === "NOT FIXED" && own) notes.push(id + " settled by the owner at round " + own.round + "; left open: " + settled[settled.length - 1].leftOpen);
       else if (latest.verdict === "NOT FIXED") failed.push({ condition: "ledger", detail: id + " NOT FIXED at round " + f.round + (f.round >= 2 ? "; the M5 revert to the last green (" + (lastGreen || "none recorded") + ") is open" : "; round 2 has not run") });
       else if (latest.verdict !== "FIXED") failed.push({ condition: "ledger", detail: id + " is " + latest.verdict + " in round " + f.round });
     }
@@ -2467,6 +2485,12 @@ function chainReview(opts) {
     const last = checkpoints[checkpoints.length - 1] || null;
     if (ids.length && !last) failed.push({ condition: "checkpoint", detail: "no checkpoint recorded; commit the fixes and run --checkpoint --ledger (M4)" });
     else if (last && lastVerdictAt && last.at < lastVerdictAt) failed.push({ condition: "checkpoint", detail: "verdicts recorded after the last checkpoint " + String(last.sha).slice(0, 7) + "; commit the fixes and record the checkpoint (M4)" });
+    for (const s of settled) {
+      if (!(s.id in digestVerdict)) failed.push({ condition: "settled", detail: s.id + " is settled by the owner in the ledger, and no Digest line names it; give it a verdict line, DECIDED with what the owner chose and what stays open" });
+      else if (digestVerdict[s.id] === "FIXED") failed.push({ condition: "settled", detail: s.id + " is settled by the owner in the ledger, and its Digest line says FIXED; a settled finding takes DECIDED with what the owner chose and what stays open, never FIXED" });
+    }
+    if (last && lastSettled && last.at < lastSettled.at) failed.push({ condition: "checkpoint", detail: "the settled entry for " + lastSettled.id + " was recorded after the last checkpoint " + String(last.sha).slice(0, 7) + "; record the checkpoint after it (M4)" });
+    if (settled.length) handoffSettled = settled;
     if (last && last.dirty) notes.push("the last checkpoint " + String(last.sha).slice(0, 7) + " left " + last.dirty + " uncommitted tracked change" + (last.dirty === 1 ? "" : "s") + ", as M4 flags it");
     if (!ids.length) notes.push("the ledger names no finding");
   } else notes.push("no ledger given; its conditions were not checked");
@@ -2483,7 +2507,9 @@ function chainReview(opts) {
     if (goal && !goal.ok) failed.push({ condition: "goal-check", detail: "the command goal check of " + goal.summary + " no longer reads proved: " + goal.why + ". " + THREE_ANSWERS + "; the hand-off to the write-up holds until then" });
     else if (goal) notes.push("the command goal check of " + goal.summary + " still reads proved");
   }
-  return chainVerdict("review", failed, { report: opts.report, ledger: opts.ledger || null, lastGreen }, notes);
+  const handoff = { report: opts.report, ledger: opts.ledger || null, lastGreen };
+  if (handoffSettled) handoff.settled = handoffSettled;
+  return chainVerdict("review", failed, handoff, notes);
 }
 function chainCheck(argv) {
   const parsed = chainArgs(argv);

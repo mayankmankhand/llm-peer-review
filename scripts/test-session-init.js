@@ -1638,6 +1638,48 @@ section('272. --chain <stage>: the countable part of M14', function () {
   const waiting = runScript(['--chain', 'review', '--report', 'reports/review-settled.md', '--ledger', 'reports/receipts/u/ledger.json'], repo);
   check('288: a finding left to a fresh verifier blocks the review hand-off until its verdict lands',
     waiting.json.pass === false && has(waiting, 'ledger', /R1 is NOT VERIFIED in round 1/), JSON.stringify(waiting.json.failed));
+  // Issue 334: a finding the owner settled (M5). Its latest verdict stays NOT
+  // FIXED, as the separate check found it; the settled entry for that round, a
+  // Digest line that names it and is not FIXED, and a checkpoint after the entry
+  // let the hand-off pass, with a note naming it and what stays open.
+  const LEFT_OPEN = 'a folder named in full on the search path still comes first';
+  const settledLedger = function (round, settledRound, settledAt, checkpointAt) {
+    const l = ledgerOf(round, 'NOT FIXED', checkpointAt);
+    l.findings.R1.settled = { by: 'owner', round: settledRound, leftOpen: LEFT_OPEN, from: 'reports/receipts/s/settled-R1.txt', at: settledAt };
+    if (l.checkpoints[0]) { l.checkpoints[0].fixed = []; l.checkpoints[0].settled = ['R1']; l.checkpoints[0].dirty = 0; }
+    return l;
+  };
+  write(repo, 'reports/review-decided.md', report('- R1: DECIDED - you chose the smaller fix, and a folder named in full stays open - your answer, option A\n'));
+  write(repo, 'reports/receipts/s1/ledger.json', JSON.stringify(settledLedger(1, 1, t(2), t(3))));
+  write(repo, 'reports/receipts/s0/ledger.json', JSON.stringify(ledgerOf(1, 'NOT FIXED', t(3))));
+  const owner = runScript(['--chain', 'review', '--report', 'reports/review-decided.md', '--ledger', 'reports/receipts/s1/ledger.json'], repo);
+  const unsettled = runScript(['--chain', 'review', '--report', 'reports/review-decided.md', '--ledger', 'reports/receipts/s0/ledger.json'], repo);
+  const handed = dig(owner.json, 'handoff.settled') || [];
+  check('334: a finding the owner settled passes the hand-off',
+    owner.json.pass === true && notes(owner).indexOf('R1 settled by the owner at round 1; left open: ' + LEFT_OPEN) !== -1
+      && handed.length === 1 && handed[0].id === 'R1' && handed[0].round === 1 && handed[0].leftOpen === LEFT_OPEN
+      && unsettled.json.pass === false && has(unsettled, 'ledger', /R1 NOT FIXED at round 1; round 2 has not run/),
+    JSON.stringify([owner.json.failed, owner.json.notes, owner.json.handoff, unsettled.json.failed]));
+  write(repo, 'reports/review-decided-fixed.md', report('- R1: FIXED - the folder named in full no longer comes first\n'));
+  const saysFixed = runScript(['--chain', 'review', '--report', 'reports/review-decided-fixed.md', '--ledger', 'reports/receipts/s1/ledger.json'], repo);
+  check('334: a settled finding with a FIXED summary line is refused',
+    saysFixed.json.pass === false && has(saysFixed, 'settled', /R1 .*settled by the owner.*FIXED/), JSON.stringify(saysFixed.json.failed));
+  write(repo, 'reports/review-decided-none.md', report('- R2: OPEN - a later run, the owner decides\n'));
+  const unnamed = runScript(['--chain', 'review', '--report', 'reports/review-decided-none.md', '--ledger', 'reports/receipts/s1/ledger.json'], repo);
+  check('334: a settled finding no summary line names is refused',
+    unnamed.json.pass === false && has(unnamed, 'settled', /R1 .*settled by the owner.*no Digest line/), JSON.stringify(unnamed.json.failed));
+  write(repo, 'reports/receipts/s2/ledger.json', JSON.stringify(settledLedger(1, 1, t(4), t(3))));
+  const settledLate = runScript(['--chain', 'review', '--report', 'reports/review-decided.md', '--ledger', 'reports/receipts/s2/ledger.json'], repo);
+  check('334: a settle after the last checkpoint stops the hand-off',
+    settledLate.json.pass === false && has(settledLate, 'checkpoint', /settled entry.*after the last checkpoint/), JSON.stringify(settledLate.json.failed));
+  write(repo, 'reports/receipts/s3/ledger.json', JSON.stringify(settledLedger(2, 2, t(2), t(3))));
+  write(repo, 'reports/receipts/s4/ledger.json', JSON.stringify(settledLedger(2, 1, t(2), t(3))));
+  const round2Settled = runScript(['--chain', 'review', '--report', 'reports/review-decided.md', '--ledger', 'reports/receipts/s3/ledger.json'], repo);
+  const otherRound = runScript(['--chain', 'review', '--report', 'reports/review-decided.md', '--ledger', 'reports/receipts/s4/ledger.json'], repo);
+  check('334: a round 2 NOT FIXED the owner settled passes',
+    round2Settled.json.pass === true && notes(round2Settled).indexOf('R1 settled by the owner at round 2; left open: ' + LEFT_OPEN) !== -1
+      && otherRound.json.pass === false && has(otherRound, 'ledger', /R1 NOT FIXED at round 2; the M5 revert/),
+    JSON.stringify([round2Settled.json.failed, otherRound.json.failed]));
   write(repo, 'reports/receipts/z/ledger.json', JSON.stringify(ledgerOf(1, 'FIXED', t(0))));
   const late = runScript(['--chain', 'review', '--report', 'reports/review-settled.md', '--ledger', 'reports/receipts/z/ledger.json'], repo);
   check('--chain review fails on fixes after the last checkpoint', late.json.pass === false && has(late, 'checkpoint', /checkpoint/), JSON.stringify(late.json.failed));

@@ -2969,6 +2969,22 @@ section('335. npm audit may read the lock file only', function () {
   check('335: the refusal names the lock file flag', typeof named === 'string' && /npm audit argument '--dry-run'/.test(named) && /--package-lock-only/.test(named), named);
 });
 
+// Issue 334: --settle writes the owner's settled entry into the fix log. A
+// check runs the findings script with its reading flags only, so the settle
+// call is refused as a flag that writes the ledger, in the toolkit's folder and
+// in the Codex copy's, and so is its words-file flag on its own.
+section('334. a check may not run the settle call', function () {
+  const { guardCheck } = require(SCRIPT);
+  const W = /writes a file or the findings ledger/;
+  const calls = [
+    ["node .claude/scripts/merge-findings.js --settle --ledger f.json --id R1 --left-open-file w.txt", /argument '--settle' writes a file or the findings ledger/],
+    ["node .agents/tk/scripts/merge-findings.js --settle --ledger f.json --id R1 --left-open-file w.txt", /argument '--settle' writes a file or the findings ledger/],
+    ["node .claude/scripts/merge-findings.js --verdicts f.txt f.txt --left-open-file w.txt", /argument '--left-open-file' writes a file or the findings ledger/],
+  ];
+  const bad = calls.filter(([c, re]) => { const got = guardCheck(c, proj); return !(typeof got === 'string' && re.test(got) && W.test(got)); }).map(([c]) => c + ' -> ' + guardCheck(c, proj));
+  check('334: a check may not run the settle call', bad.length === 0, bad.join(' | '));
+});
+
 // The review of issue 325's work found three more ways a test runner check
 // could write a file or start another program: Go reads --name and -test.name
 // as -name, three runners have writing flags the lists never named, and tsc

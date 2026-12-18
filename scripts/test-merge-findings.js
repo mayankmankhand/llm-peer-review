@@ -1515,6 +1515,84 @@ console.log('\n11. --verify writes the recheck rows, the verify shards and the l
   check11('294: the owner mark follows a renumbered entry',
     shifted.status === 0 && (shiftedOut.renumbered || {}).R1 === 'R2' && JSON.stringify((o1.ledger().findings.R2 || {}).ownerTry) === JSON.stringify({ round: 3, call: 3 }) && (o1.ledger().findings.R1 || {}).ownerTry === undefined,
     shifted.stderr + JSON.stringify(shiftedOut.renumbered));
+  // Issue 334: a finding the owner settled. After the separate check read NOT
+  // FIXED, the owner either chose a smaller fix than the finding asked for, or
+  // said "leave it as it is" after two failed rounds (M5). --settle writes that
+  // on the finding, with the words for what stays open from a file, and leaves
+  // the verdict list as it is, so the log still says what the check found.
+  // Nothing else can settle a finding: every refusal below writes nothing.
+  const LEFT = 'Left open by the owner\'s choice: a folder named in full still comes first. The owner said "option A".';
+  const words = (dir, text) => { const p = path.join(dir, 'left-open.txt'); fs.writeFileSync(p, text); return p; };
+  const settle = (ledgerFile, id, wordsFile) => run(['--settle', '--ledger', ledgerFile, '--id', id, '--left-open-file', wordsFile]);
+  const bytesOf = (p) => (fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null);
+  const st1 = tryRun('settle-334-one');
+  st1.call(['--judgment', 'R1']);
+  st1.say(1, STILL);
+  const st1Ledger = path.join(st1.dir, 'ledger.json');
+  const st1Before = bytesOf(st1Ledger);
+  const noWords = settle(st1Ledger, 'R1', path.join(st1.dir, 'missing.txt'));
+  const emptyWords = settle(st1Ledger, 'R1', words(st1.dir, '  \n'));
+  const longWords = settle(st1Ledger, 'R1', words(st1.dir, 'x'.repeat(1001)));
+  const unknownId = settle(st1Ledger, 'R9', words(st1.dir, LEFT));
+  const refusedFirst = bytesOf(st1Ledger) === st1Before;
+  const st1File = words(st1.dir, LEFT + '\n');
+  const settled1 = settle(st1Ledger, 'R1', st1File);
+  const settled1Out = parse(settled1) || {};
+  const stR1 = st1.ledger().findings.R1 || {};
+  const again = settle(st1Ledger, 'R1', st1File);
+  check11('334: settle records what the owner left open',
+    [noWords, emptyWords, longWords].every((r) => r.status === 1 && errorOf(r) === 'left_open') && unknownId.status === 1 && errorOf(unknownId) === 'unknown_id' && refusedFirst
+      && settled1.status === 0 && stR1.settled && stR1.settled.by === 'owner' && stR1.settled.round === 1 && stR1.settled.leftOpen === LEFT && stR1.settled.from === st1File && typeof stR1.settled.at === 'string'
+      && (stR1.verdicts || []).length === 1 && stR1.verdicts[0].verdict === 'NOT FIXED'
+      && (settled1Out.settled || {}).id === 'R1' && ((settled1Out.next || [])[0] || {}).command && /--checkpoint --ledger/.test(settled1Out.next[0].command)
+      && again.status === 1 && errorOf(again) === 'already_settled',
+    [noWords, emptyWords, longWords, unknownId, settled1, again].map((r) => r.status + ' ' + String(r.stderr).slice(0, 80)).join(' | ') + ' ' + JSON.stringify(stR1.settled));
+  // Only a finding whose latest result in its round reads NOT FIXED: not one the
+  // check found FIXED, and not one no check has judged in its round yet.
+  const st2 = tryRun('settle-334-fixed');
+  st2.call(['--judgment', 'R1']);
+  const st2Ledger = path.join(st2.dir, 'ledger.json');
+  const unjudged = settle(st2Ledger, 'R1', words(st2.dir, LEFT));
+  st2.say(1, 'R1: FIXED\nthe note is gone\n');
+  const st2Before = bytesOf(st2Ledger);
+  const onFixed = settle(st2Ledger, 'R1', words(st2.dir, LEFT));
+  check11('334: settle is refused unless the latest result is NOT FIXED',
+    [unjudged, onFixed].every((r) => r.status === 1 && errorOf(r) === 'not_open' && /R1/.test(r.stderr)) && /FIXED/.test(onFixed.stderr) && bytesOf(st2Ledger) === st2Before && !(st2.ledger().findings.R1 || {}).settled,
+    unjudged.stderr + ' | ' + onFixed.stderr);
+  // A NOT FIXED the record step left to one fresh verifier (a check the fixer
+  // rewrote) is not the check's last word yet: settling waits for that reply.
+  const owed = path.join(sandbox, 'settle-334-owed.json');
+  const owedLedger = { calls: 1, findings: { R1: { key: 'a.txt:k', path: 'mechanical', round: 1, verdicts: [{ round: 1, verdict: 'NOT FIXED', source: 'recheck', from: 'rc1/results.json', at: '2026-12-18T10:00:00.000Z', reason: 'check_changed: the row that ran is not the kept row', judge: true }], rechecks: {} } }, checkpoints: [], lastGreen: null };
+  fs.writeFileSync(owed, JSON.stringify(owedLedger, null, 2) + '\n');
+  const owedBefore = bytesOf(owed);
+  const whileOwed = settle(owed, 'R1', words(sandbox, LEFT));
+  owedLedger.findings.R1.judged = 1;
+  owedLedger.findings.R1.verdicts.push({ round: 1, verdict: 'NOT FIXED', source: 'verifier', from: 'verify-2-1-return.txt', at: '2026-12-18T10:05:00.000Z' });
+  fs.writeFileSync(owed, JSON.stringify(owedLedger, null, 2) + '\n');
+  const afterReply = settle(owed, 'R1', words(sandbox, LEFT));
+  check11('334: settle is refused while a fresh checker is still owed',
+    whileOwed.status === 1 && errorOf(whileOwed) === 'judge_open' && /fresh verifier/.test(whileOwed.stderr) && owedBefore !== null && afterReply.status === 0 && ((readJson(owed) || { findings: {} }).findings.R1.settled || {}).round === 1,
+    whileOwed.stderr + ' | ' + afterReply.status + ' ' + afterReply.stderr);
+  // Settling ends the loop for that finding: no later verify call names it, with
+  // the owner's extra try or without, and the refusal names it and writes nothing.
+  const callsSettled = st1.ledger().calls;
+  const roundAfter = st1.call(['--judgment', 'R1']);
+  const st3 = twoFailed('settle-334-two');
+  const st3Ledger = path.join(st3.dir, 'ledger.json');
+  const settled3 = settle(st3Ledger, 'R1', words(st3.dir, LEFT));
+  const st3Before = bytesOf(st3Ledger);
+  const tryAfter = st3.call(['--owner-try', 'R1', '--judgment', 'R1']);
+  check11('334: a settled finding opens no further round',
+    roundAfter.status === 1 && errorOf(roundAfter) === 'settled' && /"ids":\["R1"\]/.test(roundAfter.stderr) && st1.ledger().calls === callsSettled && !st1.has('verify-2-1.txt')
+      && settled3.status === 0 && tryAfter.status === 1 && errorOf(tryAfter) === 'settled' && /R1/.test(tryAfter.stderr) && bytesOf(st3Ledger) === st3Before && !st3.has('verify-3-1.txt'),
+    roundAfter.stderr + ' | ' + settled3.stderr + ' | ' + tryAfter.stderr);
+  // The checkpoint recorded after the entry lists the settled finding under its
+  // own name, never under not fixed.
+  const cp = run(['--checkpoint', '--ledger', st1Ledger, '--root', repo]);
+  const cpOut = (parse(cp) || {}).checkpoint || {};
+  check11('334: the checkpoint lists a settled finding apart',
+    cp.status === 0 && JSON.stringify(cpOut.settled) === JSON.stringify(['R1']) && (cpOut.notFixed || []).indexOf('R1') === -1 && JSON.stringify(st1.ledger().checkpoints.slice(-1)[0].settled) === JSON.stringify(['R1']),
+    cp.stderr + JSON.stringify(cpOut));
   // Lines added after a run's verdicts exist (M5's one generation, a split note):
   // a verdict is keyed to an ID, so a line marked followup takes the next free number
   // and moves nothing. The whole run stays in one file, one receipts folder and the

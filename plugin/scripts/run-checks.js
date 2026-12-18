@@ -876,7 +876,8 @@ const NODE_SCRIPT_FLAGS = {
 // What a refused flag would have written, for the refusal's words.
 const NODE_SCRIPT_WRITES = {
   'session-init': [['--out'], 'writes a file'],
-  'merge-findings': [['--checkpoint', '--shards', '--verify', '--out', '--ledger', '--recheck', '--drop', '--receipts'], 'writes a file or the findings ledger'],
+  // --settle writes the owner's settled entry into the ledger (issue 334).
+  'merge-findings': [['--checkpoint', '--shards', '--verify', '--out', '--ledger', '--recheck', '--drop', '--receipts', '--settle', '--left-open-file'], 'writes a file or the findings ledger'],
   'pre-push-check': [[], ''],
   'upgrade-audit': [['--stamp', '--rollback-to', '--adoption', '--earlier-adoption', '--earlier-declined', '--refuted', '--out', '--earlier'], 'writes the audit record or a file'],
 };
