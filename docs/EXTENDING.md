@@ -238,4 +238,14 @@ node scripts/probe-tries.js --real-run host-reads --repo <owner/name>
 
 When Codex refuses a call because its allowance ran out, the rig waits for the reset of the window that is spent, the weekly one included, when that is within `--max-wait-hours` (6 by default), and stops after three refusals in a row. A try whose row reads `worked after N yes` lists what Codex asked for. A request that one of the shipped scripts should have carried stops the final table: fix the script, or record the request with its reason in `scripts/fixtures/codex-tries.json`. The two real runs and any command that reads from the host need a practice repository on the host, named with `--repo <owner/name>`.
 
+**Then score a Codex review, when it matters.** A third script runs a full Codex review of a practice app with planted bugs and scores the report against the app's answer key, the way the quality check scores Claude Code's. Each full review uses about 43% of a ChatGPT Plus 5-hour allowance window and 6 to 7% of the week's. Codex must trust the one practice folder, `reports/codex-models/practice/project`, through an entry in `~/.codex/config.toml` that you add yourself; the script refuses without it and never adds it:
+
+```bash
+node scripts/probe-review.js --run --fixture notebook --mode fit
+node scripts/probe-review.js --run --fixture notebook --mode cheap --reviewer-model gpt-6-luna
+node scripts/probe-review.js --table
+```
+
+`--reviewer-model` tries a model in place of the tier the mode uses (Opus for fit, Sonnet for cheap) on the practice copy only, and `--uncounted` keeps a run out of the table. Each run is kept under `reports/codex-models/runs/`, with one row in `rows.txt`, and `--table` writes `table.md`. A run counts only when every reviewer ran on the model it was asked for; the bar the counted runs are judged by is `reports/codex-models/bar.md`. When a window runs out, the script waits for its reset, up to 6 hours, and stops after three refusals in a row. Remove the trust entry when you are done.
+
 Then open Codex in the main folder and type `$explore`. In Codex the commands start with a dollar sign.
