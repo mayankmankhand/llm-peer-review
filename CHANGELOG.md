@@ -4,7 +4,7 @@
 
 ## Unreleased
 
-**Exploration now agrees the goal first and stops at four exits (issues #333, #328 and #218).** Every request starts with one line reading it back. `/tk:explore` asks what you will see at the end and how that is checked, then always stops and asks which way to go: stop, issue, build or plan. Build makes the change in the same session, runs the goal check and saves one checkpoint, with no plan, review or write-up. On the plan route `/tk:execute` ends on the same goal check, and a goal still unmet after two more rounds waits for your word. No model mode sends a session at or below Opus to another model.
+**Exploration now agrees the goal first and stops at four exits (issues #333, #328 and #218).** Every request starts with one line reading it back. `/tk:explore` asks what you will see at the end and how that is checked, then always stops and asks which way to go: stop, issue, build or plan. Build makes the change in the same session, runs the goal check and saves one checkpoint, with no plan, review or write-up. On the plan route `/tk:execute` ends on the same goal check, and a goal still unmet after two more rounds waits for your word. No model mode sends a session at or below Opus to another model. A review also moves on when you settle a finding yourself (issue #334), and two gaps in the package scan are closed (issues #335 and #336).
 
 ### Added
 
@@ -15,6 +15,7 @@
 - **Your own words in the summary.** Each request and answer that set the scope is quoted as you typed or dictated it, and the plan critic reads them beside the plan.
 - **The goal check ends the work,** after build and at the end of `/tk:execute`. A failed check goes round again at most two more times; then you keep fixing, change the goal, or accept it unmet in your own words, and an unmet goal never moves on by itself. After `/tk:review`, a command check runs once more when the review's fixes changed a file.
 - **Codex asks best, fit or cheap too (issues #337 and #315).** `$explore` asks "Models: best, fit or cheap?" as `/tk:explore` does, and a `mode:` word such as `$review mode:cheap` changes it for one run. Codex's models stand in for Claude's tiers, so fit, the default, starts the reviewers on `gpt-6.2-sol`, cheap starts them on `gpt-6.1-terra`, and the judges stay on your session's model. The map was set by hand: no cheaper model produced a scored Codex review that counts ([How well Codex reviews](docs/INSTALL.md#how-well-codex-reviews)).
+- **Settle a finding and the review moves on (issue #334).** When a fix still fails after two tries and you say "leave it as it is", or you choose a smaller fix that leaves part of a finding open, the review records your answer and what stays open, then hands off to `/tk:document` instead of stopping. The finding's summary line reads DECIDED with what you chose and what stays open. A smaller fix you chose stays in its checkpoint; the failed tries are still undone.
 
 ### Changed
 
@@ -23,6 +24,11 @@
 - **Plans name their exploration summary** on an `**Exploration summary:**` line, which the plan critic and the build's goal check read. A plan made without an exploration leaves the line out.
 - **The copy review judges a goal sentence it is given,** and a reader goal is not met while that review leaves an open item for a later run.
 - **The copy for Codex, Antigravity and Gemini CLI stops at the exits too,** and its rules block reads the request back.
+
+### Fixed
+
+- **A dependency finding checked with `npm audit --package-lock-only` is no longer refused (issue #335).** The checks runner accepts the flag, which reads only the lock file, so the finding gets its double-check instead of being dropped as untested.
+- **On Windows, the Codex package scan finds npm (issue #336).** The host reader finds `npm.cmd` and starts npm's own script with the running Node, with no command shell, where it used to stop with "no npm program was found". It refuses an npm script that is a link or sits inside your project or the temp folder.
 
 ### Upgrade steps
 
