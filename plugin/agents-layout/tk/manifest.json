@@ -550,7 +550,7 @@
     "skills/review/SKILL.md": {
       "path": ".agents/skills/review/SKILL.md",
       "tool": "all",
-      "sha256": "e14a213bc4cfd7e8909afda28fa50f83f5a7f3c4d197a52046b909abb66ac846"
+      "sha256": "b5873126aa0bd3e7cba3cda1b0491f0557deda57b5962b13657d3724631ed5ce"
     },
     "skills/security-audit/SKILL.md": {
       "path": ".agents/skills/security-audit/SKILL.md",
@@ -805,12 +805,12 @@
     "tk/skills/shared/hitl-loop.md": {
       "path": ".agents/tk/skills/shared/hitl-loop.md",
       "tool": "all",
-      "sha256": "5964a88ac874ff7db39dc36218654d9b7b820deceaf19ac5118f946021b7bd37"
+      "sha256": "f8c383383c7fca87a6b2e96a842fd5da68b06a55d5fb130a96d077c2a7d3833c"
     },
     "tk/skills/shared/hitl-stages.md": {
       "path": ".agents/tk/skills/shared/hitl-stages.md",
       "tool": "all",
-      "sha256": "04feee77651195683dc4758bae6794bdab70d4131747f0962f711d7807ec1642"
+      "sha256": "4d44cbd0975d16c7d8fd6173f91ae4c3c3b06e0f9892c03ee50bd830738d7884"
     },
     "tk/skills/shared/host-cli.md": {
       "path": ".agents/tk/skills/shared/host-cli.md",

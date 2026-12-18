@@ -210,6 +210,12 @@ const BESIDE_RECORD = {
 // text, why }, where why says why the other sites must not carry it.
 const BESIDE_OWN = [
   { file: 'security-audit', fingerprint: '644e30117431', text: "Paste the dispatch contract (`.claude/skills/dispatch-contract/SKILL.md` with `.claude/skills/shared/dispatch-format.md`), the severity anchors (`.claude/skills/shared/severity-anchors.md`) and the finding contract (`.claude/skills/shared/finding-contract.md`) into each one's prompt with the How to Audit steps for its area (steps 1 and 5 for input, injection and external calls; step 2 for auth and access control; steps 3 and 4 for secrets and crypto) below, and tell it to edit no file: its findings then come back as JSONL with the receipts M2's first tier runs.", why: 'only the deep security audit pastes these files into general helpers of its own from this paragraph' },
+  // Issue 334: the review command's paragraph on a finding the owner settled.
+  { file: 'review', fingerprint: '674beffa4850', text: "When the owner settles a finding (M5: they chose a smaller fix than it asked for, or answered \"leave it as it is\" after two failed rounds), its latest result in its round must already read NOT FIXED.", why: 'only the review command writes a Digest and hands off through the check this paragraph names; the settle rule itself is M5, which every fix loop reads' },
+  { file: 'review', fingerprint: '8ba6c25d67b5', text: "Write what stays open, in plain words, and their answer in quotes into `reports/receipts/<run-stamp>/settled-<ID>.txt` with the Write tool, then run `node .claude/scripts/merge-findings.js --settle --ledger reports/receipts/<run-stamp>/ledger.json --id <ID> --left-open-file reports/receipts/<run-stamp>/settled-<ID>.txt`, typed as literal words (M16), and record the checkpoint after it (M4); a smaller fix the owner chose stays in that checkpoint.", why: 'only the review command writes a Digest and hands off through the check this paragraph names; the settle rule itself is M5, which every fix loop reads' },
+  { file: 'review', fingerprint: '66f69ae1d747', text: "A later `--verify` call that names a settled finding, with `--owner-try` or without, is refused (`settled`) and writes nothing, so no further round opens for it.", why: 'only the review command writes a Digest and hands off through the check this paragraph names; the settle rule itself is M5, which every fix loop reads' },
+  { file: 'review', fingerprint: '561b8537a4ec', text: "Its Digest line takes DECIDED, never FIXED: `- R<n>: DECIDED - <what the owner chose, and what stays open> - <the owner's answer>`.", why: 'only the review command writes a Digest and hands off through the check this paragraph names; the settle rule itself is M5, which every fix loop reads' },
+  { file: 'review', fingerprint: 'bfa3539653d0', text: "Item 7's check passes a settled finding with a note that names it and what stays open, and the line that announces the hand-off to `/document` names each settled finding and what stays open.", why: 'only the review command writes a Digest and hands off through the check this paragraph names; the settle rule itself is M5, which every fix loop reads' },
 ];
 for (const fam of BESIDE) {
   const off = [];
@@ -424,6 +430,19 @@ check('the helper exists where the sentence points', fs.existsSync(path.join(REP
   check('M5 names the owner\'s one extra try: the answer "try once more", the --owner-try flag the script takes, and the round 3 mark on the digest line (#294)',
     m5.length > 0 && missing.length === 0 && flagTaken,
     m5.length ? 'missing from M5: ' + (missing.join(', ') || 'nothing') + '; the script takes --owner-try: ' + flagTaken : 'no M5 paragraph found');
+}
+// Issue 334, the twin of the case above: the page's other answer, "leave it as
+// it is", settles the finding, M5 names the call that records it, and the
+// script takes that flag. A rule edit that drops either phrase, or a script
+// that loses the flag, fails here. The expected words are literals.
+{
+  const m5 = read('.claude/skills/shared/hitl-loop.md').split('\n').find((l) => l.startsWith('- **M5.')) || '';
+  const phrases = ['"leave it as it is"', 'merge-findings.js --settle --ledger reports/receipts/<run-stamp>/ledger.json --id <ID> --left-open-file <file>'];
+  const missing = phrases.filter((p) => !m5.includes(p));
+  const flagTaken = read('.claude/scripts/merge-findings.js').includes("'--settle'");
+  check('334: the two-rounds rule names the settled answer and the script takes it',
+    m5.length > 0 && missing.length === 0 && flagTaken,
+    m5.length ? 'missing from M5: ' + (missing.join(', ') || 'nothing') + '; the script takes --settle: ' + flagTaken : 'no M5 paragraph found');
 }
 
 console.log('\n5. the merge parts (#232)');
