@@ -715,7 +715,7 @@
     "tk/scripts/session-init.js": {
       "path": ".agents/tk/scripts/session-init.js",
       "tool": "all",
-      "sha256": "c02e814e6ddb4e38c3c808f03f3d205840276afd10c2342c083a5c06cc066a63"
+      "sha256": "d55b5d9a435e9e980957e4beefe79d491004f1a03f1872e399c27b6320fa8978"
     },
     "tk/scripts/write-guard.js": {
       "path": ".agents/tk/scripts/write-guard.js",
@@ -810,7 +810,7 @@
     "tk/skills/shared/hitl-stages.md": {
       "path": ".agents/tk/skills/shared/hitl-stages.md",
       "tool": "all",
-      "sha256": "4d44cbd0975d16c7d8fd6173f91ae4c3c3b06e0f9892c03ee50bd830738d7884"
+      "sha256": "24ba4fbf00f5c3249d0352a5087eefba8348154f4263ce180ca8d8de6a4b9c13"
     },
     "tk/skills/shared/host-cli.md": {
       "path": ".agents/tk/skills/shared/host-cli.md",

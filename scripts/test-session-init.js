@@ -1664,6 +1664,16 @@ section('272. --chain <stage>: the countable part of M14', function () {
   const saysFixed = runScript(['--chain', 'review', '--report', 'reports/review-decided-fixed.md', '--ledger', 'reports/receipts/s1/ledger.json'], repo);
   check('334: a settled finding with a FIXED summary line is refused',
     saysFixed.json.pass === false && has(saysFixed, 'settled', /R1 .*settled by the owner.*FIXED/), JSON.stringify(saysFixed.json.failed));
+  // The review of issue 334 (R11, the owner's "TIGHTEN"): a settled finding's
+  // line takes DECIDED, so another settled word (REFUTED, OPEN) is refused too.
+  write(repo, 'reports/review-decided-refuted.md', report('- R1: REFUTED - the folder named in full was never a problem\n'));
+  write(repo, 'reports/review-decided-open.md', report('- R1: OPEN - a folder named in full stays open\n'));
+  const saysRefuted = runScript(['--chain', 'review', '--report', 'reports/review-decided-refuted.md', '--ledger', 'reports/receipts/s1/ledger.json'], repo);
+  const saysOpen = runScript(['--chain', 'review', '--report', 'reports/review-decided-open.md', '--ledger', 'reports/receipts/s1/ledger.json'], repo);
+  check('334: a settled finding whose summary line is not DECIDED is refused',
+    saysRefuted.json.pass === false && has(saysRefuted, 'settled', /R1 .*Digest line says REFUTED.*takes DECIDED/)
+      && saysOpen.json.pass === false && has(saysOpen, 'settled', /R1 .*Digest line says OPEN.*takes DECIDED/),
+    JSON.stringify([saysRefuted.json.failed, saysOpen.json.failed]));
   write(repo, 'reports/review-decided-none.md', report('- R2: OPEN - a later run, the owner decides\n'));
   const unnamed = runScript(['--chain', 'review', '--report', 'reports/review-decided-none.md', '--ledger', 'reports/receipts/s1/ledger.json'], repo);
   check('334: a settled finding no summary line names is refused',

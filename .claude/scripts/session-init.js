@@ -2487,7 +2487,10 @@ function chainReview(opts) {
     else if (last && lastVerdictAt && last.at < lastVerdictAt) failed.push({ condition: "checkpoint", detail: "verdicts recorded after the last checkpoint " + String(last.sha).slice(0, 7) + "; commit the fixes and record the checkpoint (M4)" });
     for (const s of settled) {
       if (!(s.id in digestVerdict)) failed.push({ condition: "settled", detail: s.id + " is settled by the owner in the ledger, and no Digest line names it; give it a verdict line, DECIDED with what the owner chose and what stays open" });
-      else if (digestVerdict[s.id] === "FIXED") failed.push({ condition: "settled", detail: s.id + " is settled by the owner in the ledger, and its Digest line says FIXED; a settled finding takes DECIDED with what the owner chose and what stays open, never FIXED" });
+      // M5 and M14: a settled finding's line reads DECIDED. Any other word, a
+      // settled one such as REFUTED or OPEN included, tells the reader something
+      // the ledger does not say (the review of issue 334, R11).
+      else if (digestVerdict[s.id] !== "DECIDED") failed.push({ condition: "settled", detail: s.id + " is settled by the owner in the ledger, and its Digest line says " + (digestVerdict[s.id] || "no verdict word") + "; a settled finding takes DECIDED with what the owner chose and what stays open, never FIXED" });
     }
     if (last && lastSettled && last.at < lastSettled.at) failed.push({ condition: "checkpoint", detail: "the settled entry for " + lastSettled.id + " was recorded after the last checkpoint " + String(last.sha).slice(0, 7) + "; record the checkpoint after it (M4)" });
     if (settled.length) handoffSettled = settled;
