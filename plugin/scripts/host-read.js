@@ -117,15 +117,54 @@ function readEnv(env) {
   return Object.assign(out, { GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1', PAGER: 'cat' });
 }
 
+// The words audit gives npm, fixed here: read the lock file only, as JSON, and
+// run no package script.
+const AUDIT_WORDS = ['audit', '--json', '--package-lock-only', '--ignore-scripts'];
+// The temp folders by their real paths, where Codex's sandbox can write.
+function tempFolders() {
+  return [os.tmpdir()].concat(process.platform === 'win32' ? [] : ['/tmp']).map(t => realOrNull(t) || t);
+}
+// What to start for npm (issue 336), from the program findProgram found:
+// { file, args } to hand to spawnSync, or { refused: <why> }. On Windows npm
+// is npm.cmd, a batch file Windows Node will not start without a command shell
+// (EINVAL), and this script runs outside Codex's sandbox, so it starts no
+// shell. It starts npm's own script instead, node_modules/npm/bin/npm-cli.js
+// beside npm.cmd (where npm's installer puts it), with the Node running this
+// script, and hands it the script's real path, so a link swapped in after the
+// check changes nothing. That script must be a plain file, not a link, whose
+// real path is outside the project and the temp folders; any other layout is
+// refused, never guessed. Anywhere else, npm.exe included, the program found
+// is started as it is. opts: { platform, node, root, temps }, each defaulting
+// to this machine's (root: no project to keep out of); a test names them.
+function npmStart(found, args, opts) {
+  const o = opts || {};
+  if ((o.platform || process.platform) !== 'win32' || !/\.cmd$/i.test(found)) return { file: found, args: args.slice() };
+  const rel = path.join('node_modules', 'npm', 'bin', 'npm-cli.js');
+  const ask = ': ask the user to run npm audit';
+  const script = path.join(path.dirname(found), rel);
+  let st;
+  try { st = fs.lstatSync(script); } catch (e) {
+    return { refused: 'npm here is ' + path.basename(found) + ', and npm\'s own script (' + rel + ') is not beside it, so npm cannot be started without a command shell' + ask };
+  }
+  if (!st.isFile()) return { refused: 'npm\'s own script beside ' + path.basename(found) + ' (' + rel + ') is not a plain file (a linked file is refused)' + ask };
+  const real = realOrNull(script);
+  if (real === null) return { refused: 'npm\'s own script beside ' + path.basename(found) + ' could not be resolved' + ask };
+  if (o.root && inside(o.root, real)) return { refused: 'npm\'s own script beside ' + path.basename(found) + ' is inside the project, where Codex\'s sandbox can write' + ask };
+  if ((o.temps || tempFolders()).some(t => inside(t, real))) return { refused: 'npm\'s own script beside ' + path.basename(found) + ' is inside the temp folder, where Codex\'s sandbox can write' + ask };
+  return { file: o.node || process.execPath, args: [real].concat(args) };
+}
+
 function main() {
   const proj = projectOf('host-read.js', __filename, process.argv.slice(2));
   const k = kit('host-read.js', __filename, proj);
   const { root, refuse, git, ask, out } = k;
   const ENV = readEnv(k.ENV);
   const programs = {};
-  // One program by its full path, found once; refused when there is none.
+  // One program by its full path, found once; refused when there is none. Only
+  // npm takes a .cmd name on Windows, because only npm has a start that does
+  // not need a command shell (npmStart).
   const program = (name) => {
-    if (programs[name] === undefined) programs[name] = findProgram(name, ENV);
+    if (programs[name] === undefined) programs[name] = findProgram(name, ENV, name === 'npm' ? { cmd: true } : undefined);
     if (programs[name] === null) refuse('no ' + name + ' program was found on the search path, outside the project and the temp folder');
     return programs[name];
   };
@@ -250,17 +289,20 @@ function main() {
   // cleared before this script says anything about the result, because a
   // refusal ends the process at once.
   const cache = path.join(os.homedir(), '.cache', 'llm-peer-review');
-  const temps = [os.tmpdir()].concat(process.platform === 'win32' ? [] : ['/tmp']).map(t => realOrNull(t) || t);
+  const temps = tempFolders();
   try { fs.mkdirSync(cache, { recursive: true, mode: 0o700 }); } catch (e) { refuse('the user\'s cache folder could not be made (' + e.code + '): ask the user to run npm audit'); }
   const realCache = realOrNull(cache);
   if (realCache === null || inside(root, realCache) || temps.some(t => inside(t, realCache))) refuse('the user\'s cache folder is inside the project or the temp folder, where Codex\'s sandbox can write: ask the user to run npm audit');
-  const npm = program('npm');
+  // npm by the start npmStart gives it, decided before the work folder is made,
+  // since a refusal ends the process at once.
+  const npm = npmStart(program('npm'), AUDIT_WORDS, { root, temps });
+  if (npm.refused) refuse(npm.refused);
   const work = fs.mkdtempSync(path.join(realCache, 'audit-'));
   let r = null;
   try {
     fs.writeFileSync(path.join(work, 'package.json'), manifest);
     fs.writeFileSync(path.join(work, lockName), lock);
-    r = spawnSync(npm, ['audit', '--json', '--package-lock-only', '--ignore-scripts'], { cwd: work, env: ENV, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 });
+    r = spawnSync(npm.file, npm.args, { cwd: work, env: ENV, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 });
   } finally {
     try { fs.rmSync(work, { recursive: true, force: true }); } catch (e) { /* nothing to clear */ }
   }
@@ -272,4 +314,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { readEnv };
+module.exports = { readEnv, npmStart, AUDIT_WORDS };

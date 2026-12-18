@@ -213,6 +213,34 @@ console.log('\nthe checkpoint script, run from a project\'s toolkit copy');
   check('314: with no git on the search path, save refuses and says so', refused(root, r, before, /no git program/), show(r));
 }
 
+// Issue 336: on Windows npm is npm.cmd, a batch file, and the lookup tried only
+// the .exe and .com names, so the Codex package scan never found npm. A caller
+// that can start a .cmd file (the host reader starts npm's own script through
+// Node) asks for one with the third argument; every other caller passes
+// nothing and gets today's answer. Each call names the platform it follows, so
+// the Windows names are tried on any machine.
+{
+  let findProgram = null;
+  try { findProgram = require(SOURCE).findProgram; } catch (e) { findProgram = null; }
+  const ask = (...a) => (typeof findProgram === 'function' ? findProgram(...a) : '(no findProgram)');
+  const win = { platform: 'win32', cmd: true };
+  const cmds = tmpDir('checkpoint-npmcmd-');
+  write(cmds, 'npm.cmd', '@echo off\r\n', 0o755);
+  write(cmds, 'git.cmd', '@echo off\r\n', 0o755);
+  const found = ask('npm', { PATH: cmds }, win);
+  check('336: on Windows the lookup finds npm', found === path.join(cmds, 'npm.cmd'), JSON.stringify(found));
+  const gitAsked = ask('git', { PATH: cmds }, { platform: 'win32' });
+  const npmPlain = ask('npm', { PATH: cmds }, { platform: 'win32' });
+  const today = ask('npm', { PATH: cmds });
+  check('336: only a caller that asks gets a cmd file', gitAsked === null && npmPlain === null && today === null,
+    'git ' + JSON.stringify(gitAsked) + '; npm without the ask ' + JSON.stringify(npmPlain) + '; npm with no third argument ' + JSON.stringify(today));
+  const both = tmpDir('checkpoint-npmboth-');
+  write(both, 'npm.exe', '', 0o755);
+  write(both, 'npm.cmd', '@echo off\r\n', 0o755);
+  const exe = ask('npm', { PATH: both }, win);
+  check('336: an exe wins over a cmd file', exe === path.join(both, 'npm.exe'), JSON.stringify(exe));
+}
+
 // 4. Settings handed in through the environment change nothing: GIT_ variables
 //    that point git at another repository and at a folder of hooks, and a PATH
 //    whose first entry is a folder inside the project holding a program named

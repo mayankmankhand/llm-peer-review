@@ -309,6 +309,58 @@ console.log('\nthe host-read script');
     got.status === 0 && typeof c.pkg === 'string' && c.pkg.includes('lodash') && !c.pkg.includes('moment') && !c.cwd.startsWith(root), show(got) + ' / ' + JSON.stringify({ pkg: c.pkg, cwd: c.cwd }));
 }
 
+// 7c. Issue 336: on Windows npm is npm.cmd, a batch file Windows Node will not
+//     start without a command shell (EINVAL), and this reader runs outside
+//     Codex's sandbox, so it starts no shell. It starts npm's own script,
+//     npm-cli.js in node_modules/npm/bin beside npm.cmd, with the Node running
+//     the reader, and refuses any other layout rather than guess. Each call
+//     names the platform it follows, so the Windows start is judged on any
+//     machine. The files sit in the scratch folder, outside the temp folder.
+{
+  let npmStart = null;
+  let words = null;
+  try { ({ npmStart, AUDIT_WORDS: words } = require(path.join(SCRIPTS, 'host-read.js'))); } catch (e) { npmStart = null; }
+  const FOUR = ['audit', '--json', '--package-lock-only', '--ignore-scripts'];
+  const start = (found, opts) => (typeof npmStart === 'function' ? npmStart(found, FOUR, opts) : { refused: '(no npmStart)' });
+  const project = path.join(SCRATCH, 'project-336');
+  fs.mkdirSync(project, { recursive: true });
+  const win = { platform: 'win32', root: project };
+  const npmFolder = (where, cli) => {
+    write(where, 'npm.cmd', '@echo off\r\n');
+    if (cli) write(where, path.join('node_modules', 'npm', 'bin', 'npm-cli.js'), '// npm\n');
+    return path.join(where, 'npm.cmd');
+  };
+  const good = npmFolder(path.join(SCRATCH, 'npm-win'), true);
+  const cli = fs.realpathSync(path.join(SCRATCH, 'npm-win', 'node_modules', 'npm', 'bin', 'npm-cli.js'));
+  const got = start(good, win);
+  const upper = start(path.join(SCRATCH, 'npm-win', 'NPM.CMD'), win);
+  check('336: the reader starts a Windows npm through Node',
+    got.file === process.execPath && JSON.stringify(got.args) === JSON.stringify([cli].concat(FOUR)) && upper.file === process.execPath
+      && JSON.stringify(words) === JSON.stringify(FOUR),
+    JSON.stringify(got) + ' / upper case ' + JSON.stringify(upper) + ' / the reader\'s words ' + JSON.stringify(words));
+  const bare = start(npmFolder(path.join(SCRATCH, 'npm-bare'), false), win);
+  check('336: a cmd file with no npm script beside it is refused',
+    typeof bare.refused === 'string' && /npm-cli\.js/.test(bare.refused) && /ask the user to run npm audit/.test(bare.refused) && bare.file === undefined, JSON.stringify(bare));
+  const linkedCmd = npmFolder(path.join(SCRATCH, 'npm-linked'), false);
+  write(SCRATCH, path.join('elsewhere', 'npm-cli.js'), '// npm\n');
+  fs.mkdirSync(path.join(SCRATCH, 'npm-linked', 'node_modules', 'npm', 'bin'), { recursive: true });
+  fs.symlinkSync(path.join(SCRATCH, 'elsewhere', 'npm-cli.js'), path.join(SCRATCH, 'npm-linked', 'node_modules', 'npm', 'bin', 'npm-cli.js'));
+  const linked = start(linkedCmd, win);
+  check('336: an npm script that is a link is refused',
+    typeof linked.refused === 'string' && /link/.test(linked.refused) && /ask the user to run npm audit/.test(linked.refused) && linked.file === undefined, JSON.stringify(linked));
+  const inTemp = start(npmFolder(tmpDir('host-read-npm-'), true), win);
+  const inProject = start(npmFolder(path.join(project, 'tools'), true), win);
+  check('336: an npm script inside the project or the temp folder is refused',
+    typeof inTemp.refused === 'string' && /inside the temp folder/.test(inTemp.refused) && !/project/.test(inTemp.refused)
+      && typeof inProject.refused === 'string' && /inside the project/.test(inProject.refused) && !/temp folder/.test(inProject.refused),
+    JSON.stringify(inTemp) + ' / ' + JSON.stringify(inProject));
+  const off = start(path.join(BIN, 'npm'), { platform: 'linux', root: project });
+  const exe = start(path.join(SCRATCH, 'npm-win', 'npm.exe'), win);
+  check('336: off Windows npm starts as it does today',
+    off.file === path.join(BIN, 'npm') && JSON.stringify(off.args) === JSON.stringify(FOUR) && exe.file === path.join(SCRATCH, 'npm-win', 'npm.exe') && JSON.stringify(exe.args) === JSON.stringify(FOUR),
+    JSON.stringify(off) + ' / npm.exe ' + JSON.stringify(exe));
+}
+
 // 8. A GitLab remote: the same actions call glab, with glab's own words.
 {
   const root = makeProject('git@gitlab.com:example/pocket.git');

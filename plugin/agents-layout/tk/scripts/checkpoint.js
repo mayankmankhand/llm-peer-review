@@ -232,9 +232,17 @@ function childEnv(env, root) {
 // name: Windows looks for a bare name in the folder the child starts in, which
 // is the project, before it looks along PATH, and a sandboxed agent can write
 // a program named git there. Null when there is none.
-function findProgram(name, env) {
+// The optional third argument (issue 336) is { platform, cmd }: platform names
+// whose file names are tried (default: this machine's, and a test names
+// win32 to try the Windows names here), and cmd: true also tries <name>.cmd
+// after .exe and .com on Windows. npm is npm.cmd there, a batch file that
+// Windows Node will not start without a command shell, so only a caller that
+// starts it another way asks for it (host-read.js, npmStart). Every other
+// caller passes nothing and gets the answer it always had.
+function findProgram(name, env, opts) {
+  const o = opts || {};
   const pathKey = Object.keys(env).find(k => k.toUpperCase() === 'PATH') || 'PATH';
-  const names = process.platform === 'win32' ? [name + '.exe', name + '.com'] : [name];
+  const names = (o.platform || process.platform) === 'win32' ? [name + '.exe', name + '.com'].concat(o.cmd ? [name + '.cmd'] : []) : [name];
   for (const dir of String(env[pathKey] || '').split(path.delimiter).filter(Boolean)) {
     if (!path.isAbsolute(dir)) continue;
     for (const n of names) {
