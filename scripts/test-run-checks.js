@@ -2937,6 +2937,38 @@ section('812c. npm audit in its reading form, the receipt that confirms a packag
   check('812: npm audit runs only in its reading form', bad.length === 0, bad.join(' | '));
 });
 
+// Issue 335: a dependency reviewer checked its finding with the lock-only
+// flag, the runner refused the check, and a real finding was dropped as
+// untested. The flag only reads (measured on npm 11.6.2: both package files
+// kept their checksum and no file was added), and it takes no value: listed as
+// one that does, it would swallow the next word, so `--package-lock-only fix`
+// would pass as a reading form. Each refusal below is matched on its own
+// reason, so a refusal of the flag itself does not count as one of them.
+section('335. npm audit may read the lock file only', function () {
+  const { guardCheck } = require(SCRIPT);
+  const judge = (pairs) => {
+    const bad = [];
+    for (const [c, re] of pairs) {
+      const got = guardCheck(c, proj);
+      if (re === null ? got !== null : !(typeof got === 'string' && re.test(got))) bad.push(c + ' -> ' + got);
+    }
+    return bad;
+  };
+  const allowed = judge([
+    ['npm audit --json --package-lock-only --prefix .', null],
+    ['npm audit --package-lock-only --json', null],
+  ]);
+  check('335: npm audit may read the lock file only', allowed.length === 0, allowed.join(' | '));
+  const after = judge([
+    ['npm audit --json --package-lock-only fix', /npm audit 'fix'/],
+    ['npm audit --json --package-lock-only --prefix ../other', /--prefix '\.\.\/other' is not a folder inside the project|outside the project root/],
+    ['npm audit --json --package-lock-only --registry=http://localhost:1', /npm audit argument '--registry=/],
+  ]);
+  check('335: a word after the lock file flag is still judged', after.length === 0, after.join(' | '));
+  const named = guardCheck('npm audit --json --dry-run', proj);
+  check('335: the refusal names the lock file flag', typeof named === 'string' && /npm audit argument '--dry-run'/.test(named) && /--package-lock-only/.test(named), named);
+});
+
 // The review of issue 325's work found three more ways a test runner check
 // could write a file or start another program: Go reads --name and -test.name
 // as -name, three runners have writing flags the lists never named, and tsc

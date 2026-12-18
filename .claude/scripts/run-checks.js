@@ -927,16 +927,21 @@ const NPM_RUN_RE = /^(test(:[A-Za-z0-9_-]+)?|lint|typecheck|check(:[A-Za-z0-9_-]
 // every review. Never `fix` (it rewrites the lockfile) or `signatures`, no
 // flag that points npm at another registry or config, and --prefix only
 // inside the project (a path outside is refused here; the read fence judges
-// the word too).
-const NPM_AUDIT_FLAGS = new Set(['--json', '--omit', '--audit-level', '--prefix', '--include', '--production', '--only']);
+// the word too). --package-lock-only (issue 335) reads the lockfile alone and
+// writes nothing (measured on npm 11.6.2).
+const NPM_AUDIT_FLAGS = new Set(['--json', '--omit', '--audit-level', '--prefix', '--include', '--production', '--only', '--package-lock-only']);
+// The flags that take no value. Any other flag takes the next word as its
+// value, so a bare flag missing here would swallow that word unjudged:
+// `--package-lock-only fix` would pass as a reading form.
+const NPM_AUDIT_BARE = new Set(['--json', '--production', '--package-lock-only']);
 function npmAuditRule(args) {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a[0] !== '-') return "refused: npm audit '" + a + "' (only npm audit in its reading form; fix rewrites the lockfile)";
     const name = a.split('=')[0];
-    if (!NPM_AUDIT_FLAGS.has(name)) return "refused: npm audit argument '" + a + "' (only --json, --omit, --include, --audit-level and --prefix)";
+    if (!NPM_AUDIT_FLAGS.has(name)) return "refused: npm audit argument '" + a + "' (only --json, --omit, --include, --audit-level, --prefix and --package-lock-only)";
     let value = a.indexOf('=') !== -1 ? a.slice(a.indexOf('=') + 1) : null;
-    if (value === null && name !== '--json' && name !== '--production') value = args[++i];
+    if (value === null && !NPM_AUDIT_BARE.has(name)) value = args[++i];
     if (name === '--prefix' && (value === undefined || path.isAbsolute(value) || value.split(/[\\/]/).indexOf('..') !== -1)) {
       return "refused: npm audit --prefix '" + value + "' is not a folder inside the project";
     }
