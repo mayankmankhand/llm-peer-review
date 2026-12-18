@@ -677,3 +677,7 @@
 ## Issues 337 and 315 (Codex modes, scored Codex reviews)
 
 - **In a grep receipt on a JS string, an apostrophe is written \' in the source; search a phrase without one.**
+
+## Issues 334, 335 and 336 (settled findings, npm on Windows)
+
+- **A check for an outcome that has its own word requires that word; refusing only the wrong word lets any other through.**
