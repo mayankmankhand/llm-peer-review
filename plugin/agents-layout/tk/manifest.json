@@ -855,7 +855,7 @@
     "tk/skills/shared/model-routing.md": {
       "path": ".agents/tk/skills/shared/model-routing.md",
       "tool": "all",
-      "sha256": "8eb90775a140b1f78d0e55eeba7470249c17d3dfb373db8e04024ad6e65957d3"
+      "sha256": "cf07f6297168d83c0ad5fc061c46afb732807ba85e8f5eb3823f12ad21a30724"
     },
     "tk/skills/shared/reading-budget.md": {
       "path": ".agents/tk/skills/shared/reading-budget.md",

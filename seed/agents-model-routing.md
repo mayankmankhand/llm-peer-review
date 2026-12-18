@@ -39,6 +39,8 @@ Each cycle runs in one of three modes, best, fit or cheap. A mode moves only the
 
 **The question's note in Codex:** best: the reviewers on this session's model. fit: the reviewers on gpt-6.2-sol. cheap: the reviewers on gpt-6.1-terra. The map helper runs on gpt-6.1-terra and the judges on this session's model in every mode.
 
+**Which modes are the same in Codex.** No helper starts above this session's model (rule 1 under "Starting a helper"), so which modes match depends on this session's model: on `gpt-6.3-astra` all three differ; on `gpt-6.2-sol` best and fit are the same; on `gpt-6.1-terra`, `gpt-6-luna` or a model not in the map, all three are the same.
+
 **Starting a helper.** `node .agents/tk/scripts/session-init.js` resolves the mode as the skills say (a `mode:<m>` word, else the newest unfinished plan's `**Models:**` line, else fit) and prints, for each helper, `models.perRole` as the tier Claude Code's mode gives it (`opus`, `sonnet` or `haiku`) or `session`. In Codex:
 
 1. A reviewer or `index-mapper` whose value is a tier starts with the helper start's `model` set to that tier's model in the map above, exactly as written there. Pass it only when that model sits below this session's model in the map. When this session's model is that model, sits below it, or is not in the map, start the helper with no model: it then runs on this session's model.
@@ -48,7 +50,7 @@ Each cycle runs in one of three modes, best, fit or cheap. A mode moves only the
 
 In Antigravity and Gemini CLI, start every helper with no model.
 
-**The scored runs.** Full Codex reviews of two practice projects with planted bugs measured this session's model and two cheaper ones; the table is in the toolkit's install guide, "How well Codex reviews". No cheaper model met the bar: their reviewers' answers were often unreadable and were redone on this session's model. The tier map was set by the owner, not by the runs.
+**The scored runs.** Full Codex reviews of one practice project with planted bugs measured this session's model and two cheaper ones; the second practice project was not run. The table is in the toolkit's install guide, "How well Codex reviews". No cheaper model met the bar: their reviewers' answers were often unreadable and were redone on this session's model. The tier map was set by the owner, not by the runs.
 
 ## Guardrails
 
