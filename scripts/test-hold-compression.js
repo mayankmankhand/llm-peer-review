@@ -187,26 +187,29 @@ test('293: never held with no lowered percentage', () => {
   must(through(sb2.pre(), 'no-lowered-pct'), 'the settings file overrode the environment');
 });
 
-test('293: never held in a resumed session', () => {
+// Until R9 (the owner's choice A, 2026-12-20) a resumed session and a session with no saved note
+// were never held. Now the hold rebuilds its view from the session's record and holds, and its log
+// row says why it rebuilt; the limit's cap (R10) keeps a rebuilt view inside the real window.
+test('293: a resumed session is held, its view read from its record', () => {
   const sb = sandbox();
   sb.start('resume');
   sb.add(typed('review'), assistant([bash('ls')], 500000));
   const a = sb.pre();
-  must(through(a, 'not-seen'), show(a));
+  must(held(a) && a.row.stage === 'review', show(a));
 });
 
-test('293: never held when the session\'s note of how it began is missing', () => {
+test('293: a session with no saved note is held, its view rebuilt from its record', () => {
   const sb = sandbox();
   sb.add(typed('review'), assistant([bash('ls')], 500000));
   const a = sb.pre();
-  must(through(a, 'not-seen'), show(a));
+  must(held(a) && a.row.rebuilt === 'no-state', show(a));
 });
 
 test('293: held again after the next compression', () => {
   const sb = sandbox();
   sb.start('resume');
   sb.add(typed('review'), assistant([bash('ls')], 500000));
-  must(through(sb.pre(), 'not-seen'), 'held in a resumed stretch');
+  must(held(sb.pre()), 'not held in a resumed stretch');
   sb.add(boundary(500000, 40000));
   sb.start('compact');
   sb.add(assistant([bash('ls')], 45000), assistant([bash('ls')], 480000));
@@ -215,7 +218,7 @@ test('293: held again after the next compression', () => {
   // A missing note works the same way: the restart after a compression starts a seen stretch.
   const sb2 = sandbox();
   sb2.add(typed('review'), assistant([bash('ls')], 500000));
-  must(through(sb2.pre(), 'not-seen'), 'held with no note');
+  must(held(sb2.pre()), 'not held with no note');
   sb2.add(boundary(500000, 40000));
   sb2.start('compact');
   sb2.add(assistant([bash('ls')], 500000));
@@ -465,6 +468,77 @@ test('341: a report that is missing or carries no time keeps the hold', () => {
   must(through(b, 'no-stage'), show(b));
 });
 
+// ---- the review of 2026-11-13: a late first reading and a model switch (R10, R13) ------------------
+
+test('R9: a session picked up on its own record is held again', () => {
+  // 2026-11-30 (reports/issues-338-339-341/pause-1130.md): after a six-hour pause the hold let a
+  // compression through as "not-seen" mid-review. Each way the hold can lose track of a stretch now
+  // rebuilds from the record and holds, and the log row names which one it was.
+  const stage = (sb) => { sb.start('startup'); sb.add(typed('review'), assistant([bash('ls')], 500000)); must(held(sb.pre()), 'not held before'); };
+  // Its saved note is gone.
+  const lost = sandbox();
+  stage(lost);
+  fs.rmSync(path.join(lost.opts.dataDir, 'sessions', lost.session + '.json'));
+  lost.add(assistant([bash('ls')], 510000));
+  const a = lost.pre();
+  must(held(a) && a.row.rebuilt === 'no-state', { case: 'no saved note', got: show(a) });
+  // The same record reached by another path.
+  const moved = sandbox();
+  stage(moved);
+  const link = path.join(path.dirname(moved.record), 'link-' + moved.session + '.jsonl');
+  fs.symlinkSync(moved.record, link);
+  moved.add(assistant([bash('ls')], 510000));
+  const b = moved.pre({ transcript_path: link });
+  must(held(b) && b.row.rebuilt === 'path-changed', { case: 'path changed', got: show(b) });
+  // A record shorter than the place the hold had reached.
+  const short = sandbox();
+  stage(short);
+  short.add(assistant([bash('cat ' + 'x'.repeat(4000))], 505000));
+  short.pre();
+  fs.writeFileSync(short.record, JSON.stringify(typed('review')) + '\n' + JSON.stringify(assistant([bash('ls')], 510000)) + '\n');
+  const c = short.pre();
+  must(held(c) && c.row.rebuilt === 'record-shorter', { case: 'record shorter', got: show(c) });
+  // A resumed session keeps what its saved note knew.
+  const resumed = sandbox();
+  stage(resumed);
+  resumed.start('resume');
+  resumed.add(assistant([bash('ls')], 510000));
+  const d = resumed.pre();
+  must(held(d) && d.row.first === 500000, { case: 'resumed', got: show(d) });
+});
+
+test('R10: a late first reading keeps the limit inside the window', () => {
+  // The practice record of 2026-11-13 (reports/checks/PLAN-issue-293/step-7/practice/): the second
+  // compression's first attempt read 166,113 on a 200,000 window at 50 percent, and the limit came
+  // out at 299,003, past the window.
+  must(hc.limitFor(166113, 50) <= 180000, 'limit ' + hc.limitFor(166113, 50));
+  // The windows that held before still give what they gave.
+  must(hc.limitFor(70000, 35) === 180000 && hc.limitFor(500000, 50) === 900000 && hc.limitFor(400000, 50) === 720000, 'an older limit moved');
+  const sb = sandbox();
+  sb.start('startup');
+  sb.add(typed('execute'), assistant([bash('ls')], 166113));
+  must(held(sb.pre()), 'not held at the first attempt');
+  sb.add(assistant([bash('ls')], 185000));
+  const a = sb.pre();
+  must(through(a, 'limit') && a.row.limit <= 180000, show(a));
+});
+
+test('R13: a model switch forgets the old window', () => {
+  // A call made by another model, as Claude Code records it after /model.
+  const onModel = (model, size) => { const row = assistant([bash('ls')], size); row.message.model = model; return row; };
+  const sb = sandbox();
+  sb.start('startup');
+  sb.add(typed('execute'), onModel('claude-opus-5-5', 500000));
+  const first = sb.pre();
+  must(held(first) && first.row.limit === 900000, show(first));
+  // After a switch to a model with a smaller window, the next attempt sets the window again.
+  sb.add(onModel('claude-haiku-5-5', 160000));
+  const again = sb.pre();
+  must(held(again) && again.row.first === 160000 && again.row.limit === 180000, show(again));
+  sb.add(onModel('claude-haiku-5-5', 185000));
+  must(through(sb.pre(), 'limit'), 'held past the smaller window');
+});
+
 // ---- the reader ---------------------------------------------------------------------------------------
 
 test('293: a second run reads only what is new', () => {
@@ -541,7 +615,9 @@ test('293: each log row names the line that decided', () => {
   sb2.start('startup');
   sb2.add(assistant([bash('ls')], 500000));
   must(sb2.pre().row.line === 3, 'line 3');
+  // Since R9 only a start of a source the script does not know leaves a stretch unseen.
   const sb3 = sandbox();
+  sb3.start('a-source-not-known');
   sb3.add(assistant([bash('ls')], 500000));
   must(sb3.pre().row.line === 4, 'line 4');
   const sb4 = sandbox();

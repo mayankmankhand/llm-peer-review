@@ -24,8 +24,13 @@
 //      folder, or the input carries an agent id), or one whose trigger is not auto: through
 //   3. no lowered percentage is in force (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE from the environment,
 //      else from the project's .claude/settings.json; 90 or more counts as none): through
-//   4. this stretch was not seen from its beginning (a resumed session, or no note of how the
-//      session started), so the size at which the compression came due cannot be trusted: through
+//   4. this stretch was not seen from its beginning (a session start of a source this script does
+//      not know), so the size at which the compression came due cannot be trusted: through. A
+//      resumed session keeps what its saved state knew; a session with no saved state, a record
+//      reached by another path and a record shorter than the place already read are all read again
+//      from the record's top and held (R9, the owner's choice A on 2026-12-20, after the review of
+//      2026-11-30 was let through mid-stage after a six-hour pause); the log row's `rebuilt` says
+//      which (no-state, path-changed, record-shorter)
 //   5. the size has reached the limit of the hold: through
 //   6. no stage is running: through
 //   otherwise: held (exit 2).
@@ -34,8 +39,12 @@
 // (see settle below): usually about 200 ms, never more than 1 second.
 //
 // The limit is worked out per session, never a fixed number: the size at the first attempt since
-// the last compression, divided by the percentage, is the session's window (never taken as more
-// than 1,000,000 tokens); the limit is 90% of that window.
+// the last compression, divided by the percentage, is the session's window, never taken as larger
+// than the smaller of Claude Code's two window sizes (200,000 and 1,000,000) that holds that first
+// reading (R10: a reading taken late, after one call ran well past the due point, once worked out a
+// 332,000 window on a 200,000 one); the limit is 90% of that window. When the model named on the
+// record's calls changes after the first reading, the reading is forgotten, as after a compression,
+// and the next attempt takes it again (R13: a model with a smaller window kept the old limit).
 //
 // A stage starts when one of the five stage commands (explore, create-plan, execute, review,
 // document, with or without tk: in front) is typed or loaded by name through the Skill tool. It
@@ -97,6 +106,9 @@ const REPORT_TIME = /(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(\d{2})/;
 const NEVER_HELD = new Set(['merge', 'review-full', 'pair-debug', 'review-code', 'review-security', 'review-ux',
   'review-copy', 'review-plan', 'review-commands', 'review-deps', 'review-browser']);
 const MAX_WINDOW = 1000000;  // the largest window Claude Code allows
+// Claude Code's two window sizes, smallest first: the window is never taken as larger than the first
+// of them that holds the first reading (R10).
+const WINDOWS = [200000, MAX_WINDOW];
 const LIMIT_SHARE = 0.9;     // the hold lets go at 90% of the session's window
 const PCT_NONE_FROM = 90;    // a percentage at or over this counts as no lowered percentage
 const CHUNK = 16 * 1024 * 1024;
@@ -252,7 +264,7 @@ function closingOf(block) {
 // ---- the record reader ---------------------------------------------------------------------------------
 
 function newState() {
-  return { v: 1, transcript: null, offset: 0, stage: null, lastClosed: null, pending: null, seen: false, firstSize: null, pendingNote: null };
+  return { v: 1, transcript: null, offset: 0, stage: null, lastClosed: null, pending: null, seen: false, firstSize: null, firstModel: null, lastModel: null, pendingNote: null };
 }
 
 // Forget where the reader was, as for a record it has not read before.
@@ -338,7 +350,7 @@ function close(state, stage, call, at) {
 // report path is read from when its name carries no time.
 function apply(o, state, ctx) {
   if (!o || o.isSidechain) return;
-  if (o.type === 'system' && o.subtype === 'compact_boundary') { state.firstSize = null; return; }
+  if (o.type === 'system' && o.subtype === 'compact_boundary') { state.firstSize = null; state.firstModel = null; return; }
   if (o.type === 'user' && o.message && !o.isMeta) {
     // The result of the remembered closing check, by its call's id; any other result changes nothing.
     if (state.pending && Array.isArray(o.message.content)) {
@@ -367,9 +379,21 @@ function apply(o, state, ctx) {
 }
 
 // Applies every line of a block of whole lines; returns how many were parsed.
+// The model of a main-session call, read from the raw line so every call is seen without parsing
+// it (R13): a change after the first reading forgets that reading. Claude Code's own placeholder
+// model on a call it made up is not a switch.
+function noteModel(line, state) {
+  if (!line.includes('"type":"assistant"') || line.startsWith('{"type":') || line.includes('"isSidechain":true')) return;
+  const m = /"model":"([^"]+)"/.exec(line);
+  if (!m || m[1] === '<synthetic>') return;
+  if (state.firstSize != null && state.firstModel && m[1] !== state.firstModel) { state.firstSize = null; state.firstModel = null; }
+  state.lastModel = m[1];
+}
+
 function scanText(text, state, ctx) {
   let parsed = 0;
   for (const line of text.split('\n')) {
+    noteModel(line, state);
     if (!mayMatter(line)) continue;
     let o;
     try { o = JSON.parse(line); } catch (e) { continue; }
@@ -385,7 +409,9 @@ function readRecord(file, state, ctx) {
   const fd = fs.openSync(file, 'r');
   try {
     const size = fs.fstatSync(fd).size;
-    if (size < state.offset) { resetReader(state); state.seen = false; } // a different file now
+    // Shorter than the place already read: read it again from the top (R9), and say so.
+    const shorter = size < state.offset;
+    if (shorter) resetReader(state);
     let pos = state.offset;
     let carry = Buffer.alloc(0);
     let bytesRead = 0, parsed = 0;
@@ -402,7 +428,7 @@ function readRecord(file, state, ctx) {
       bytesRead += nl + 1;
       carry = data.subarray(nl + 1);
     }
-    return { bytesRead, parsed };
+    return { bytesRead, parsed, shorter };
   } finally { fs.closeSync(fd); }
 }
 
@@ -477,7 +503,8 @@ function readPct(env, projectDir) {
 }
 
 function limitFor(firstSize, pct) {
-  return Math.floor(LIMIT_SHARE * Math.min(firstSize * 100 / pct, MAX_WINDOW));
+  const cap = WINDOWS.find((w) => firstSize <= w) || MAX_WINDOW;
+  return Math.floor(LIMIT_SHARE * Math.min(firstSize * 100 / pct, cap));
 }
 
 // facts: { error, trigger, helper, pct, seen, size, firstSize, stage }. Returns { hold, reason, limit }.
@@ -667,15 +694,22 @@ function preCompact(text, opts) {
     facts.helper = isHelper(input);
     if (facts.trigger === 'auto' && !facts.helper) facts.pct = readPct(opts.env, opts.projectDir);
     if (facts.trigger === 'auto' && !facts.helper && facts.pct != null) {
-      // A session with no note of how it started is not seen from its beginning.
-      state = loadState(opts.dataDir, input.session_id) || newState();
+      // A session with no saved state, or whose record is reached by another path, is read again
+      // from the record's top and held as seen (R9); rebuilt names which, in the log row.
+      const saved = loadState(opts.dataDir, input.session_id);
+      state = saved || newState();
+      let rebuilt = null;
+      if (!saved) { rebuilt = 'no-state'; state.seen = true; }
       if (state.transcript !== input.transcript_path) {
-        if (state.transcript) state.seen = false;
+        if (state.transcript) rebuilt = 'path-changed';
         resetReader(state);
         state.transcript = input.transcript_path;
       }
       row.wait = settle(input.transcript_path, opts.settle);
-      try { readRecord(input.transcript_path, state, { projectDir: opts.projectDir }); } catch (e) { facts.error = 'unreadable-record'; }
+      try {
+        if (readRecord(input.transcript_path, state, { projectDir: opts.projectDir }).shorter) rebuilt = 'record-shorter';
+      } catch (e) { facts.error = 'unreadable-record'; }
+      if (rebuilt) row.rebuilt = rebuilt;
       if (!facts.error) {
         try { facts.size = readSize(input.transcript_path); } catch (e) { facts.size = null; }
         if (facts.size == null) facts.error = 'unreadable-size';
@@ -687,7 +721,7 @@ function preCompact(text, opts) {
   }
   const verdict = decide(facts);
   if (state) {
-    if (state.firstSize == null && verdict.limit !== undefined) state.firstSize = facts.size;
+    if (state.firstSize == null && verdict.limit !== undefined) { state.firstSize = facts.size; state.firstModel = state.lastModel || null; }
     // Let through after a stage's closing call and before the next stage starts: write the note
     // the next restart points to. Any other let-through leaves no note waiting.
     if (!verdict.hold && !facts.error) {
@@ -724,9 +758,12 @@ function sessionStart(text, opts) {
   const state = loadState(opts.dataDir, input.session_id) || newState();
   if (state.transcript !== input.transcript_path) { resetReader(state); state.transcript = input.transcript_path; }
   // A fresh start, a /clear and the restart after a compression begin a stretch this script sees
-  // from its beginning; a resumed session (or a source it does not know) does not.
-  state.seen = input.source === 'startup' || input.source === 'clear' || input.source === 'compact';
-  state.firstSize = null;
+  // from its beginning. A resumed session is the same conversation picked up again: it keeps its
+  // first reading and is held (R9); with no saved state its record is read from the top. Only a
+  // source this script does not know is not seen.
+  const resumed = input.source === 'resume';
+  state.seen = resumed || input.source === 'startup' || input.source === 'clear' || input.source === 'compact';
+  if (!resumed) { state.firstSize = null; state.firstModel = null; }
   if (input.source === 'clear') { state.stage = null; state.lastClosed = null; state.pending = null; }
   let stdout = '';
   if (input.source === 'compact') {
