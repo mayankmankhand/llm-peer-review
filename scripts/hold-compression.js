@@ -40,10 +40,20 @@
 // A stage starts when one of the five stage commands (explore, create-plan, execute, review,
 // document, with or without tk: in front) is typed or loaded by name through the Skill tool. It
 // ends at its own closing call, made by a main-session tool call at the start of a command part:
-//   explore, execute, review   node <path>/session-init.js --chain <stage>
+//   explore, execute, review   node <path>/session-init.js --chain <stage>, once its own result
+//                              reads pass, for this stage (below)
 //   create-plan                node <path>/render-html.js --shell plan
 //   document                   the write of the cycle marker .last-cycle (Write, or a > redirect)
-// A closing call for a stage that is not the running one changes nothing. A second stage command
+// For explore, execute and review the call is remembered, and the stage ends only when that
+// call's own result (the tool result naming its id) reads "pass": true and, for review and
+// explore, the report it names (--report, --summary) is not older than the stage: the time in the
+// report's name (YYYY-MM-DD-HHMMSS, read as this machine's local time), or for a name with no time,
+// when its file was last written. A check that fails, one for an older report, a report that is
+// missing or gives no time, a stage with no start time, and a result whose call is not the
+// remembered one all keep the stage running (issue 341: a review ended on a check that named an
+// older report, and a compression went through 19 seconds later). A doubt keeps the hold, and the
+// hold's limit still lets a compression through near a full window. The build's check names no
+// report, so a pass alone ends it. A closing call for a stage that is not the running one changes nothing. A second stage command
 // replaces the running stage. merge, review-full, pair-debug and the single review kinds are
 // never held: starting one ends the running stage. Words in a tool's output, a helper's row, a
 // pasted message, a command's arguments or a request blob row never start or end a stage.
@@ -79,6 +89,11 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 const HELD = new Set(['explore', 'create-plan', 'execute', 'review', 'document']);
+// The stages whose closing check prints a pass or a fail, so it ends the stage only on a pass (#341).
+const CHECKED = new Set(['explore', 'execute', 'review']);
+// The time a toolkit report carries in its name: review-orchestrator-2026-12-18-133415.md,
+// 2026-12-20-083746-<topic>.md.
+const REPORT_TIME = /(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(\d{2})/;
 const NEVER_HELD = new Set(['merge', 'review-full', 'pair-debug', 'review-code', 'review-security', 'review-ux',
   'review-copy', 'review-plan', 'review-commands', 'review-deps', 'review-browser']);
 const MAX_WINDOW = 1000000;  // the largest window Claude Code allows
@@ -201,7 +216,8 @@ function splitParts(text) {
   return parts;
 }
 
-// The stage a tool call closes, or null: { stage, call } where call is the command word for word.
+// The stage a tool call closes, or null: { stage, call, report } where call is the command word for
+// word and report is the file a --chain check names (--report or --summary), else absent or null.
 function closingOf(block) {
   if (!block || !block.input) return null;
   if (block.name === 'Write') {
@@ -220,7 +236,11 @@ function closingOf(block) {
     const args = w.slice(k + 2);
     if (file === 'session-init.js') {
       const at = args.indexOf('--chain');
-      if (at >= 0 && HELD.has(args[at + 1])) return { stage: args[at + 1], call: command.trim() };
+      if (at >= 0 && HELD.has(args[at + 1])) {
+        // The report the check reads, for the "this stage" test (#341): --report or --summary.
+        const flag = args.findIndex((a) => a === '--report' || a === '--summary');
+        return { stage: args[at + 1], call: command.trim(), report: flag >= 0 && flag + 1 < args.length ? args[flag + 1] : null };
+      }
     } else if (file === 'render-html.js') {
       const at = args.indexOf('--shell');
       if (at >= 0 && args[at + 1] === 'plan') return { stage: 'create-plan', call: command.trim() };
@@ -232,7 +252,7 @@ function closingOf(block) {
 // ---- the record reader ---------------------------------------------------------------------------------
 
 function newState() {
-  return { v: 1, transcript: null, offset: 0, stage: null, lastClosed: null, seen: false, firstSize: null, pendingNote: null };
+  return { v: 1, transcript: null, offset: 0, stage: null, lastClosed: null, pending: null, seen: false, firstSize: null, pendingNote: null };
 }
 
 // Forget where the reader was, as for a record it has not read before.
@@ -240,6 +260,7 @@ function resetReader(state) {
   state.offset = 0;
   state.stage = null;
   state.lastClosed = null;
+  state.pending = null;
 }
 
 // A cheap test on the raw line, so only the few lines that can start or end a stage are parsed.
@@ -248,6 +269,8 @@ function mayMatter(line) {
   if (!line || line.startsWith('{"type":')) return false;
   if (line.includes('"isSidechain":true')) return false;
   if (line.includes('"compact_boundary"') || line.includes('<command-name>')) return true;
+  // A tool result that may be a closing check's own result (#341): its text holds "pass".
+  if (line.includes('"tool_result"') && line.includes('\\"pass\\"')) return true;
   if (!line.includes('"tool_use"')) return false;
   if (line.includes('"name":"Skill"')) return true;
   if (line.includes('"name":"Bash"') && (line.includes('session-init.js') || line.includes('render-html.js') || line.includes('.last-cycle'))) return true;
@@ -258,6 +281,7 @@ function begin(kind, state, at) {
   if (!kind) return;
   state.stage = kind.stage ? { name: kind.stage, at: at || null } : null;
   state.lastClosed = null;
+  state.pending = null;
 }
 
 // The text a person typed, when the row is a typed message (a string, or text blocks only).
@@ -269,11 +293,62 @@ function typedText(content) {
 
 const TYPED_COMMAND = /^\s*(?:<command-message>[^<]*<\/command-message>\s*)?<command-name>\s*\/?([^<\s]+)\s*<\/command-name>/;
 
-// Applies one parsed row of the main session to the state.
-function apply(o, state) {
+// The text a tool result carries: a string, or the text of its text blocks.
+function resultText(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content.filter((b) => b && b.type === 'text').map((b) => String(b.text || '')).join('\n');
+}
+
+// When a report was written, in ms: the time in its name, read as this machine's local time, else
+// when its file was last written (resolved from the project folder). Null when neither can be read.
+function reportTime(report, projectDir) {
+  if (typeof report !== 'string' || !report) return null;
+  const m = REPORT_TIME.exec(path.basename(report));
+  if (m) {
+    const [y, mo, d, h, mi, se] = m.slice(1).map(Number);
+    const t = new Date(y, mo - 1, d, h, mi, se);
+    const fits = t.getFullYear() === y && t.getMonth() === mo - 1 && t.getDate() === d && t.getHours() === h && t.getMinutes() === mi && t.getSeconds() === se;
+    return fits ? t.getTime() : null;
+  }
+  try { return fs.statSync(path.resolve(projectDir || process.cwd(), report)).mtimeMs; } catch (e) { return null; }
+}
+
+// Whether a remembered closing check's result ends the running stage (#341): the result reads
+// "pass": true, and for a check that names a report, that report is not older than the stage (to
+// the second: report names carry no fraction). Any doubt answers no.
+function endsStage(pending, block, stage, ctx) {
+  if (block.is_error) return false;
+  const pass = /"pass"\s*:\s*(true|false)/.exec(resultText(block.content));
+  if (!pass || pass[1] !== 'true') return false;
+  if (pending.stage === 'execute') return true;
+  const began = Date.parse(stage.at || '');
+  const written = reportTime(pending.report, ctx && ctx.projectDir);
+  return Number.isFinite(began) && written !== null && written >= Math.floor(began / 1000) * 1000;
+}
+
+// Ends the running stage and records how, for the handoff note.
+function close(state, stage, call, at) {
+  state.lastClosed = { stage, call: String(call).slice(0, 2000), startedAt: state.stage ? state.stage.at : null, at: at || null };
+  state.stage = null;
+  state.pending = null;
+}
+
+// Applies one parsed row of the main session to the state. ctx is { projectDir }, the folder a
+// report path is read from when its name carries no time.
+function apply(o, state, ctx) {
   if (!o || o.isSidechain) return;
   if (o.type === 'system' && o.subtype === 'compact_boundary') { state.firstSize = null; return; }
   if (o.type === 'user' && o.message && !o.isMeta) {
+    // The result of the remembered closing check, by its call's id; any other result changes nothing.
+    if (state.pending && Array.isArray(o.message.content)) {
+      for (const b of o.message.content) {
+        if (!b || b.type !== 'tool_result' || b.tool_use_id !== state.pending.id) continue;
+        const p = state.pending;
+        state.pending = null;
+        if (state.stage && state.stage.name === p.stage && endsStage(p, b, state.stage, ctx)) close(state, p.stage, p.call, p.at);
+      }
+    }
     // A typed command opens the row; the same words later in a pasted message do not count.
     const m = TYPED_COMMAND.exec(typedText(o.message.content));
     if (m) begin(classify(m[1]), state, o.timestamp);
@@ -284,29 +359,29 @@ function apply(o, state) {
     if (!b || b.type !== 'tool_use' || !b.input) continue;
     if (b.name === 'Skill') { begin(classify(b.input.skill), state, o.timestamp); continue; }
     const c = closingOf(b);
-    if (c && state.stage && state.stage.name === c.stage) {
-      state.lastClosed = { stage: c.stage, call: c.call.slice(0, 2000), startedAt: state.stage.at, at: o.timestamp || null };
-      state.stage = null;
-    }
+    if (!c || !state.stage || state.stage.name !== c.stage) continue;
+    // A check that prints pass or fail is remembered until its own result is read (#341).
+    if (CHECKED.has(c.stage)) state.pending = { id: b.id || null, stage: c.stage, call: c.call.slice(0, 2000), report: c.report || null, at: o.timestamp || null };
+    else close(state, c.stage, c.call, o.timestamp);
   }
 }
 
 // Applies every line of a block of whole lines; returns how many were parsed.
-function scanText(text, state) {
+function scanText(text, state, ctx) {
   let parsed = 0;
   for (const line of text.split('\n')) {
     if (!mayMatter(line)) continue;
     let o;
     try { o = JSON.parse(line); } catch (e) { continue; }
     parsed++;
-    apply(o, state);
+    apply(o, state, ctx);
   }
   return parsed;
 }
 
 // Reads the record from the state's saved place to its last whole line, and moves the place on.
 // A line still being written is left for the next read. Throws when the record cannot be read.
-function readRecord(file, state) {
+function readRecord(file, state, ctx) {
   const fd = fs.openSync(file, 'r');
   try {
     const size = fs.fstatSync(fd).size;
@@ -322,7 +397,7 @@ function readRecord(file, state) {
       const data = carry.length ? Buffer.concat([carry, buf.subarray(0, n)]) : buf.subarray(0, n);
       const nl = data.lastIndexOf(10);
       if (nl < 0) { carry = data; continue; }
-      parsed += scanText(data.toString('utf8', 0, nl), state);
+      parsed += scanText(data.toString('utf8', 0, nl), state, ctx);
       state.offset += nl + 1;
       bytesRead += nl + 1;
       carry = data.subarray(nl + 1);
@@ -600,7 +675,7 @@ function preCompact(text, opts) {
         state.transcript = input.transcript_path;
       }
       row.wait = settle(input.transcript_path, opts.settle);
-      try { readRecord(input.transcript_path, state); } catch (e) { facts.error = 'unreadable-record'; }
+      try { readRecord(input.transcript_path, state, { projectDir: opts.projectDir }); } catch (e) { facts.error = 'unreadable-record'; }
       if (!facts.error) {
         try { facts.size = readSize(input.transcript_path); } catch (e) { facts.size = null; }
         if (facts.size == null) facts.error = 'unreadable-size';
@@ -652,7 +727,7 @@ function sessionStart(text, opts) {
   // from its beginning; a resumed session (or a source it does not know) does not.
   state.seen = input.source === 'startup' || input.source === 'clear' || input.source === 'compact';
   state.firstSize = null;
-  if (input.source === 'clear') { state.stage = null; state.lastClosed = null; }
+  if (input.source === 'clear') { state.stage = null; state.lastClosed = null; state.pending = null; }
   let stdout = '';
   if (input.source === 'compact') {
     // Point to the note only for the compression this script just let through with one.

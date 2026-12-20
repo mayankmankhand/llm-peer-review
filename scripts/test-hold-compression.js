@@ -5,7 +5,14 @@
 // the stage's closing call. Every case builds its own throwaway project and session record under the
 // system temp folder; nothing here reads this repository's real sessions or writes its real log.
 //
-// A case name starts with "293:" so the plan's checks can find it in the test gate's failure list.
+// A case name starts with "293:" so the plan's checks can find it in the test gate's failure list;
+// the cases of issue 341 and of the review's six older findings start with "341:" and "R<n>:".
+//
+// Issue 341: a review's or an exploration's closing check ends the stage only when its own result
+// reads pass and the report it names is not older than the stage. The script reads the time in a
+// report's name as this machine's local time, so the suite fixes the zone to UTC and every case
+// reads the same on any machine (its children inherit it).
+process.env.TZ = 'UTC';
 
 const fs = require('fs');
 const os = require('os');
@@ -55,10 +62,17 @@ const bash = (command) => ({ type: 'tool_use', id: 'toolu_' + uid(), name: 'Bash
 const skill = (name, args) => ({ type: 'tool_use', id: 'toolu_' + uid(), name: 'Skill', input: args ? { skill: name, args } : { skill: name } });
 const write = (filePath) => ({ type: 'tool_use', id: 'toolu_' + uid(), name: 'Write', input: { file_path: filePath, content: 'abc1234\n' } });
 const result = (text) => userRow([{ tool_use_id: 'toolu_x', type: 'tool_result', content: text }]);
+// A closing check's own result, as Claude Code records it: a tool result naming the call's id, with
+// the check's JSON (pass true or false) as its text.
+const checkResult = (call, pass) => userRow([{ tool_use_id: call.id, type: 'tool_result', content: '{\n  "generatedAt": "x",\n  "pass": ' + (pass === false ? 'false' : 'true') + ',\n  "failed": []\n}' }]);
+// A closing call and its passing result: the two rows that end a stage (issue 341).
+const closed = (call, size) => [assistant([call], size), checkResult(call, true)];
 const boundary = (pre, post) => ({ parentUuid: null, logicalParentUuid: 'p', isSidechain: false, type: 'system', subtype: 'compact_boundary', content: 'Conversation compacted', compactMetadata: { trigger: 'auto', preTokens: pre, postTokens: post }, uuid: uid(), timestamp: ts() });
 const blob = (text) => ({ type: 'api-request-blob', sessionId: 's', hash: 'h' + uid(), message: { role: 'user', content: [{ type: 'text', text }] } });
 
-const CHAIN_REVIEW = 'node .claude/scripts/session-init.js --chain review --report reports/review-orchestrator-x.md --ledger reports/receipts/x/ledger.json';
+// The report it names carries a time after every stage start in this suite (the clock runs on
+// 2026-11-14, UTC), so it reads as a report of the running stage.
+const CHAIN_REVIEW = 'node .claude/scripts/session-init.js --chain review --report reports/review-orchestrator-2026-11-15-000000.md --ledger reports/receipts/x/ledger.json';
 
 // ---- a throwaway project, one session record, and the hook calls ----------------------------------
 
@@ -113,7 +127,7 @@ test('293: let through after the stage\'s closing call', () => {
   sb.start('startup');
   sb.add(typed('review'), assistant([bash('ls')], 500000));
   must(held(sb.pre()), 'not held before the closing call');
-  sb.add(assistant([bash(CHAIN_REVIEW)], 520000));
+  sb.add(...closed(bash(CHAIN_REVIEW), 520000));
   const a = sb.pre();
   must(through(a, 'no-stage'), show(a));
 });
@@ -306,9 +320,9 @@ test('293: a stage with tk: in front is held, typed or by name', () => {
 
 test('293: each stage\'s own closing call lets the next attempt through', () => {
   const cases = [
-    ['explore', bash('node .claude/scripts/session-init.js --chain explore --summary reports/explore/2026-11-13-x.md')],
+    ['explore', bash('node .claude/scripts/session-init.js --chain explore --summary reports/explore/2026-11-15-000000-x.md')],
     ['execute', bash('node .claude/scripts/session-init.js --chain execute | head -c 1500')],
-    ['review', bash('node /home/u/Projects/p/.claude/scripts/session-init.js --chain review --report r.md --ledger l.json | node -e \'let s=""\'')],
+    ['review', bash('node /home/u/Projects/p/.claude/scripts/session-init.js --chain review --report reports/review-orchestrator-2026-11-15-000000.md --ledger l.json | node -e \'let s=""\'')],
     ['create-plan', bash('node .claude/scripts/render-html.js --shell plan --name PLAN-x --out-dir plans --stable --no-abs --data /tmp/plan-render.Ab12/data.json')],
     ['create-plan', bash('S=/tmp/x cp a b && node .claude/scripts/render-html.js --shell plan --name PLAN-x --out-dir plans --stable --data /tmp/x/data.json')],
     ['document', write('/home/u/Projects/p/artifacts/html/.last-cycle')],
@@ -319,7 +333,7 @@ test('293: each stage\'s own closing call lets the next attempt through', () => 
     sb.start('startup');
     sb.add(typed(stage), assistant([bash('ls')], 500000));
     must(held(sb.pre()), { stage, why: 'not held before its closing call' });
-    sb.add(assistant([call], 510000));
+    sb.add(assistant([call], 510000), checkResult(call, true));
     const a = sb.pre();
     must(through(a, 'no-stage'), { stage, call: call.input, got: show(a) });
   }
@@ -327,14 +341,15 @@ test('293: each stage\'s own closing call lets the next attempt through', () => 
 
 test('293: the quoted spelling of the hand-off check ends the stage', () => {
   for (const command of [
-    'node "/home/u/.claude/plugins/cache/llm-peer-review/tk/8.0.22/scripts/session-init.js" --chain review --report r.md',
-    "node '/home/u/my projects/p/.claude/scripts/session-init.js' --chain review --report r.md",
+    'node "/home/u/.claude/plugins/cache/llm-peer-review/tk/8.0.22/scripts/session-init.js" --chain review --report reports/review-orchestrator-2026-11-15-000000.md',
+    "node '/home/u/my projects/p/.claude/scripts/session-init.js' --chain review --report reports/review-orchestrator-2026-11-15-000000.md",
   ]) {
     const sb = sandbox();
     sb.start('startup');
     sb.add(typed('review'), assistant([bash('ls')], 500000));
     must(held(sb.pre()), 'not held before');
-    sb.add(assistant([bash(command)], 510000));
+    const call = bash(command);
+    sb.add(assistant([call], 510000), checkResult(call, true));
     const a = sb.pre();
     must(through(a, 'no-stage'), { command, got: show(a) });
   }
@@ -359,6 +374,97 @@ test('293: merge, review-full and the other unheld commands are never held', () 
   }
 });
 
+// ---- issue 341: a stage ends on its own closing check that passed, for this stage ----------------------
+// The replay of 2026-12-18 (reports/issues-338-339-341/replay-341.js) is the real case: a review
+// ended on a check that named the review report of 15 December, and a compression went through
+// 19 seconds later.
+
+test('341: a closing check for another report keeps the hold', () => {
+  const sb = sandbox();
+  sb.start('startup');
+  sb.add(typed('review'), assistant([bash('ls')], 500000));
+  const old = bash('node .claude/scripts/session-init.js --chain review --report reports/review-orchestrator-2026-11-13-125424.md');
+  sb.add(...closed(old, 510000));
+  const a = sb.pre();
+  must(held(a) && a.row.stage === 'review', show(a));
+});
+
+test('341: a closing check that fails keeps the hold', () => {
+  const sb = sandbox();
+  sb.start('startup');
+  sb.add(typed('review'), assistant([bash('ls')], 500000));
+  const first = bash(CHAIN_REVIEW);
+  sb.add(assistant([first], 510000), checkResult(first, false));
+  const a = sb.pre();
+  must(held(a) && a.row.stage === 'review', show(a));
+  // The stage goes on, and its next check that passes ends it.
+  sb.add(...closed(bash(CHAIN_REVIEW), 520000));
+  const b = sb.pre();
+  must(through(b, 'no-stage'), show(b));
+});
+
+test('341: a closing check that passes on a report of this stage ends it', () => {
+  for (const [stage, command] of [
+    ['review', CHAIN_REVIEW],
+    ['explore', 'node .claude/scripts/session-init.js --chain explore --summary reports/explore/2026-11-15-000000-a-topic.md'],
+  ]) {
+    const sb = sandbox();
+    sb.start('startup');
+    sb.add(typed(stage), assistant([bash('ls')], 500000));
+    const call = bash(command);
+    // The call alone, before its result is in the record, ends nothing.
+    sb.add(assistant([call], 510000));
+    must(held(sb.pre()), { stage, why: 'the call ended the stage before its result' });
+    sb.add(checkResult(call, true));
+    const a = sb.pre();
+    must(through(a, 'no-stage'), { stage, got: show(a) });
+  }
+});
+
+test("341: a build's closing check ends the stage on a pass", () => {
+  const CHAIN_EXECUTE = 'node .claude/scripts/session-init.js --chain execute';
+  const sb = sandbox();
+  sb.start('startup');
+  sb.add(typed('execute'), assistant([bash('ls')], 500000));
+  sb.add(...closed(bash(CHAIN_EXECUTE), 510000));
+  must(through(sb.pre(), 'no-stage'), 'a passing build check did not end the build');
+  const sb2 = sandbox();
+  sb2.start('startup');
+  sb2.add(typed('execute'), assistant([bash('ls')], 500000));
+  const failing = bash(CHAIN_EXECUTE);
+  sb2.add(assistant([failing], 510000), checkResult(failing, false));
+  const a = sb2.pre();
+  must(held(a) && a.row.stage === 'execute', show(a));
+});
+
+test('341: a result with no call before it changes nothing', () => {
+  const sb = sandbox();
+  sb.start('startup');
+  // A result whose call is not in the record, and a passing result of a call that is no closing check.
+  const other = bash('cat reports/review-orchestrator-2026-11-15-000000.md');
+  sb.add(typed('review'), result('{\n  "pass": true\n}'), assistant([other], 500000), checkResult(other, true));
+  const a = sb.pre();
+  must(held(a) && a.row.stage === 'review', show(a));
+});
+
+test('341: a report that is missing or carries no time keeps the hold', () => {
+  const sb = sandbox();
+  sb.start('startup');
+  sb.add(typed('review'), assistant([bash('ls')], 500000));
+  sb.add(...closed(bash('node .claude/scripts/session-init.js --chain review --report reports/review-no-time.md'), 510000));
+  const a = sb.pre();
+  must(held(a) && a.row.stage === 'review', show(a));
+  // A report with no time in its name, written after the stage began, is judged by its file.
+  const sb2 = sandbox();
+  sb2.start('startup');
+  fs.mkdirSync(path.join(sb2.project, 'reports'), { recursive: true });
+  fs.writeFileSync(path.join(sb2.project, 'reports', 'review-latest.md'), '# report\n');
+  sb2.add(typed('review'), assistant([bash('ls')], 500000));
+  sb2.add(...closed(bash('node .claude/scripts/session-init.js --chain review --report reports/review-latest.md'), 510000));
+  const b = sb2.pre();
+  must(through(b, 'no-stage'), show(b));
+});
+
 // ---- the reader ---------------------------------------------------------------------------------------
 
 test('293: a second run reads only what is new', () => {
@@ -368,7 +474,7 @@ test('293: a second run reads only what is new', () => {
   const first = hc.readRecord(sb.record, state);
   const size1 = fs.statSync(sb.record).size;
   must(first.bytesRead === size1 && state.offset === size1 && state.stage && state.stage.name === 'review', { first, offset: state.offset, size1 });
-  sb.add(assistant([bash(CHAIN_REVIEW)], 310000));
+  sb.add(...closed(bash(CHAIN_REVIEW), 310000));
   const size2 = fs.statSync(sb.record).size;
   const second = hc.readRecord(sb.record, state);
   must(second.bytesRead === size2 - size1 && state.stage === null, { second, added: size2 - size1, stage: state.stage });
@@ -392,7 +498,8 @@ test('293: a closing call the record gains just after the attempt starts is seen
   sb.start('startup');
   sb.add(typed('review'), assistant([bash('ls')], 500000));
   must(held(sb.pre()), 'not held before the closing call');
-  const late = JSON.stringify(assistant([bash(CHAIN_REVIEW)], 510000)) + '\n';
+  const lateCall = bash(CHAIN_REVIEW);
+  const late = JSON.stringify(assistant([lateCall], 510000)) + '\n' + JSON.stringify(checkResult(lateCall, true)) + '\n';
   const writer = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => require("fs").appendFileSync(process.argv[1], process.argv[2]), 100)', sb.record, late], { stdio: 'ignore' });
   const opts = Object.assign({}, sb.opts);
   delete opts.settle; // the script's own wait, as Claude Code runs it
@@ -464,7 +571,7 @@ test('293: a stage started twice is closed by one closing call', () => {
   sb.start('startup');
   sb.add(typed('review'), assistant([skill('review')], 300000), assistant([bash('ls')], 500000));
   must(held(sb.pre()), 'not held');
-  sb.add(assistant([bash(CHAIN_REVIEW)], 510000));
+  sb.add(...closed(bash(CHAIN_REVIEW), 510000));
   must(through(sb.pre(), 'no-stage'), 'one closing call did not close a stage started twice');
 });
 
@@ -476,7 +583,7 @@ test('293: a second stage command while one runs makes the new one the running s
   must(held(a) && a.row.stage === 'review', show(a));
   sb.add(assistant([bash('node .claude/scripts/session-init.js --chain execute')], 510000));
   must(held(sb.pre()), 'the old stage\'s closing call ended the new one');
-  sb.add(assistant([bash(CHAIN_REVIEW)], 520000));
+  sb.add(...closed(bash(CHAIN_REVIEW), 520000));
   must(through(sb.pre(), 'no-stage'), 'the new stage\'s own closing call did not end it');
 });
 
@@ -562,7 +669,7 @@ test('293: run as a hook, it exits 2 to hold and 0 to let through, and prints no
   sb.add(typed('review'), assistant([bash('ls')], 500000));
   const h = call('pre', sb.input());
   must(h.status === 2 && h.stdout === '', { status: h.status, stdout: h.stdout, stderr: h.stderr });
-  sb.add(assistant([bash(CHAIN_REVIEW)], 510000));
+  sb.add(...closed(bash(CHAIN_REVIEW), 510000));
   const t = call('pre', sb.input());
   must(t.status === 0 && t.stdout === '', { status: t.status, stdout: t.stdout, stderr: t.stderr });
   const log = path.join(sb.project, 'reports', 'hold-compression', 'log.jsonl');
@@ -578,7 +685,7 @@ function finishedReview(sb) {
   sb.start('startup');
   sb.add(typed('review'), assistant([bash('ls')], 500000));
   must(held(sb.pre()), 'not held while the review ran');
-  sb.add(assistant([bash(CHAIN_REVIEW)], 520000));
+  sb.add(...closed(bash(CHAIN_REVIEW), 520000));
   const a = sb.pre();
   must(through(a, 'no-stage'), show(a));
   return a;
@@ -654,7 +761,7 @@ test('293: no note with no finished stage behind it', () => {
   must(through(sb.pre(), 'no-stage'), 'not let through after merge');
   must(notesIn(sb).length === 0, notesIn(sb));
   // Control: the same session does write one once a stage finishes.
-  sb.add(typed('review'), assistant([bash(CHAIN_REVIEW)], 620000));
+  sb.add(typed('review'), ...closed(bash(CHAIN_REVIEW), 620000));
   must(through(sb.pre(), 'no-stage') && notesIn(sb).length === 1, 'no note after a finished stage');
 });
 
@@ -669,7 +776,7 @@ test('293: nothing is printed after a compression at the limit', () => {
   const s = sb.start('compact');
   must(s.stdout === '' && notesIn(sb).length === 0, { stdout: s.stdout, notes: notesIn(sb) });
   // Control: the same session prints once a stage finishes before a compression.
-  sb.add(assistant([bash('node .claude/scripts/session-init.js --chain execute')], 60000), assistant([bash('ls')], 500000));
+  sb.add(...closed(bash('node .claude/scripts/session-init.js --chain execute'), 60000), assistant([bash('ls')], 500000));
   must(through(sb.pre(), 'no-stage'), 'not let through after the closing call');
   must(sb.start('compact').stdout !== '', 'nothing printed after a between-stage compression');
 });
@@ -677,7 +784,7 @@ test('293: nothing is printed after a compression at the limit', () => {
 test('293: nothing is printed after a typed compression', () => {
   const sb = sandbox();
   sb.start('startup');
-  sb.add(typed('review'), assistant([bash(CHAIN_REVIEW)], 300000));
+  sb.add(typed('review'), ...closed(bash(CHAIN_REVIEW), 300000));
   const a = sb.pre({ trigger: 'manual' });
   must(through(a, 'not-auto'), show(a));
   sb.add(boundary(300000, 40000));
