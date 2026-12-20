@@ -288,8 +288,9 @@ function mayMatter(line) {
   if (!line || line.startsWith('{"type":')) return false;
   if (line.includes('"isSidechain":true')) return false;
   if (line.includes('"compact_boundary"') || line.includes('<command-name>')) return true;
-  // A tool result that may be a closing check's own result (#341): its text holds "pass".
-  if (line.includes('"tool_result"') && line.includes('\\"pass\\"')) return true;
+  // A tool result that may be a closing check's own result (#341): its text holds the word pass,
+  // as the check prints it or as a formatter the session piped it through prints it.
+  if (line.includes('"tool_result"') && line.includes('pass')) return true;
   if (!line.includes('"tool_use"')) return false;
   if (line.includes('"name":"Skill"')) return true;
   if (line.includes('"name":"Bash"') && (line.includes('session-init.js') || line.includes('render-html.js') || line.includes('.last-cycle'))) return true;
@@ -333,12 +334,18 @@ function reportTime(report, projectDir) {
   try { return fs.statSync(path.resolve(projectDir || process.cwd(), report)).mtimeMs; } catch (e) { return null; }
 }
 
+// A check's pass or fail as its result shows it: the check's JSON ("pass": true) or the shapes a
+// formatter the session piped it through prints ("pass=true", "pass: true", "pass true"; the replay
+// at Step 10 found them on 11 review checks and 5 build checks). The first one shown counts; none
+// shown reads as no answer.
+const PASS_SHOWN = /(?:^|[^A-Za-z0-9_-])["']?pass["']?\s*[:=]?\s*(true|false)\b/;
+
 // Whether a remembered closing check's result ends the running stage (#341): the result reads
-// "pass": true, and for a check that names a report, that report is not older than the stage (to
+// pass true, and for a check that names a report, that report is not older than the stage (to
 // the second: report names carry no fraction). Any doubt answers no.
 function endsStage(pending, block, stage, ctx) {
   if (block.is_error) return false;
-  const pass = /"pass"\s*:\s*(true|false)/.exec(resultText(block.content));
+  const pass = PASS_SHOWN.exec(resultText(block.content));
   if (!pass || pass[1] !== 'true') return false;
   if (pending.stage === 'execute') return true;
   const began = Date.parse(stage.at || '');

@@ -440,6 +440,31 @@ test("341: a build's closing check ends the stage on a pass", () => {
   must(held(a) && a.row.stage === 'execute', show(a));
 });
 
+// Found by the replay at Step 10 of the plan for issues 338 to 341: sessions pipe the check through
+// a formatter more often than not (11 review checks and 5 build checks since 2026-10-25), so its
+// result reads "recorded pass=true" or "pass true failed [] notes []" rather than "pass": true.
+test('341: a passing check read through a formatter still ends the stage', () => {
+  const shapes = ['recorded pass=true [] []', 'pass true failed [] notes []', '{"pass":true,"failed":[]}', 'pass: true'];
+  for (const shape of shapes) {
+    const sb = sandbox();
+    sb.start('startup');
+    sb.add(typed('review'), assistant([bash('ls')], 500000));
+    const call = bash(CHAIN_REVIEW + ' | node -e "fmt"');
+    sb.add(assistant([call], 510000), userRow([{ tool_use_id: call.id, type: 'tool_result', content: shape }]));
+    const a = sb.pre();
+    must(through(a, 'no-stage'), { shape, got: show(a) });
+  }
+  // And a failing one, in the same shapes, keeps it.
+  for (const shape of ['recorded pass=false [{"condition":"digest"}]', 'pass false failed [x]']) {
+    const sb = sandbox();
+    sb.start('startup');
+    sb.add(typed('review'), assistant([bash('ls')], 500000));
+    const call = bash(CHAIN_REVIEW + ' | node -e "fmt"');
+    sb.add(assistant([call], 510000), userRow([{ tool_use_id: call.id, type: 'tool_result', content: shape }]));
+    must(held(sb.pre()), { shape, why: 'a failing check ended the stage' });
+  }
+});
+
 test('341: a result with no call before it changes nothing', () => {
   const sb = sandbox();
   sb.start('startup');
