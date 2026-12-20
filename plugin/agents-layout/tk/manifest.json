@@ -715,7 +715,7 @@
     "tk/scripts/session-init.js": {
       "path": ".agents/tk/scripts/session-init.js",
       "tool": "all",
-      "sha256": "1388b94174bbd4bab94e71d924a41219853dfbc610e62dd7ace073cee8fd606f"
+      "sha256": "e0fce93c0cd074403602711f819a8e46b68fed30b7f9327fc61e575247dfa212"
     },
     "tk/scripts/write-guard.js": {
       "path": ".agents/tk/scripts/write-guard.js",

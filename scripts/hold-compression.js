@@ -44,7 +44,11 @@
 // reading (R10: a reading taken late, after one call ran well past the due point, once worked out a
 // 332,000 window on a 200,000 one); the limit is 90% of that window. When the model named on the
 // record's calls changes after the first reading, the reading is forgotten, as after a compression,
-// and the next attempt takes it again (R13: a model with a smaller window kept the old limit).
+// and the next attempt takes it again (R13: a model with a smaller window kept the old limit). A typed
+// /model, or a call made by another model, marks a switch: until the next compression the window is
+// taken as the smaller of the two, because the first attempt after a switch comes when the new model
+// needs room, not at the due point (the review of 2026-12-20: a switch from a million-token window
+// came due before any call on the new model, and the limit stayed at 900,000).
 //
 // A stage starts when one of the five stage commands (explore, create-plan, execute, review,
 // document, with or without tk: in front) is typed or loaded by name through the Skill tool. It
@@ -271,7 +275,7 @@ function closingOf(block) {
 // ---- the record reader ---------------------------------------------------------------------------------
 
 function newState() {
-  return { v: 1, transcript: null, offset: 0, stage: null, lastClosed: null, pending: null, seen: false, firstSize: null, firstModel: null, lastModel: null, pendingNote: null };
+  return { v: 1, transcript: null, offset: 0, stage: null, lastClosed: null, pending: null, seen: false, firstSize: null, firstModel: null, lastModel: null, switched: false, pendingNote: null };
 }
 
 // Forget where the reader was, as for a record it has not read before.
@@ -364,7 +368,7 @@ function close(state, stage, call, at) {
 // report path is read from when its name carries no time.
 function apply(o, state, ctx) {
   if (!o || o.isSidechain) return;
-  if (o.type === 'system' && o.subtype === 'compact_boundary') { state.firstSize = null; state.firstModel = null; return; }
+  if (o.type === 'system' && o.subtype === 'compact_boundary') { state.firstSize = null; state.firstModel = null; state.switched = false; return; }
   if (o.type === 'user' && o.message && !o.isMeta) {
     // The result of the remembered closing check, by its call's id; any other result changes nothing.
     if (state.pending && Array.isArray(o.message.content)) {
@@ -378,6 +382,8 @@ function apply(o, state, ctx) {
     // A typed command opens the row; the same words later in a pasted message do not count.
     const m = TYPED_COMMAND.exec(typedText(o.message.content));
     if (m) begin(classify(m[1]), state, o.timestamp);
+    // A typed /model is a switch, seen before any call on the new model is in the record (R13).
+    if (m && m[1] === 'model') { state.switched = true; state.firstSize = null; state.firstModel = null; }
     return;
   }
   if (o.type !== 'assistant' || !o.message || !Array.isArray(o.message.content)) return;
@@ -400,6 +406,7 @@ function noteModel(line, state) {
   if (!line.includes('"type":"assistant"') || line.startsWith('{"type":') || line.includes('"isSidechain":true')) return;
   const m = /"model":"([^"]+)"/.exec(line);
   if (!m || m[1] === '<synthetic>') return;
+  if (state.lastModel && m[1] !== state.lastModel) state.switched = true;
   if (state.firstSize != null && state.firstModel && m[1] !== state.firstModel) { state.firstSize = null; state.firstModel = null; }
   state.lastModel = m[1];
 }
@@ -516,19 +523,21 @@ function readPct(env, projectDir) {
   } catch (e) { return null; }
 }
 
-function limitFor(firstSize, pct) {
-  const cap = WINDOWS.find((w) => firstSize <= w) || MAX_WINDOW;
+// switched: a model switch since the last compression, when the window is taken as the smaller one,
+// because the first attempt after a switch comes when the new model needs room, not at a due point.
+function limitFor(firstSize, pct, switched) {
+  const cap = switched ? WINDOWS[0] : WINDOWS.find((w) => firstSize <= w) || MAX_WINDOW;
   return Math.floor(LIMIT_SHARE * Math.min(firstSize * 100 / pct, cap));
 }
 
-// facts: { error, trigger, helper, pct, seen, size, firstSize, stage }. Returns { hold, reason, limit }.
+// facts: { error, trigger, helper, pct, seen, size, firstSize, switched, stage }. Returns { hold, reason, limit }.
 function decide(f) {
   if (f.error) return { hold: false, reason: f.error };
   if (f.trigger !== 'auto') return { hold: false, reason: 'not-auto' };
   if (f.helper) return { hold: false, reason: 'helper' };
   if (f.pct == null) return { hold: false, reason: 'no-lowered-pct' };
   if (!f.seen) return { hold: false, reason: 'not-seen' };
-  const limit = limitFor(f.firstSize == null ? f.size : f.firstSize, f.pct);
+  const limit = limitFor(f.firstSize == null ? f.size : f.firstSize, f.pct, f.switched);
   if (f.size >= limit) return { hold: false, reason: 'limit', limit };
   if (!f.stage) return { hold: false, reason: 'no-stage', limit };
   return { hold: true, reason: 'held', limit };
@@ -732,6 +741,8 @@ function preCompact(text, opts) {
       facts.seen = state.seen;
       facts.stage = state.stage ? state.stage.name : null;
       facts.firstSize = state.firstSize;
+      facts.switched = state.switched;
+      if (state.switched) row.switched = true;
     }
   }
   const verdict = decide(facts);
@@ -778,7 +789,7 @@ function sessionStart(text, opts) {
   // source this script does not know is not seen.
   const resumed = input.source === 'resume';
   state.seen = resumed || input.source === 'startup' || input.source === 'clear' || input.source === 'compact';
-  if (!resumed) { state.firstSize = null; state.firstModel = null; }
+  if (!resumed) { state.firstSize = null; state.firstModel = null; state.switched = false; }
   if (input.source === 'clear') { state.stage = null; state.lastClosed = null; state.pending = null; }
   let stdout = '';
   if (input.source === 'compact') {

@@ -564,6 +564,38 @@ test('R13: a model switch forgets the old window', () => {
   must(through(sb.pre(), 'limit'), 'held past the smaller window');
 });
 
+// Found by the review of 2026-12-20: on a million-token window the first reading is already past
+// 200,000, and a switch to a model with a smaller window brings the compression due before any call
+// on the new model is in the record, so the old reading stayed and the limit stayed at 900,000. A
+// typed /model, or a call made by another model, now marks a switch: until the next compression the
+// window is taken as the smaller one.
+test('R13: a switch after a large first reading lets the compression through', () => {
+  const onModel = (model, size) => { const row = assistant([bash('ls')], size); row.message.model = model; return row; };
+  // The owner types /model: the command and its reply, with no call on the new model yet.
+  const sb = sandbox();
+  sb.start('startup');
+  sb.add(typed('execute'), onModel('claude-opus-5-5', 500000));
+  const first = sb.pre();
+  must(held(first) && first.row.limit === 900000, show(first));
+  sb.add(typed('model', 'haiku'), userRow('<local-command-stdout>Set model to claude-haiku-5-5</local-command-stdout>'));
+  const a = sb.pre();
+  must(through(a, 'limit') && a.row.limit <= 180000, { case: 'typed /model', got: show(a) });
+  // A call made by another model marks the switch the same way.
+  const sb2 = sandbox();
+  sb2.start('startup');
+  sb2.add(typed('execute'), onModel('claude-opus-5-5', 500000));
+  must(held(sb2.pre()), 'not held at the first attempt');
+  sb2.add(onModel('claude-sonnet-5-5', 505000));
+  const b = sb2.pre();
+  must(through(b, 'limit') && b.row.limit <= 180000, { case: 'call on another model', got: show(b) });
+  // After the compression the next stretch is measured on its own again.
+  sb2.add(boundary(505000, 40000));
+  sb2.start('compact');
+  sb2.add(onModel('claude-sonnet-5-5', 500000));
+  const c = sb2.pre();
+  must(held(c) && c.row.limit === 900000, { case: 'after the compression', got: show(c) });
+});
+
 // ---- the reader ---------------------------------------------------------------------------------------
 
 test('293: a second run reads only what is new', () => {

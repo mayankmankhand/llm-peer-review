@@ -99,7 +99,9 @@
 // session (#338): how large this session already is, and whether the newest plan's
 // build belongs in a fresh session. The plan stage reads it at its close
 // (--session, a call of its own, because the size at its start is long out of
-// date) and the build stage at its start (in the session-start object).
+// date). The session-start object carries it too, as a spare that no stage reads
+// today: the build stage's own stop at its start was refused at the wording page
+// of 2026-12-20, so typing the build command in a large session builds there.
 //
 //   "session": {
 //     "size": 412345 | 0 | null,        the last main-session call's tokens: input,
