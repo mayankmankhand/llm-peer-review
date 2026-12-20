@@ -61,7 +61,7 @@ This project runs the LLM Peer Review toolkit. Codex, Antigravity and Gemini CLI
 
 #### The Workflow
 
-You type `/explore`, agree the goal and its check, and pick an exit: stop, issue, build or plan (M14). On build, the change is made, its goal is checked and it is saved, with no plan, review or write-up. On plan, the plan waits for your go, then the rest chains: `/explore` -> `/create-plan` -> `/execute` -> `/review` -> `/document`. `/worktree` first when you want an isolated parallel session. `/ask-gpt`, `/ask-gemini`, and `/peer-review` are human-triggered and never chained into.
+You type `/explore`, agree the goal and its check, and pick an exit: stop, issue, build or plan (M14). On build, the change is made, its goal is checked and it is saved, with no plan, review or write-up. On plan, the plan waits for your go (after a long session it may send you to a fresh one first, with the lines to type), then the rest chains: `/explore` -> `/create-plan` -> `/execute` -> `/review` -> `/document`. `/worktree` first when you want an isolated parallel session. `/ask-gpt`, `/ask-gemini`, and `/peer-review` are human-triggered and never chained into.
 
 ### Git
 

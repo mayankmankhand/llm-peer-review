@@ -493,6 +493,40 @@ test('341: a report that is missing or carries no time keeps the hold', () => {
   must(through(b, 'no-stage'), show(b));
 });
 
+// Found by the review of 2026-12-20: sessions stamp review report names in local time on some runs
+// and in world time (UTC) on others (reports/issues-338-339-341/proofs.md). On a machine behind world
+// time, a world-time name read as local time lands hours late, so a report from earlier that day
+// passed for this stage's. A name whose local reading is later than the closing call itself cannot be
+// local time, so it is read as world time.
+test('341: a report named in world time is read as world time', () => {
+  const two = (n) => String(n).padStart(2, '0');
+  const stamp = (ms, utc) => {
+    const d = new Date(ms);
+    const [y, mo, da, h, mi, s] = utc
+      ? [d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds()]
+      : [d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds()];
+    return y + '-' + two(mo + 1) + '-' + two(da) + '-' + two(h) + two(mi) + two(s);
+  };
+  const was = process.env.TZ;
+  process.env.TZ = 'America/New_York'; // five hours behind world time in November
+  try {
+    for (const [label, offset, utc, ends] of [
+      ['world time, two hours before the stage', -2 * 3600 * 1000, true, false],
+      ['world time, this stage', 2000, true, true],
+      ['local time, this stage', 2000, false, true],
+    ]) {
+      const sb = sandbox();
+      sb.start('startup');
+      const began = clock + 1000; // the typed row's time
+      sb.add(typed('review'), assistant([bash('ls')], 500000));
+      const report = 'reports/review-orchestrator-' + stamp(began + offset, utc) + '.md';
+      sb.add(...closed(bash('node .claude/scripts/session-init.js --chain review --report ' + report), 510000));
+      const a = sb.pre();
+      must(ends ? through(a, 'no-stage') : held(a) && a.row.stage === 'review', { label, report, got: show(a) });
+    }
+  } finally { process.env.TZ = was; }
+});
+
 // ---- the review of 2026-11-13: a late first reading and a model switch (R10, R13) ------------------
 
 test('R9: a session picked up on its own record is held again', () => {

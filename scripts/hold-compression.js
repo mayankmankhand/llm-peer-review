@@ -60,7 +60,8 @@
 // For explore, execute and review the call is remembered, and the stage ends only when that
 // call's own result (the tool result naming its id) reads "pass": true and, for review and
 // explore, the report it names (--report, --summary) is not older than the stage: the time in the
-// report's name (YYYY-MM-DD-HHMMSS, read as this machine's local time), or for a name with no time,
+// report's name (YYYY-MM-DD-HHMMSS, read as this machine's local time, or as world time when that
+// reading is later than the closing call itself, since some sessions stamp names in world time), or for a name with no time,
 // when its file was last written. A check that fails, one for an older report, a report that is
 // missing or gives no time, a stage with no start time, and a result whose call is not the
 // remembered one all keep the stage running (issue 341: a review ended on a check that named an
@@ -110,6 +111,9 @@ const CHECKED = new Set(['explore', 'execute', 'review']);
 // The time a toolkit report carries in its name: review-orchestrator-2026-12-18-133415.md,
 // 2026-12-20-083746-<topic>.md.
 const REPORT_TIME = /(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(\d{2})/;
+// How much later than the closing call a name read as local time may be before it is read as world
+// time instead: room for a clock that drifts, far less than any hour a time zone moves by.
+const NAME_SLACK_MS = 10 * 60 * 1000;
 const NEVER_HELD = new Set(['merge', 'review-full', 'pair-debug', 'review-code', 'review-security', 'review-ux',
   'review-copy', 'review-plan', 'review-commands', 'review-deps', 'review-browser']);
 const MAX_WINDOW = 1000000;  // the largest window Claude Code allows
@@ -324,16 +328,25 @@ function resultText(content) {
   return content.filter((b) => b && b.type === 'text').map((b) => String(b.text || '')).join('\n');
 }
 
-// When a report was written, in ms: the time in its name, read as this machine's local time, else
-// when its file was last written (resolved from the project folder). Null when neither can be read.
-function reportTime(report, projectDir) {
+// When a report was written, in ms: the time in its name, else when its file was last written
+// (resolved from the project folder). Null when neither can be read. A name is read as this machine's
+// local time, unless the local clock never showed it or that reading is later than the closing call
+// that names the report (callAt, in ms): a report is written before the check that reads it, so that
+// name was stamped in world time (UTC), as some sessions stamp review reports, and is read so (the
+// review of 2026-12-20). Left open by the owner's choice that day: a world-time name from earlier the
+// same day whose check comes about an hour or more after it still reads as local time, so it can pass
+// for the running stage's report.
+function reportTime(report, projectDir, callAt) {
   if (typeof report !== 'string' || !report) return null;
   const m = REPORT_TIME.exec(path.basename(report));
   if (m) {
     const [y, mo, d, h, mi, se] = m.slice(1).map(Number);
     const t = new Date(y, mo - 1, d, h, mi, se);
-    const fits = t.getFullYear() === y && t.getMonth() === mo - 1 && t.getDate() === d && t.getHours() === h && t.getMinutes() === mi && t.getSeconds() === se;
-    return fits ? t.getTime() : null;
+    const local = t.getFullYear() === y && t.getMonth() === mo - 1 && t.getDate() === d && t.getHours() === h && t.getMinutes() === mi && t.getSeconds() === se ? t.getTime() : null;
+    const u = new Date(Date.UTC(y, mo - 1, d, h, mi, se));
+    const world = u.getUTCFullYear() === y && u.getUTCMonth() === mo - 1 && u.getUTCDate() === d && u.getUTCHours() === h && u.getUTCMinutes() === mi && u.getUTCSeconds() === se ? u.getTime() : null;
+    if (local !== null && !(Number.isFinite(callAt) && local > callAt + NAME_SLACK_MS)) return local;
+    return world;
   }
   try { return fs.statSync(path.resolve(projectDir || process.cwd(), report)).mtimeMs; } catch (e) { return null; }
 }
@@ -353,7 +366,7 @@ function endsStage(pending, block, stage, ctx) {
   if (!pass || pass[1] !== 'true') return false;
   if (pending.stage === 'execute') return true;
   const began = Date.parse(stage.at || '');
-  const written = reportTime(pending.report, ctx && ctx.projectDir);
+  const written = reportTime(pending.report, ctx && ctx.projectDir, Date.parse(pending.at || ''));
   return Number.isFinite(began) && written !== null && written >= Math.floor(began / 1000) * 1000;
 }
 
@@ -525,6 +538,9 @@ function readPct(env, projectDir) {
 
 // switched: a model switch since the last compression, when the window is taken as the smaller one,
 // because the first attempt after a switch comes when the new model needs room, not at a due point.
+// Below 20 percent a million-token session's first reading can sit under 200,000, so the hold takes
+// the smaller window and lets go early, at 180,000: the safe side, kept by the owner's choice on
+// 2026-12-20, since reading such a session as a million could set a limit past a real 200,000 window.
 function limitFor(firstSize, pct, switched) {
   const cap = switched ? WINDOWS[0] : WINDOWS.find((w) => firstSize <= w) || MAX_WINDOW;
   return Math.floor(LIMIT_SHARE * Math.min(firstSize * 100 / pct, cap));
