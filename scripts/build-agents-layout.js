@@ -314,7 +314,9 @@ const LAYOUT_OVERRIDES = {
     // The plan is ready on the user's go, in this session: no model mode decides where it is built.
     {
       phrase: 'Close by telling the user the plan is ready, in the form its Models line asks for:\n\n- **best:** saying "go" runs `/execute` in this session.\n- **fit or cheap:** saying "go" runs `/execute` in this session too, unless this session runs above Opus, because nothing runs above the model the session started on ("Model modes" in `.claude/skills/shared/model-routing.md`).\n- **fit or cheap, on a session above Opus:** the plan is built on Opus. Give the steps: start a new session, run `/model opus`, then `/execute`; the plan file carries everything the build needs, and a model switch inside this conversation would re-read all of it uncached, which costs more than the fresh start.',
-      replace: 'Close by telling the user the plan is ready: saying "go" runs `/execute` in this session.',
+      // Issue #338: the fresh start after a long exploration and plan, in words every agent can
+      // follow; Codex's command for a new conversation was read from its own list (0.179.0).
+      replace: 'Close by telling the user the plan is ready: saying "go" runs `/execute` in this session. After a long exploration and plan, add one line: the build is best started in a new conversation, because the plan file carries everything it needs (in Codex, `/new`, then the build command with the plan\'s file).',
     },
   ],
   'commands/explore.md': [
@@ -390,6 +392,14 @@ const LINE_CUTS = {
   ],
   'commands/execute.md': [
     { opens: '**Model check:** ' },
+  ],
+  // Issue #338: the fresh start at a ready plan reads Claude Code's own session files and names
+  // /clear; the copy's closing sentence above carries its own line instead.
+  'commands/create-plan.md': [
+    { opens: '**The fresh start.** Before the closing message' },
+    { opens: '- **`fresh`** (the session already holds' },
+    { opens: '- **`here`**: close as the lines above say.' },
+    { opens: '- **`unknown`** (the size could not be read)' },
   ],
   // Issue #329, kind c: the copy asks no Models question and picks no model.
   'commands/index.md': [

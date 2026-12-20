@@ -290,6 +290,12 @@ Close by telling the user the plan is ready, in the form its Models line asks fo
 - **fit or cheap:** saying "go" runs `/tk:execute` in this session too, unless this session runs above Opus, because nothing runs above the model the session started on ("Model modes" in `${CLAUDE_PLUGIN_ROOT}/skills/shared/model-routing.md`).
 - **fit or cheap, on a session above Opus:** the plan is built on Opus. Give the steps: start a new session, run `/model opus`, then `/tk:execute`; the plan file carries everything the build needs, and a model switch inside this conversation would re-read all of it uncached, which costs more than the fresh start.
 
+**The fresh start.** Before the closing message, run `node ${CLAUDE_PLUGIN_ROOT}/scripts/session-init.js --session` (M16) and read `session.verdict`:
+
+- **`fresh`** (the session already holds `session.line` tokens or more): the build belongs in a fresh session, and the closing message says so in place of the lines above. Give the size in plain numbers ("this session holds about 410,000 tokens"), then the lines to type, each on a line of its own, the last one naming this plan's file: `/clear`, then `/tk:execute plans/PLAN-<basename>.md`; on a session above Opus under fit or cheap, `/clear`, then `/model opus`, then `/tk:execute plans/PLAN-<basename>.md`. Say that "go" will not start the build here and that the words "build here" will. When the owner then says "go", do not invoke `/tk:execute`: give the lines again and wait. On "build here", invoke `/tk:execute`.
+- **`here`**: close as the lines above say.
+- **`unknown`** (the size could not be read): say so in one line, give the same lines as the better way to build after a long session, and close as the lines above say; "go" builds here.
+
 ## HTML Output Rules
 
 Every HTML decision above (whether to render, `--no-abs`, publish or open locally, record the publish) is governed by the shared rules fragments, inlined here so they are in context when the render runs.

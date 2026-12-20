@@ -1130,6 +1130,19 @@ check('release review: the copy\'s rules say the git hook checks a push typed by
     && !L('AGENTS.md').includes('A push you type into a terminal yourself is not checked.'),
   why(String(L('AGENTS.md').split('\n').find(l => l.includes('pre-push tripwire'))).slice(0, 300)));
 
+// Issue 338: the copy's plan stage closes with its own fresh-start line (part 5,
+// approved 2026-12-20; Codex's /new was read from Codex's own command list), and
+// none of the copy's instruction files carries the session-size reading: the copy
+// cannot read a session's size and has no /clear. Its copy of the session-context
+// script names --session in its header, which is expected, so scripts are left out.
+{
+  const PART_5 = 'Close by telling the user the plan is ready: saying "go" runs `/execute` in this session. After a long exploration and plan, add one line: the build is best started in a new conversation, because the plan file carries everything it needs (in Codex, `/new`, then the build command with the plan\'s file).';
+  const leaks = promptRels().filter(r => L(r).includes('--session') || L(r).includes('**Session size:**') || L(r).includes('**The fresh start.**'));
+  const closing = L('skills/create-plan/SKILL.md').includes(PART_5);
+  check('338: the copy for other agents has its own fresh start line and no size check', closing && leaks.length === 0,
+    why('closing line found: ' + closing + '; files carrying the size reading: ' + (leaks.join(', ') || 'none')));
+}
+
 // Every rewrite the layout could not settle is listed by the build, never shipped silently.
 check('287: the live layout builds with nothing unresolved', !loadError && live.unresolved.length === 0, why(live.unresolved.slice(0, 4).join(' | ')));
 

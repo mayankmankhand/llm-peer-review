@@ -890,6 +890,23 @@ console.log('\n8. the writing rules (#276, #280)');
   check('333: the four exits and the four kinds of check read the same in the rule, the explore stage and the script', Object.values(parts).every(Boolean), JSON.stringify(parts));
 }
 
+// Issue 338: when a plan is ready in a session of 200,000 tokens or more, the plan
+// stage reads the session's size and gives the lines to type for a fresh start, the
+// last one naming the plan's file; "go" gives them again and "build here" builds. The
+// owner refused the build stage's own stop (part 2, at the wording page of
+// 2026-12-20), so the build command's file carries none of it. The expected words
+// are pinned here as literals, never read from the files under test.
+{
+  const plan = read('.claude/commands/create-plan.md');
+  const build = read('.claude/commands/execute.md');
+  const PLAN_WORDS = ['**The fresh start.**', 'node .claude/scripts/session-init.js --session', '`session.verdict`', '`/clear`', '`/execute plans/PLAN-<basename>.md`', '"build here"'];
+  const BUILD_ABSENT = ['session.verdict', '**Session size:**', 'build here'];
+  const planLacks = PLAN_WORDS.filter(w => !plan.includes(w));
+  const buildHolds = BUILD_ABSENT.filter(w => build.includes(w));
+  check('338: the plan stage names the fresh start and the plan file', planLacks.length === 0 && buildHolds.length === 0,
+    'the plan stage lacks: ' + planLacks.join(', ') + '; the build stage holds: ' + buildHolds.join(', '));
+}
+
 console.log('\n' + passed + ' passed, ' + failures.length + ' failed');
 
 if (failures.length) { console.log('Failed: ' + failures.join(' | ')); process.exit(1); }

@@ -305,7 +305,7 @@
     "skills/create-plan/SKILL.md": {
       "path": ".agents/skills/create-plan/SKILL.md",
       "tool": "all",
-      "sha256": "f3d69c5405dc26129a219d3706594efadf4762d198eb66565943237e2b30aadb"
+      "sha256": "94c375c30228ad7ddc9d1b3db5e27d58e0c72d5ab7a09d5e105a2018ee6e5a42"
     },
     "skills/design-rules/SKILL.md": {
       "path": ".agents/skills/design-rules/SKILL.md",

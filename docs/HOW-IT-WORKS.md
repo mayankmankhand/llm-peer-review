@@ -48,7 +48,7 @@ Two phrases change a run: "report only" stops the editing, "no chaining" stops t
 - **Every step carries its own proof:** a check that must fail before the work, for a reason written in advance, and pass after it. A lint confirms each check line can actually run.
 - **A plan critic reads it cold.** It sees only the plan and the exploration's summary, never who wrote it or what earlier critics said, and names the biggest gaps, including whether the plan covers everyone and everything the exploration said the change reaches.
 - **Two rounds of fixes at most.** Gaps still open after round two are not argued away; they go on the review's must-check list.
-- **This is where you approve.** The plan opens as a page; nothing is built until you say go.
+- **This is where you approve.** The plan opens as a page; nothing is built until you say go. In a large session it tells you to start the build in a fresh session, and gives you the lines to type.
 
 ### `/tk:execute`: build it check-first
 

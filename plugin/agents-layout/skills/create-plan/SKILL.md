@@ -274,7 +274,7 @@ Present the plan and stop. The plan is the owner's second stop, after the exits,
 
 This and the exits are the loop's deliberate stops. They are written down precisely because chaining is the norm everywhere else: an unstated exception drifts into a chain.
 
-Close by telling the user the plan is ready: saying "go" runs `/execute` in this session.
+Close by telling the user the plan is ready: saying "go" runs `/execute` in this session. After a long exploration and plan, add one line: the build is best started in a new conversation, because the plan file carries everything it needs (in Codex, `/new`, then the build command with the plan's file).
 
 ## HTML Output Rules
 
