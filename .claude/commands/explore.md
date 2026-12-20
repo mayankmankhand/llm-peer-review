@@ -311,6 +311,8 @@ Both closings end here, once the summary file is written. M14 (`.claude/skills/s
 Your job is not to implement (yet), unless the owner picks build at the exits. Until then: exploring, planning, and then asking questions to ensure all ambiguities are covered.
 
 Keep going until no question that would change the plan is left, within those rounds; anything still open goes into the closing summary as an open question. Assume no requirements or scope beyond the details the user described.
+
+**Keep to commands the project allows.** While exploring, and in "Build it now", a command the project's permissions do not cover stops the session to ask. So run `git` from the project root, never with `-C <folder>`; do not start the app or a server only to read what it prints, but read its start script instead; and remember that commands joined with `;`, `&&` or a pipe ask when any one of them would. When the work needs a command that may ask, say in one line what it is and why before running it.
 </rules>
 
 ---

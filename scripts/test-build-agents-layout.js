@@ -1143,6 +1143,19 @@ check('release review: the copy\'s rules say the git hook checks a push typed by
     why('closing line found: ' + closing + '; files carrying the size reading: ' + (leaks.join(', ') || 'none')));
 }
 
+// Issue 339: the rule on commands the project allows is about Claude Code's
+// permission rows, so the copy leaves out both its paragraph in the exploration
+// stage and the "Build it now" rule's pointer to it. The sources must carry both,
+// so the check proves the copy cut them, not that they were never there.
+{
+  const RULE = 'Keep to commands the project allows';
+  const inSource = fs.readFileSync(path.join(SRC, 'commands', 'explore.md'), 'utf8').includes('**' + RULE + '.**')
+    && fs.readFileSync(path.join(SRC, 'skills', 'shared', 'hitl-stages.md'), 'utf8').includes('("' + RULE + '" in the exploration stage)');
+  const carrying = promptRels().filter(r => L(r).includes(RULE));
+  check('339: the copy for other agents leaves the permission rule out', !loadError && inSource && carrying.length === 0,
+    why('the sources carry the rule and its pointer: ' + inSource + '; copy files carrying either: ' + (carrying.join(', ') || 'none')));
+}
+
 // Every rewrite the layout could not settle is listed by the build, never shipped silently.
 check('287: the live layout builds with nothing unresolved', !loadError && live.unresolved.length === 0, why(live.unresolved.slice(0, 4).join(' | ')));
 

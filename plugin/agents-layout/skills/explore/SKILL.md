@@ -316,6 +316,7 @@ Both closings end here, once the summary file is written. M14 (`.agents/tk/skill
 Your job is not to implement (yet), unless the owner picks build at the exits. Until then: exploring, planning, and then asking questions to ensure all ambiguities are covered.
 
 Keep going until no question that would change the plan is left, within those rounds; anything still open goes into the closing summary as an open question. Assume no requirements or scope beyond the details the user described.
+
 </rules>
 
 ---

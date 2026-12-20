@@ -333,6 +333,9 @@ const LAYOUT_OVERRIDES = {
       replace: 'fetch with the host-read script\'s `fetch` action and check again); a missing script is treated the same:',
     },
     { phrase: 'A push someone types into a terminal is not checked.', replace: 'A push typed into a terminal is checked too when setup installed the push check as a git hook.' },
+    // Issue #339: "Build it now" points at the exploration stage's rule on allowed commands,
+    // which this copy leaves out (LINE_CUTS, commands/explore.md), so the pointer goes too.
+    { phrase: ' It keeps to commands the project\'s permissions allow, and says in one line why before one that may ask ("Keep to commands the project allows" in the exploration stage).', replace: '' },
     // Issue #329, kind d: here every pull request asks and no page is
     // published, and a plan's Models line is fit, not acted on.
     {
@@ -384,6 +387,9 @@ const MODELS_NOTE = 'Models in this tool: what best, fit and cheap mean for each
 // one line goes to `unresolved`, so a reworded source never ships half cut.
 const LINE_CUTS = {
   'commands/explore.md': [
+    // Issue #339: the rule on commands the project allows is about Claude Code's permission rows;
+    // this copy's agents run under their own tools' permission modes.
+    { opens: '**Keep to commands the project allows.**' },
     // The Models question keeps its opening words; its note and the rule for
     // when to ask it are read from the copy's page about models (issue #337).
     // The answer rule and the summary's Models rows stay as the source has them.

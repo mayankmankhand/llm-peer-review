@@ -907,6 +907,22 @@ console.log('\n8. the writing rules (#276, #280)');
     'the plan stage lacks: ' + planLacks.join(', ') + '; the build stage holds: ' + buildHolds.join(', '));
 }
 
+// Issue 339: exploring and "Build it now" keep to commands the project's permissions
+// allow, and say in one line why before one that may ask. The full rule sits in the
+// exploration stage, and the "Build it now" rule in the shared stage rules points at
+// it by its opening words. The words are pinned here as literals (approved at the
+// wording page of 2026-12-20).
+{
+  const explore = read('.claude/commands/explore.md');
+  const stages = read('.claude/skills/shared/hitl-stages.md');
+  const RULE = '**Keep to commands the project allows.**';
+  const SAY = 'When the work needs a command that may ask, say in one line what it is and why before running it.';
+  const POINTER = '("Keep to commands the project allows" in the exploration stage)';
+  const buildItNow = (stages.split('\n').find(l => l.startsWith('**Build it now.**')) || '');
+  const parts = { rule: explore.includes(RULE), say: explore.includes(SAY), pointer: buildItNow.includes(POINTER) };
+  check('339: exploring and build it now keep to allowed commands', Object.values(parts).every(Boolean), JSON.stringify(parts));
+}
+
 console.log('\n' + passed + ' passed, ' + failures.length + ' failed');
 
 if (failures.length) { console.log('Failed: ' + failures.join(' | ')); process.exit(1); }
