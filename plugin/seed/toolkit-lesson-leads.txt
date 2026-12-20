@@ -28,6 +28,7 @@ A cap on each part is not a cap on the whole: measure the total against the budg
 A capability-shaped gate can be the honest option for a toolkit shipped to installs you do not control.
 A caveat in release notes is a deferred defect, not a resolution.
 A cheaper helper that finishes faster may simply have read less: score what it covered, not only its cost and time.
+A check for an outcome that has its own word requires that word; refusing only the wrong word lets any other through.
 A check made once when a run starts does not cover a call made later through the same shared link: put the caller's version in the call.
 A check that defers to another check must ask whether that other check runs in this range.
 A check-first target that only asserts a bad thing did not happen can pass before the work: also assert the work ran.
@@ -165,6 +166,7 @@ A step that redoes an earlier scan must read that scan's snapshot, not the worki
 A step that redoes an earlier scan must read the scan's snapshot, not the working tree: the merge re-listed today's files and refused a valid refresh.
 A subagent lost to an account limit resumes as a narrowed retry scoped to what earlier passes did not cover.
 A suite is green when its exit code is 0, not when its tail looks quiet.
+A suite that pins its clock to world time hides every local-time bug; a case about local time sets its own time zone.
 A suite that runs for minutes dies with the session: when a restart is possible, run it detached with its log and exit code in files.
 A sweep's receipt is its grep patterns and their output, not the word "clean".
 A test fixture must never carry a real-shaped secret; assemble it at runtime, because the tripwire has no allow-list by design.
@@ -218,6 +220,7 @@ Before a pattern fix, get the shapes a fresh check will try and test all of them
 Before a prompt's new command ships, run it from the project root and check its shape against the allow rows.
 Before a script replaces a manual check, run both on the real file and compare.
 Before a script replaces a manual check, run both on the real file and compare: the new lessons check reported 18 missing write-ups where the old `grep | comm` found none, because a negated character class crossed a line end.
+Before asking the owner to approve drafted wording, run every suite that reads those files over the drafts.
 Before building on a new inline command form, measure it in a real default-mode session, not a shell.
 Before choosing how a file gets read, measure where each reader cuts the real file and whether it asks for permission.
 Before dispatching typed agents, confirm with `pwd` that the session sits in the repo root.
@@ -306,6 +309,7 @@ Hybrid approach beats all-or-nothing.
 In `git status --porcelain -z`, a rename's old name follows when either column says R, so check both.
 In `git status --porcelain -z`, the old name of a rename follows whichever column says R: an intent-to-add file renamed in the working tree shows ` R`, and checking only the first column garbles the next path.
 In a Claude Code shell `grep` is ugrep: a bound like `.{0,200}` fails as too complex; use `command grep` or a small bound.
+In a grep receipt on a JS string, an apostrophe is written \' in the source; search a phrase without one.
 In a numbered step, put an explanation after the step's last action, never between two actions.
 In a scripted edit, pass `String.replace` a function: a `$'` in the new text splices the rest of the file in.
 In an unattended run, one denied call can make the model skip a later, different call without trying it; tell test sessions to judge each call on its own.
@@ -386,6 +390,7 @@ Read a judge's whole reply: a verdict it takes back on the next line still parse
 Read every fixture case before writing an "all N" bar: "all 7 deletion fixes read removed" counted a fix that hollows a feature out with a new stub.
 Read the skeptic's split lines: a refuted row often carries the real defect in a narrower claim.
 Reasoning models share their token budget between reasoning and output.
+Record a verify call's verifier replies before opening the next verify call; the log refuses a reply to an older call.
 Record the owner's approval only from a plain yes or no, never from a reading of an unclear message.
 Release counts go stale a second time when the fix loop itself changes them; re-sweep after the loop, never before.
 Render a standing page when its content is final, not when it first becomes available.

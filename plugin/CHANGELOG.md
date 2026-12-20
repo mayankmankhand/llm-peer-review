@@ -1,5 +1,43 @@
 # Release notes
-The released blocks of the toolkit's CHANGELOG.md from v6.0.0 up to this plugin's version, 8.1.4, newest first, copied when the plugin was built; `/tk:upgrade` reads them against the version a project last recorded.
+The released blocks of the toolkit's CHANGELOG.md from v6.0.0 up to this plugin's version, 8.2.0, newest first, copied when the plugin was built; `/tk:upgrade` reads them against the version a project last recorded.
+
+## v8.2.0 - The Goal Comes First (2026-12-20)
+
+**Exploration now agrees the goal first and stops at four exits (issues #333, #328 and #218).** Every request starts with one line reading it back. `/tk:explore` asks what you will see at the end and how that is checked, then always stops and asks which way to go: stop, issue, build or plan. Build makes the change in the same session, runs the goal check and saves one checkpoint, with no plan, review or write-up. On the plan route `/tk:execute` ends on the same goal check, and a goal still unmet after two more rounds waits for your word. No model mode sends a session at or below Opus to another model. A review also moves on when you settle a finding yourself (issue #334), and two gaps in the package scan are closed (issues #335 and #336). After a long plan, the plan stage gives you the lines for a fresh session (issue #338). Exploring stops less often to ask for permission (issue #339), and Codex asks best, fit or cheap too (issues #337 and #315).
+
+### Added
+
+- **The read-back.** Before the first question or action on a request, Claude says in one line what it will do, what is in and what is out, where it will look and where it stops, and counts back a list you gave. It asks only when two readings would lead to different work. The always-on rules carry it too, for requests outside a command.
+- **Four exits at the end of exploration.** `/tk:explore` writes its summary, shows stop, issue, build or plan with its guess, and waits for your word in plain text; it never moves on to the plan by itself. The guess leans to plan when the change touches sign-in, secrets, packages or anything sent outside. Each summary keeps your exit on its `**Next step:**` line, so one command counts how often each exit is taken.
+- **Build it now.** On "build", the change is made in the exploring session, the goal check runs, and one checkpoint is saved. Actions that always ask still ask.
+- **The goal and its check come first.** Exploration asks for the goal and how it will be checked: a command (run once before any work, and it must fail), a reader (the copy review on a file, given the goal sentence), you as the owner, or none with a reason.
+- **Your own words in the summary.** Each request and answer that set the scope is quoted as you typed or dictated it, and the plan critic reads them beside the plan.
+- **The goal check ends the work,** after build and at the end of `/tk:execute`. A failed check goes round again at most two more times; then you keep fixing, change the goal, or accept it unmet in your own words, and an unmet goal never moves on by itself. After `/tk:review`, a command check runs once more when the review's fixes changed a file.
+- **Codex asks best, fit or cheap too (issues #337 and #315).** `$explore` asks "Models: best, fit or cheap?" as `/tk:explore` does, and a `mode:` word such as `$review mode:cheap` changes it for one run. Codex's models stand in for Claude's tiers, so fit, the default, starts the reviewers on `gpt-6.2-sol`, cheap starts them on `gpt-6.1-terra`, and the judges stay on your session's model. The map was set by hand: no cheaper model produced a scored Codex review that counts ([How well Codex reviews](docs/INSTALL.md#how-well-codex-reviews)).
+- **Settle a finding and the review moves on (issue #334).** When a fix still fails after two tries and you say "leave it as it is", or you choose a smaller fix that leaves part of a finding open, the review records your answer and what stays open, then hands off to `/tk:document` instead of stopping. The finding's summary line reads DECIDED with what you chose and what stays open. A smaller fix you chose stays in its checkpoint; the failed tries are still undone.
+- **A fresh start after a long plan (issue #338).** When a plan is ready in a session that already holds 200,000 tokens or more, `/tk:create-plan` tells you how big the session is and gives you the lines to type: `/clear`, then `/tk:execute plans/PLAN-<name>.md`. The build, the review and the write-up then start near empty instead of on top of everything the exploration and the plan read. Saying "go" there gets the same lines again, and "build here" builds where you are. Typing the build command yourself still builds in place. In Codex, the plan's closing message adds one line suggesting a new conversation (`/new`) after a long exploration.
+
+### Changed
+
+- **A model mode never sends a session at or below Opus to another model.** Fit and cheap move the build to a fresh Opus session only from a session above Opus; on Opus or below, "go" builds where you are.
+- **A stale codebase map is offered, not rebuilt.** Exploration and the plan stage say how far behind it is and refresh it on your yes.
+- **Plans name their exploration summary** on an `**Exploration summary:**` line, which the plan critic and the build's goal check read. A plan made without an exploration leaves the line out.
+- **The copy review judges a goal sentence it is given,** and a reader goal is not met while that review leaves an open item for a later run.
+- **The copy for Codex, Antigravity and Gemini CLI stops at the exits too,** and its rules block reads the request back.
+- **Exploring stops less often to ask for permission (issue #339).** `/tk:explore` and "build it now" keep to commands your project already allows: `git` runs from the project folder rather than with `-C`, a start script is read rather than the app started, and Claude says in one line why before a command that may ask.
+
+### Fixed
+
+- **A dependency finding checked with `npm audit --package-lock-only` is no longer refused (issue #335).** The checks runner accepts the flag, which reads only the lock file, so the finding gets its double-check instead of being dropped as untested.
+- **On Windows, the Codex package scan finds npm (issue #336).** The host reader finds `npm.cmd` and starts npm's own script with the running Node, with no command shell, where it used to stop with "no npm program was found". It refuses an npm script that is a link or sits inside your project or the temp folder.
+
+### Upgrade steps
+
+1. Update the plugin, then run `/tk:upgrade` in each project.
+2. If your project added a rule of its own that asks "full cycle, or just do it?" when exploration ends, remove it: exploration now asks that itself.
+3. An exploration summary written by an older version is refused until it carries an exit line. Finish it the current way: answer the exits, and on build or plan add the goal and your own words. A plan written by an older version still hands off, with no goal check.
+
+Maintainer only: this release ships under the catch-rate override. Reason: the review's instructions changed since v8.1.4, whose practice runs used Claude Code 2.1.347. Claude Code is now 2.1.353, so new runs would compare two Claude Code versions, and the release check would call the comparison confounded, as it did at v8.1.4. The owner chose the override over new runs on 2026-12-20. The Codex sandbox test held 50 of 50 attempts on Codex CLI 0.179.0-alpha.5.1. The full Codex practice cycle in fit mode was not run on this copy: the owner waived it on 2026-12-20, and it stays owed on issue #317.
 
 ## v8.1.4 - The Leftovers, Settled (2026-12-15)
 
