@@ -191,7 +191,7 @@ section('1. plans[].startCommit and the no-argument output', function () {
   check('startCommit does not disturb progress or status', plan('PLAN-a.md').progress === 40 && plan('PLAN-a.md').status === 'in-progress',
     JSON.stringify(plan('PLAN-a.md')));
 
-  const KEYS = ['generatedAt', 'cwd', 'worktree', 'map', 'lessons', 'plans', 'newestPlan', 'models'];
+  const KEYS = ['generatedAt', 'cwd', 'worktree', 'map', 'lessons', 'plans', 'newestPlan', 'models', 'session'];
   const keys = Object.keys(r.json);
   check('the no-argument output keeps exactly its top-level keys', sameList(keys.slice().sort(), KEYS.slice().sort()), keys.join(','));
   check('each plan entry is name, progress, status, startCommit and models',
@@ -2456,6 +2456,77 @@ section('812. the stage checks read every shape', function () {
   check('812: a changed file with a space in its name is seen',
     spaced.json.pass === false && hasFail(spaced, 'uncommitted', /a b\.txt/),
     JSON.stringify(spaced.json.failed) + JSON.stringify(spaced.json.notes));
+});
+
+// --- 338. the session's size and the fresh start ------------------------------
+// The plan stage's closing and the build stage's start read session.verdict: at
+// 200,000 tokens or more with no step of the newest plan done, the build belongs in
+// a fresh session. Each case plants a records folder (CLAUDE_CONFIG_DIR, the seam
+// Claude Code itself reads) and a session id, and clears the line seam, so the real
+// session running this suite never leaks in.
+section('338. the session\'s size and the fresh start', function () {
+  const repo = newRepo('fresh-start');
+  write(repo, 'a.txt', 'a\n');
+  commitAll(repo, 'first');
+  const cfg = path.join(TMP, 'fresh-start-config');
+  const folder = path.join(cfg, 'projects', '-some-other-folder');
+  fs.mkdirSync(folder, { recursive: true });
+  const call = function (tokens, sidechain) {
+    return JSON.stringify({ parentUuid: null, isSidechain: !!sidechain, type: 'assistant', message: { role: 'assistant', model: 'claude-opus-5-5',
+      usage: { input_tokens: 3, cache_read_input_tokens: tokens - 1003, cache_creation_input_tokens: 1000, output_tokens: 50 } } });
+  };
+  const userLine = JSON.stringify({ parentUuid: null, isSidechain: false, type: 'user', message: { role: 'user', content: 'hello' } });
+  const record = function (id, rows) { fs.writeFileSync(path.join(folder, id + '.jsonl'), rows.join('\n') + '\n'); };
+  const plan = function (progress) {
+    fs.rmSync(path.join(repo, 'plans'), { recursive: true, force: true });
+    write(repo, 'plans/PLAN-ready.md', '# Plan\n\n**Overall Progress:** `' + progress + '%`\n**Models:** fit\n\n## Tasks\n');
+  };
+  const env = function (id) { return { CLAUDE_CONFIG_DIR: cfg, CLAUDE_CODE_SESSION_ID: id, TK_FRESH_START_LINE: '' }; };
+  const session = function (id, extra) { return runScript(['--session'], repo, Object.assign(env(id), extra || {})); };
+  const s = function (r) { return r.json.session || {}; };
+
+  plan(0);
+  record('large-one', [userLine, call(150000), userLine, call(200000)]);
+  const large = session('large-one');
+  const whole = runScript([], repo, env('large-one'));
+  check('338: a ready plan in a large session names the fresh start',
+    s(large).verdict === 'fresh' && s(large).size === 200000 && s(large).line === 200000 && s(large).large === true
+      && typeof s(large).reason === 'string' && sameList(Object.keys(large.json), ['session'])
+      && dig(whole.json, 'session.verdict') === 'fresh',
+    JSON.stringify(large.json) + ' | default: ' + JSON.stringify(whole.json.session));
+
+  record('small-one', [userLine, call(199999)]);
+  const small = session('small-one');
+  check('338: a session under the line builds here', s(small).verdict === 'here' && s(small).size === 199999 && s(small).large === false, JSON.stringify(small.json));
+
+  plan(50);
+  const underWay = session('large-one');
+  check('338: a plan already under way builds here', s(underWay).verdict === 'here' && s(underWay).large === true, JSON.stringify(underWay.json));
+  plan(0);
+
+  const noRecord = session('no-such-session');
+  const noId = session('');
+  check('338: a session with no record reads unknown',
+    s(noRecord).verdict === 'unknown' && s(noRecord).size === null && s(noId).verdict === 'unknown' && s(noId).size === null,
+    JSON.stringify(noRecord.json) + ' | no id: ' + JSON.stringify(noId.json));
+
+  record('no-call-yet', [userLine]);
+  const noCall = session('no-call-yet');
+  check('338: a record with no call yet reads zero', s(noCall).verdict === 'here' && s(noCall).size === 0, JSON.stringify(noCall.json));
+
+  // A helper's call is a sidechain line in the main record, or a line in a file of its own.
+  record('with-helper', [userLine, call(1000), call(500000, true)]);
+  fs.mkdirSync(path.join(folder, 'with-helper', 'subagents'), { recursive: true });
+  fs.writeFileSync(path.join(folder, 'with-helper', 'subagents', 'agent-1.jsonl'), call(900000) + '\n');
+  const helper = session('with-helper');
+  check("338: a helper's calls are not counted", s(helper).size === 1000 && s(helper).verdict === 'here', JSON.stringify(helper.json));
+
+  const odd = session('../-some-other-folder/large-one');
+  check('338: an id that is not a plain name is refused',
+    s(odd).verdict === 'unknown' && s(odd).size === null && !String(s(odd).reason).includes('..'), JSON.stringify(odd.json));
+
+  const moved = session('small-one', { TK_FRESH_START_LINE: '1000' });
+  check('338: the line can be moved for a practice run', s(moved).verdict === 'fresh' && s(moved).line === 1000, JSON.stringify(moved.json));
 });
 
 if (failures.length === 0) {

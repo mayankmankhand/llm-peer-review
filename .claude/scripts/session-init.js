@@ -34,6 +34,7 @@
 //   node session-init.js --scope [<range>] --out reports/receipts/<stamp>/scope.json
 //                                                 the same, saved by the script (#250, below)
 //   node session-init.js --models                 only the model mode (#205, below)
+//   node session-init.js --session                only the session's size and its verdict (#338, below)
 //   node session-init.js --cycle-start            where /document's cycle window starts (#265, below)
 //   node session-init.js --lessons                duplicated lesson leads and leads with no write-up (#265, below), plus the index's bytes, cap and overCap (#277)
 // Each takes an optional --mode <best|fit|cheap>, the mode a command's "mode:" word
@@ -95,8 +96,40 @@
 //   names the same tiers as in Claude Code; buildModel is "session" and there is
 //   no buildModelApplies. The copy's page about models maps each tier to a model.
 //
-// Session-start object, in this order: generatedAt, newestPlan, models, worktree,
-// map, lessons, plans, plansOmitted (only when plans were left out), cwd.
+// session (#338): how large this session already is, and whether the newest plan's
+// build belongs in a fresh session. The plan stage reads it at its close
+// (--session, a call of its own, because the size at its start is long out of
+// date) and the build stage at its start (in the session-start object).
+//
+//   "session": {
+//     "size": 412345 | 0 | null,        the last main-session call's tokens: input,
+//                                       cache read and cache creation; 0 for a record
+//                                       with no call yet; null when unknown
+//     "line": 200000,                   the fresh-start line
+//     "large": true | false | null,     size >= line; null when unknown
+//     "verdict": "fresh" | "here" | "unknown",
+//     "reason": "<one plain sentence>"
+//   }
+//
+//   fresh: the size is at or over the line and the newest plan has no step done
+//     (progress 0 and no Start commit line). here: under the line, or the newest
+//     plan is already under way (a step done, or a Start commit, so a build picked
+//     up again is never stopped), or there is no plan. unknown: no session id, an
+//     id that is not a plain name (its text is never printed), no record found, or
+//     a record over 64 MB whose end holds no call. Nothing blocks on unknown.
+//   The id is CLAUDE_CODE_SESSION_ID, which Claude Code sets for the commands a
+//   session runs. The record is <id>.jsonl in any folder under Claude Code's
+//   projects folder (a side copy's folder has another name), read from its end the
+//   way scripts/hold-compression.js reads it: the newest assistant line that is not
+//   a helper's (isSidechain), whose usage is not empty. A helper's own records sit
+//   in a subfolder and are never opened.
+//   Two seams for tests and practice runs, named here and in no doc:
+//     CLAUDE_CONFIG_DIR     places the records folder (<it>/projects), as Claude Code
+//                           itself reads it; unset, the .claude folder in the home folder
+//     TK_FRESH_START_LINE   replaces 200,000 with a whole number (1 to 999,999,999)
+//
+// Session-start object, in this order: generatedAt, newestPlan, models, session,
+// worktree, map, lessons, plans, plansOmitted (only when plans were left out), cwd.
 // worktree is { isWorktree, gitDir, commonDir, branch, issueBranch }. issueBranch
 // (#250) is true when the branch already has the toolkit's issue name,
 // worktree-<number>-<label>, and false otherwise (another name, a detached HEAD,
@@ -372,7 +405,7 @@ function ordered(obj, keys) {
 
 // The key order each mode prints in (see "Size budget" above): what a command acts
 // on first, long lists after the fields that describe them, cwd and root last.
-const SESSION_START_ORDER = ["generatedAt", "error", "newestPlan", "models", "worktree", "map", "lessons", "plans", "plansOmitted", "cwd"];
+const SESSION_START_ORDER = ["generatedAt", "error", "newestPlan", "models", "session", "worktree", "map", "lessons", "plans", "plansOmitted", "cwd"];
 const SCOPE_ORDER = ["generatedAt", "error", "scopeLine", "source", "reason", "message", "head", "totals", "plan", "uncommitted", "range", "models", "cwd", "root"];
 const UNCOMMITTED_ORDER = ["baseline", "baselineError", "staged", "unstaged", "untracked"];
 const FILE_GROUP_ORDER = ["added", "deleted", "files"];
@@ -583,9 +616,102 @@ function sessionStart() {
     lessons,
     plans,
     newestPlan: all.newestPlan,
+    session: sessionVerdict(all.plans[0] || null),
   };
   if (plansOmitted > 0) out.plansOmitted = plansOmitted;
   return out;
+}
+
+// ==========================================================================
+// session (#338): the session's size and whether its build belongs in a
+// fresh session (see "session" in the header)
+// ==========================================================================
+
+// The fresh-start line, measured on 2026-12-20 over the last 41 plans here: a
+// median of 407,000 tokens when the plan was ready, 36 of them at or over it.
+const FRESH_START_LINE = 200000;
+// A plain name: what Claude Code's session ids are, and nothing that can climb out
+// of the projects folder or name another file.
+const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+// How much of the record's end is read, widening only when no call is found (the
+// windows scripts/hold-compression.js uses).
+const RECORD_WINDOWS = [256 * 1024, 4 * 1024 * 1024, 64 * 1024 * 1024];
+
+function freshStartLine() {
+  const v = String(process.env.TK_FRESH_START_LINE || "").trim();
+  return /^[1-9][0-9]{0,8}$/.test(v) ? parseInt(v, 10) : FRESH_START_LINE;
+}
+
+// <id>.jsonl in any folder directly under the projects folder, or null.
+function findRecord(id) {
+  const configured = String(process.env.CLAUDE_CONFIG_DIR || "").trim();
+  const projects = path.join(configured !== "" ? configured : path.join(require("os").homedir(), ".claude"), "projects");
+  let folders;
+  try { folders = fs.readdirSync(projects, { withFileTypes: true }); } catch { return null; }
+  for (const d of folders) {
+    if (!d.isDirectory()) continue;
+    const file = path.join(projects, d.name, id + ".jsonl");
+    try { if (fs.statSync(file).isFile()) return file; } catch { /* not in this folder */ }
+  }
+  return null;
+}
+
+// The last main-session call's tokens, read from the record's end. 0 when the whole
+// record was read and holds no call yet; null when only its last 64 MB could be read
+// and they hold none.
+function lastCallSize(file) {
+  const fd = fs.openSync(file, "r");
+  try {
+    const size = fs.fstatSync(fd).size;
+    for (const win of RECORD_WINDOWS) {
+      const len = Math.min(win, size);
+      const buf = Buffer.alloc(len);
+      fs.readSync(fd, buf, 0, len, size - len);
+      const lines = buf.toString("utf8").split("\n");
+      const first = len < size ? 1 : 0; // a cut window's first line is partial
+      for (let i = lines.length - 1; i >= first; i--) {
+        const l = lines[i];
+        if (!l || l.startsWith('{"type":') || !l.includes('"usage"') || !l.includes('"assistant"') || l.includes('"isSidechain":true')) continue;
+        let o;
+        try { o = JSON.parse(l); } catch { continue; }
+        if (o.type !== "assistant" || o.isSidechain || !o.message || !o.message.usage) continue;
+        const u = o.message.usage;
+        const n = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
+        if (n > 0) return n;
+      }
+      if (len >= size) return 0;
+    }
+    return null;
+  } finally { fs.closeSync(fd); }
+}
+
+const thousands = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+
+// newest is the newest plans[] entry ({ name, progress, startCommit }) or null.
+// Fail-soft like the rest of this script: anything unforeseen reads as unknown.
+function sessionVerdict(newest) {
+  const line = freshStartLine();
+  const unknown = (reason) => ({ size: null, line, large: null, verdict: "unknown", reason });
+  try {
+    const id = String(process.env.CLAUDE_CODE_SESSION_ID || "").trim();
+    if (id === "") return unknown("No session id: CLAUDE_CODE_SESSION_ID is not set, so this session's size cannot be read.");
+    if (!SESSION_ID.test(id)) return unknown("The session id is not a plain name, so no record was looked for.");
+    const file = findRecord(id);
+    if (file === null) return unknown("No record of this session was found in Claude Code's projects folder.");
+    const size = lastCallSize(file);
+    if (size === null) return unknown("The end of this session's record holds no call to read its size from.");
+    const large = size >= line;
+    const held = "This session holds " + thousands(size) + " tokens, ";
+    let verdict = "here";
+    let reason;
+    if (!large) reason = held + "under the line of " + thousands(line) + ".";
+    else if (newest === null) reason = held + "at or over the line of " + thousands(line) + ", but there is no plan to build.";
+    else if ((newest.progress || 0) > 0 || newest.startCommit) reason = held + "at or over the line of " + thousands(line) + ", but the newest plan, " + newest.name + ", is already under way.";
+    else { verdict = "fresh"; reason = held + "at or over the line of " + thousands(line) + ", and the newest plan, " + newest.name + ", has no step done."; }
+    return { size, line, large, verdict, reason };
+  } catch (e) {
+    return unknown("This session's size could not be read: " + String(e && e.message) + ".");
+  }
 }
 
 // LESSONS.md is bundled whole up to this size; over it, a handle (above). The map's
@@ -2551,6 +2677,9 @@ if (outGiven && cliArgs[0] !== "--scope") {
   emit(fitSessionStart(withModels(sessionStart())), (o) => ordered(o, SESSION_START_ORDER));
 } else if (cliArgs[0] === "--models" && cliArgs.length === 1) {
   emit(withModels({ generatedAt: new Date().toISOString(), cwd }), (o) => ordered(o, ["generatedAt", "models", "cwd"]));
+} else if (cliArgs[0] === "--session" && cliArgs.length === 1) {
+  // Only the session object (#338): the plan stage's closing reads one field of it.
+  emit({ session: sessionVerdict(readPlans(cwd).plans[0] || null) });
 } else if (cliArgs[0] === "--cycle-start" && cliArgs.length === 1) {
   emit(withModels(Object.assign({ generatedAt: new Date().toISOString() }, cycleStart(), { cwd })), (o) => ordered(o, ["generatedAt", "error", "start", "source", "plan"]));
 } else if (cliArgs[0] === "--lessons" && cliArgs.length === 1) {
@@ -2580,5 +2709,5 @@ if (outGiven && cliArgs[0] !== "--scope") {
     else emit(Object.assign(withoutLists(full), { savedTo: saved.savedTo }), (o) => ordered(o, ["generatedAt", "error", "scopeLine", "savedTo"]));
   }
 } else {
-  emit({ generatedAt: new Date().toISOString(), error: "unknown argument: " + cliArgs[0] + " (expected no argument, --scope [<base>..<end>], --models, --cycle-start, --lessons, --must-check <plan file> or --chain <stage>, each with an optional --mode <best|fit|cheap>)", cwd });
+  emit({ generatedAt: new Date().toISOString(), error: "unknown argument: " + cliArgs[0] + " (expected no argument, --scope [<base>..<end>], --models, --session, --cycle-start, --lessons, --must-check <plan file> or --chain <stage>, each with an optional --mode <best|fit|cheap>)", cwd });
 }
