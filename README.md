@@ -107,7 +107,6 @@ Only work that has an open issue:
 - Measure how well the review catches bugs in Codex, and record its sessions ([#315](https://github.com/mayankmankhand/llm-peer-review/issues/315))
 - Close what Codex still lacks next to Claude Code ([#317](https://github.com/mayankmankhand/llm-peer-review/issues/317))
 - Keep the full trace of every run ([#251](https://github.com/mayankmankhand/llm-peer-review/issues/251))
-- Have each exploration set a measure of success ([#218](https://github.com/mayankmankhand/llm-peer-review/issues/218))
 
 ## Docs
 
