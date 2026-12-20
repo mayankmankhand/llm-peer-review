@@ -954,14 +954,51 @@ test('293: the warning names the count and the off switch', () => {
   const row = { event: 'pre', decision: 'through', reason: 'unreadable-record', line: 1 };
   plantLog(sb, now, [[3, row], [2, row], [1, row]]);
   const line = sb.start('startup').stdout.trim();
-  must(/\b3\b/.test(line) && line.includes('.claude/settings.json') && line.includes('65'), line);
+  must(/\b3\b/.test(line) && line.includes('.claude/settings.json'), line);
+});
+
+// ---- the review of 2026-11-13: the note, the off switch and the warning (R1, R3, R11) --------------
+
+// A warning line from a planted log of rows the script could not read.
+function warningLine() {
+  const now = Date.parse('2026-11-20T09:00:00Z');
+  const sb = sandbox();
+  sb.opts.now = () => new Date(now);
+  const row = { event: 'pre', decision: 'through', reason: 'unreadable-record', line: 1 };
+  plantLog(sb, now, [[3, row], [2, row], [1, row]]);
+  return sb.start('startup').stdout.trim();
+}
+
+test('R1: the note keeps only the closing check of a joined command', () => {
+  // The shape of the closing call of 2026-12-18 (replay-341.txt): suites, an echo, a grep, then the check.
+  const part = 'node .claude/scripts/session-init.js --chain review --report reports/review-orchestrator-2026-11-15-000000.md --ledger "reports/receipts/x y/ledger.json"';
+  const joined = 'npm test -- --suites scripts/test-a.js > reports/receipts/x/after.txt 2>&1; echo "exit $?"; grep -E \'exit [0-9]|FAIL\' reports/receipts/x/after.txt | head; ' + part + " | grep -E '\"pass\"' | cut -c1-120";
+  must(hc.closingOf(bash(joined)).call === part, hc.closingOf(bash(joined)));
+  const sb = sandbox();
+  sb.start('startup');
+  sb.add(typed('review'), assistant([bash('ls')], 500000));
+  sb.add(...closed(bash(joined), 520000));
+  must(through(sb.pre(), 'no-stage'), 'not let through after the joined closing call');
+  const text = fs.readFileSync(path.join(sb.opts.dataDir, 'notes', notesIn(sb)[0]), 'utf8');
+  must(text.includes(part) && !text.includes('npm test') && !text.includes('cut -c1-120') && !text.includes('echo "exit'), text);
+});
+
+test('R3: the off switch restores the default and names the settings test', () => {
+  const line = warningLine();
+  must(line.includes('293: the settings file switches the script on at 50 percent') && /Claude Code.s default/.test(line) && !/\b65\b/.test(line), line);
+});
+
+test('R11: the warning says the hold has probably stopped working', () => {
+  const line = warningLine();
+  const said = line.indexOf('has probably stopped working');
+  must(said > 0 && said < line.indexOf('3 calls'), line);
 });
 
 // ---- the switch-on (step 5) ----------------------------------------------------------------------
 
 // This repo's own settings file runs the script before an automatic compression and at every
-// session start, at 50 percent. The off switch (remove the hooks block, set the percentage back to
-// 65) turns this case red on purpose: switching off is a change to make in a checkpoint, with this
+// session start, at 50 percent. The off switch (remove the hooks block and the percentage line,
+// which brings back Claude Code's default) turns this case red on purpose: switching off is a change to make in a checkpoint, with this
 // case removed or changed in the same one.
 test('293: the settings file switches the script on at 50 percent', () => {
   const settings = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '.claude', 'settings.json'), 'utf8'));

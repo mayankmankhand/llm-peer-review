@@ -69,7 +69,8 @@
 //
 // The handoff note. When a compression is let through after a stage's closing call and before the
 // next stage starts, the script writes a short note holding only what a script can know for
-// certain: the finished stage and its closing call word for word, the next stage, the newest plan
+// certain: the finished stage and its closing call word for word (only the part of a joined
+// command that is the closing call, R1), the next stage, the newest plan
 // and its progress line, the newest exploration summary and review report, the branch, and the
 // saved checkpoints since the stage began. A part it cannot read is left out. The restart that
 // follows that compression prints one line naming the note and the next step; nothing is printed
@@ -88,8 +89,10 @@
 //   notes/              the handoff notes
 //   warned.json         the day of the last warning and how much of the log it covered
 //
-// Off switch: remove the hooks block from .claude/settings.json and set the percentage back to 65
-// (or undo the switch-on checkpoint). It takes effect at the next session start.
+// Off switch: remove the hooks block and the CLAUDE_AUTOCOMPACT_PCT_OVERRIDE line from
+// .claude/settings.json, which brings back Claude Code's default (the owner's choice on 2026-11-13),
+// and change the test case "293: the settings file switches the script on at 50 percent" in the
+// same checkpoint (or undo the switch-on checkpoint). It takes effect at the next session start.
 //
 // Exports the reader and the decision function, so the suite and the replay drive the same code.
 
@@ -123,7 +126,7 @@ const NOTE_MAX_AGE_MS = 15 * 60 * 1000; // a note older than this is never point
 const WARN_DAYS = 14;
 const WARN_MIN_THROUGH = 5;
 const LOG_TAIL = 2 * 1024 * 1024;
-const OFF_SWITCH = 'To switch it off, remove the hooks block from .claude/settings.json and set CLAUDE_AUTOCOMPACT_PCT_OVERRIDE back to 65.';
+const OFF_SWITCH = 'To switch it off, remove the hooks block and the CLAUDE_AUTOCOMPACT_PCT_OVERRIDE line from .claude/settings.json, which brings back Claude Code\'s default, and change the test case "293: the settings file switches the script on at 50 percent" in the same checkpoint.';
 // The rule line each reason belongs to (see the header). A hold names no line.
 const LINE_OF = {
   'unreadable-input': 1, 'unreadable-record': 1, 'unreadable-size': 1, error: 1,
@@ -141,7 +144,8 @@ function classify(name) {
   return null;
 }
 
-// Splits shell text into command parts, each { words, redirects }. Quotes are honored (a separator
+// Splits shell text into command parts, each { words, redirects, text }, where text is the part as
+// typed, trimmed (R1: the handoff note quotes the closing check alone). Quotes are honored (a separator
 // or a redirect inside quotes is plain text and the quotes are removed), a backslash escapes the
 // next character, a heredoc's body is dropped, and ; & | ( ) ` $( and a newline start a new part.
 // Enough to find where a command starts; it is not a full shell parser.
@@ -149,6 +153,7 @@ function splitParts(text) {
   const s = String(text);
   const parts = [];
   let words = [], redirects = [], word = '', inWord = false, redirect = null;
+  let partStart = 0; // where the current part began in s
   const heredocs = [];
   const endWord = () => {
     if (!inWord) return;
@@ -157,7 +162,7 @@ function splitParts(text) {
   };
   const endPart = () => {
     endWord();
-    if (words.length || redirects.length) parts.push({ words, redirects });
+    if (words.length || redirects.length) parts.push({ words, redirects, text: s.slice(partStart, Math.min(i, s.length)).trim() });
     words = []; redirects = []; redirect = null;
   };
   let i = 0;
@@ -199,6 +204,7 @@ function splitParts(text) {
     if (c === '\n') {
       endPart();
       i++;
+      partStart = i;
       while (heredocs.length) {
         const d = heredocs.shift();
         while (i < s.length) {
@@ -209,10 +215,11 @@ function splitParts(text) {
           if (line.replace(/^\t+/, '') === d) break;
         }
       }
+      partStart = i; // past any heredoc body
       continue;
     }
-    if (c === '$' && s[i + 1] === '(') { endPart(); i += 2; continue; }
-    if (c === ';' || c === '&' || c === '|' || c === '(' || c === ')' || c === '`') { endPart(); i++; continue; }
+    if (c === '$' && s[i + 1] === '(') { endPart(); i += 2; partStart = i; continue; }
+    if (c === ';' || c === '&' || c === '|' || c === '(' || c === ')' || c === '`') { endPart(); i++; partStart = i; continue; }
     if (c === '>' || c === '<') {
       if (inWord && /^\d+$/.test(word)) { word = ''; inWord = false; } else endWord();
       let j = i + 1;
@@ -228,8 +235,8 @@ function splitParts(text) {
   return parts;
 }
 
-// The stage a tool call closes, or null: { stage, call, report } where call is the command word for
-// word and report is the file a --chain check names (--report or --summary), else absent or null.
+// The stage a tool call closes, or null: { stage, call, report } where call is the closing part of
+// the command as typed, without the parts joined before or after it (R1), and report is the file a --chain check names (--report or --summary), else absent or null.
 function closingOf(block) {
   if (!block || !block.input) return null;
   if (block.name === 'Write') {
@@ -239,7 +246,7 @@ function closingOf(block) {
   if (block.name !== 'Bash') return null;
   const command = String(block.input.command || '');
   for (const part of splitParts(command)) {
-    if (part.redirects.some((r) => r.kind === 'out' && path.basename(r.target) === '.last-cycle')) return { stage: 'document', call: command.trim() };
+    if (part.redirects.some((r) => r.kind === 'out' && path.basename(r.target) === '.last-cycle')) return { stage: 'document', call: part.text };
     const w = part.words;
     let k = 0;
     while (k < w.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(w[k])) k++; // leading NAME=value words
@@ -251,11 +258,11 @@ function closingOf(block) {
       if (at >= 0 && HELD.has(args[at + 1])) {
         // The report the check reads, for the "this stage" test (#341): --report or --summary.
         const flag = args.findIndex((a) => a === '--report' || a === '--summary');
-        return { stage: args[at + 1], call: command.trim(), report: flag >= 0 && flag + 1 < args.length ? args[flag + 1] : null };
+        return { stage: args[at + 1], call: part.text, report: flag >= 0 && flag + 1 < args.length ? args[flag + 1] : null };
       }
     } else if (file === 'render-html.js') {
       const at = args.indexOf('--shell');
-      if (at >= 0 && args[at + 1] === 'plan') return { stage: 'create-plan', call: command.trim() };
+      if (at >= 0 && args[at + 1] === 'plan') return { stage: 'create-plan', call: part.text };
     }
   }
   return null;
@@ -676,7 +683,8 @@ function warning(opts) {
   if (through >= WARN_MIN_THROUGH && heldCalls === 0) parts.push('the last ' + WARN_DAYS + ' days hold ' + through + ' compressions let through and not one held');
   if (!parts.length) return '';
   fs.writeFileSync(markFile, JSON.stringify({ day: today, reported: size }));
-  return 'hold-compression warning: ' + parts.join('; and ') + ' (log: reports/hold-compression/log.jsonl). ' + OFF_SWITCH + '\n';
+  // R11: say what the counts mean before giving them.
+  return 'hold-compression warning: the compression hold has probably stopped working: ' + parts.join('; and ') + ' (log: reports/hold-compression/log.jsonl). ' + OFF_SWITCH + '\n';
 }
 
 // ---- the two modes ----------------------------------------------------------------------------------
