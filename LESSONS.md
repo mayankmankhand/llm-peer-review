@@ -681,3 +681,7 @@
 ## Issues 334, 335 and 336 (settled findings, npm on Windows)
 
 - **A check for an outcome that has its own word requires that word; refusing only the wrong word lets any other through.**
+
+## Issues 338, 339 and 341 (the fresh start, the hold's fixes)
+
+- **A suite that pins its clock to world time hides every local-time bug; a case about local time sets its own time zone.**

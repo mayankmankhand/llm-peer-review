@@ -16,6 +16,7 @@
 - **The goal check ends the work,** after build and at the end of `/tk:execute`. A failed check goes round again at most two more times; then you keep fixing, change the goal, or accept it unmet in your own words, and an unmet goal never moves on by itself. After `/tk:review`, a command check runs once more when the review's fixes changed a file.
 - **Codex asks best, fit or cheap too (issues #337 and #315).** `$explore` asks "Models: best, fit or cheap?" as `/tk:explore` does, and a `mode:` word such as `$review mode:cheap` changes it for one run. Codex's models stand in for Claude's tiers, so fit, the default, starts the reviewers on `gpt-6.2-sol`, cheap starts them on `gpt-6.1-terra`, and the judges stay on your session's model. The map was set by hand: no cheaper model produced a scored Codex review that counts ([How well Codex reviews](docs/INSTALL.md#how-well-codex-reviews)).
 - **Settle a finding and the review moves on (issue #334).** When a fix still fails after two tries and you say "leave it as it is", or you choose a smaller fix that leaves part of a finding open, the review records your answer and what stays open, then hands off to `/tk:document` instead of stopping. The finding's summary line reads DECIDED with what you chose and what stays open. A smaller fix you chose stays in its checkpoint; the failed tries are still undone.
+- **A fresh start after a long plan (issue #338).** When a plan is ready in a session that already holds 200,000 tokens or more, `/tk:create-plan` tells you how big the session is and gives you the lines to type: `/clear`, then `/tk:execute plans/PLAN-<name>.md`. The build, the review and the write-up then start near empty instead of on top of everything the exploration and the plan read. Saying "go" there gets the same lines again, and "build here" builds where you are. Typing the build command yourself still builds in place. In Codex, the plan's closing message adds one line suggesting a new conversation (`/new`) after a long exploration.
 
 ### Changed
 
@@ -24,6 +25,7 @@
 - **Plans name their exploration summary** on an `**Exploration summary:**` line, which the plan critic and the build's goal check read. A plan made without an exploration leaves the line out.
 - **The copy review judges a goal sentence it is given,** and a reader goal is not met while that review leaves an open item for a later run.
 - **The copy for Codex, Antigravity and Gemini CLI stops at the exits too,** and its rules block reads the request back.
+- **Exploring stops less often to ask for permission (issue #339).** `/tk:explore` and "build it now" keep to commands your project already allows: `git` runs from the project folder rather than with `-C`, a start script is read rather than the app started, and Claude says in one line why before a command that may ask.
 
 ### Fixed
 
